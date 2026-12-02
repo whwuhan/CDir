@@ -21,6 +21,7 @@ public partial class ExplorerTab
     private bool RestoringTabFocus;
 
     public event PropertyChangedEventHandler? PropertyChanged;
+    private void ClearLifecycleHandlers() => this.PropertyChanged = null;
     public string TabPath => this.CurrentPath.Length > 0 ? this.CurrentPath : this.InitialPath ?? "";
     public string TabAlias { get; private set; } = "";
     public string TabTitle => this.TabAlias.Length > 0 ? this.TabAlias : this.IsComputer ? LanguageService.Text("DirectoryTree") : this.IsRecycleBin ? LanguageService.Text("RecycleBin") : this.TabPath.Length == 0 ? LanguageService.Text("NewTab")
@@ -94,7 +95,12 @@ public partial class ExplorerTab
     internal void ShowBusyCloseNotice() => this.ShowNotice(LanguageService.Text("BusyCloseNotice"), true);
     internal void ShowTrayUnavailableNotice() => this.ShowNotice(LanguageService.Text("TrayUnavailable"), true);
     internal void PersistPageSettings() => this.SaveSettings();
-    internal AppSettings ClonePageSettings() => JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(this.Settings))!;
+    internal AppSettings ClonePageSettings()
+    {
+        var Copy = JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(this.Settings))!;
+        Copy.PinnedFilePaths = this.CapturePinnedFilePaths();
+        return Copy;
+    }
     internal Task WaitUntilReadyAsync() => this.InitialLayoutReady.Task.WaitAsync(TimeSpan.FromSeconds(30));
     internal void RefreshShellResources() { this.ApplyLanguageResources(); this.ApplyUIFonts(); }
 

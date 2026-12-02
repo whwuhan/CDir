@@ -122,9 +122,9 @@ public partial class ExplorerTab
             try
             {
                 await OpenMenu(TreeItem);
-                Check(!Menu!.Items.OfType<MenuItem>().Single(Item => Item.Tag is "NewFolder").IsEnabled,
-                    "The tree New Folder action is disabled while another operation is busy");
-                await this.NewTreeFolderAsync(Node);
+                Check(Menu!.Items.OfType<MenuItem>().Single(Item => Item.Tag is "NewFolder").IsEnabled,
+                    "The tree New Folder action remains available while another operation runs");
+                Menu.IsOpen = false;
             }
             finally { this.OperationBusy = false; }
             await this.NewTreeFolderAsync(new FolderNode("", ""));

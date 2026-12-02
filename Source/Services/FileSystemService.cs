@@ -60,12 +60,43 @@ public sealed class FileSystemService
         return Roots;
     }
 
-    public IReadOnlyList<DirectoryEntry> GetDirectories(string Path, bool ShowHidden)
+    public bool HasSubdirectories(string Path, bool ShowHidden)
+    {
+        try
+        {
+            var Enumerator = new FileSystemEnumerable<bool>(
+                Path,
+                (ref FileSystemEntry _) => true,
+                Enumeration)
+            {
+                ShouldIncludePredicate = (ref FileSystemEntry Entry) =>
+                    Entry.IsDirectory && (ShowHidden || !IsHidden(Entry.Attributes))
+            };
+            foreach (var _ in Enumerator) return true;
+            return false;
+        }
+        catch (System.Exception Ex) when (IsFileSystemError(Ex) || Ex is ArgumentException or NotSupportedException) { return false; }
+    }
+
+    public IReadOnlyList<DirectoryEntry> GetDirectories(string Path, bool ShowHidden, bool ProbeChildren = false)
     {
         var Result = new List<DirectoryEntry>();
+        var ProbeTimer = ProbeChildren ? Stopwatch.StartNew() : null;
+        var Probed = 0;
         var Enumerator = new FileSystemEnumerable<DirectoryEntry>(
             Path,
-            (ref FileSystemEntry Entry) => new DirectoryEntry(Entry.FileName.ToString(), Entry.ToFullPath()),
+            (ref FileSystemEntry Entry) =>
+            {
+                var FullPath = Entry.ToFullPath();
+                // Keep inline probing short so expanding or syncing deep branches on
+                // cold or network volumes is not delayed; callers probe the rest later.
+                if (ProbeChildren && Probed < 200 && ProbeTimer!.ElapsedMilliseconds < 30)
+                {
+                    Probed++;
+                    return new DirectoryEntry(Entry.FileName.ToString(), FullPath, this.HasSubdirectories(FullPath, ShowHidden), Probed: true);
+                }
+                return new DirectoryEntry(Entry.FileName.ToString(), FullPath);
+            },
             Enumeration)
         {
             ShouldIncludePredicate = (ref FileSystemEntry Entry) =>

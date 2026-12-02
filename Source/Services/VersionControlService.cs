@@ -31,6 +31,19 @@ public sealed class VersionControlService
     public event Action<string>? RepositoryLocated;
     internal long NativeCommandCount => Interlocked.Read(ref this.CommandCount);
 
+    public void ClearCache()
+    {
+        lock (this.CacheSync)
+        {
+            this.CacheGeneration++;
+            this.Snapshots.Clear();
+            this.Discoveries.Clear();
+            this.SvnViews.Clear();
+            this.VerifiedSvnRoots.Clear();
+            this.Inventories.Clear();
+        }
+    }
+
     public void Invalidate(string? Path = null)
     {
         Path = Path is null ? null : System.IO.Path.GetFullPath(Path);
@@ -586,6 +599,7 @@ public sealed class VersionSnapshot
             }
         }
         this.PendingAggregation.Clear();
+        this.PendingAggregation.TrimExcess();
     }
 
     private static int Rank(VersionState State) => State switch

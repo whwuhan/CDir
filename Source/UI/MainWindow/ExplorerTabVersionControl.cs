@@ -7,7 +7,6 @@ using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using CDir.Controls;
 using CDir.Models;
-using CDir.Models;
 using CDir.Services;
 
 namespace CDir.UI;
@@ -382,5 +381,11 @@ public partial class ExplorerTab
         this.VersionWatchers.Clear();
         this.VersionMetadataStamps.Clear();
         this.VersionPrimedRoots.Clear();
+        this.VersionControl.ClearCache();
+        this.VersionSnapshots = [];
+        this.CachedStatusSnapshots = null;
+        this.VersionStatusByPath.Clear();
+        this.VersionStatusByPath.TrimExcess();
+        this.VersionReadDirectories = [];
     }
 }

@@ -7,7 +7,6 @@ public partial class ExplorerTab
 {
     private sealed record BrowseState(string Path, string Search, string[] Selected, double Vertical, double Horizontal);
     private readonly Dictionary<int, BrowseState> BrowseStates = [];
-
     private void RememberBrowseState()
     {
         if (this.HistoryIndex < 0 || this.Loading) return;

@@ -216,13 +216,12 @@ public partial class ExplorerTab
             await Shell.ExecuteTabCommandAsync("PreviousTab");
             Check(ReferenceEquals(Shell.ActiveTab, Second), "Previous Tab wraps to the last tab");
             Second.OperationBusy = true;
-            Check(!Shell.CloseTab(Second) && Shell.Tabs.Contains(Second), "A tab with a running file operation cannot be closed");
-            Second.OperationBusy = false;
             Shell.SelectTab(this);
-            Check(Shell.CloseTab(Second) && ReferenceEquals(Shell.ActiveTab, this) && Second.WindowClosed
+            Check(Shell.CloseTab(Second) && !Shell.Tabs.Contains(Second) && ReferenceEquals(Shell.ActiveTab, this) && Second.WindowClosed
                 && !Second.RefreshTimer.IsEnabled && !Second.DriveUsageTimer.IsEnabled && Second.VersionWatchers.Count == 0 && !Second.VersionDebounce.IsEnabled
                 && Second.TerminalSession is null && ReferenceEquals(this.TerminalSession, FirstSession) && FirstSession is { HasExited: false },
-                "Closing an inactive tab preserves the active workspace and releases its background resources");
+                "Closing an inactive tab with a running file operation preserves the active workspace and releases its background resources");
+            Second.OperationBusy = false;
             this.ReleaseTerminalSession();
             this.HideTerminal();
             Second = Shell.AddTab();
@@ -237,12 +236,9 @@ public partial class ExplorerTab
             await Second.WaitUntilReadyAsync();
             Second.OperationBusy = true;
             Press(FindVisualChild<TextBlock>(HeaderButton(Second))!, 2);
-            Check(Shell.Tabs.Count == 2 && !Second.WindowClosed,
-                "Double-click cannot close a tab while a file operation is running");
             Second.OperationBusy = false;
-            Press(FindVisualChild<TextBlock>(HeaderButton(Second))!, 2);
             Check(Second.WindowClosed && Shell.Tabs.Count == 1 && ReferenceEquals(Shell.ActiveTab, this),
-                "Double-clicking an existing tab caption closes it and selects its neighbor");
+                "Double-clicking a tab caption closes it during a file operation and selects its neighbor");
             CheckHeaders("Double-click close removes the header without creating another tab");
             Second = null;
             var Pending = Shell.AddTab();
@@ -316,8 +312,13 @@ public partial class ExplorerTab
         System.IO.File.WriteAllText(File, "owned deletion fixture");
         var Folder = Directory.CreateDirectory(Path.Combine(Fixture, "Folder")).FullName;
         System.IO.File.WriteAllText(Path.Combine(Folder, "Child.txt"), "owned folder fixture");
+        var Second = Path.Combine(Fixture, "Second.txt");
+        System.IO.File.WriteAllText(Second, "owned concurrent deletion fixture");
+        var Third = Path.Combine(Fixture, "Third.txt");
+        System.IO.File.WriteAllText(Third, "owned closed-tab deletion fixture");
         var Original = this.DeleteShellItems;
         using var Release = new ManualResetEventSlim();
+        using var ReleaseOrphan = new ManualResetEventSlim();
         var Started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var WorkerThread = 0;
         var WorkerSta = false;
@@ -329,6 +330,12 @@ public partial class ExplorerTab
             await this.NavigateAsync(Fixture);
             this.DeleteShellItems = (Paths, Permanent) =>
             {
+                if (Paths.SequenceEqual(new[] { Second }))
+                {
+                    if (!AppMain.IsInsideSmokeScope(Second)) throw new InvalidOperationException("Unexpected deletion target.");
+                    System.IO.File.Delete(Second);
+                    return;
+                }
                 WorkerThread = Environment.CurrentManagedThreadId;
                 WorkerSta = Thread.CurrentThread.GetApartmentState() == ApartmentState.STA;
                 Captured = Paths;
@@ -362,14 +369,50 @@ public partial class ExplorerTab
             this.HostWindow.SelectTab(this);
             Check(this.HostWindow.Tabs.Contains(Other) && ReferenceEquals(this.HostWindow.ActiveTab, this) && !Pending.IsCompleted,
                 "Creating and switching tabs remains usable during deletion");
+            Other.DeleteShellItems = (Paths, _) =>
+            {
+                if (!ReleaseOrphan.Wait(TimeSpan.FromSeconds(20))) throw new TimeoutException();
+                if (!Paths.SequenceEqual(new[] { Third }) || !AppMain.IsInsideSmokeScope(Third)) throw new InvalidOperationException("Unexpected deletion target.");
+                System.IO.File.Delete(Third);
+            };
+            var Orphan = Other.DeleteShellSelectionAsync([Third], false);
+            var Closer = Other;
+            Check(Closer.OperationBusy && this.HostWindow.CloseTab(Closer) && Closer.WindowClosed && !this.HostWindow.Tabs.Contains(Closer)
+                && !Orphan.IsCompleted && ExplorerTab.RunningOperationCount >= 2 && ReferenceEquals(this.HostWindow.ActiveTab, this),
+                "A tab with a running deletion can be closed while the deletion continues");
+            Other = null;
             this.SearchBox.Text = "Example";
             await this.WaitForSearchSmokeAsync();
             Check(this.View!.Cast<FileEntry>().Any(Entry => Entry.Name == "Example.txt"), "Search remains usable during deletion");
+            this.SearchBox.Clear();
+            await this.WaitForSearchSmokeAsync();
+            Check(await this.NavigateAsync(Fixture), "The folder being deleted from can be reopened during deletion");
+            this.SelectAllVisibleFiles();
+            Check(this.FileGrid.SelectedItems.Count == this.FileGrid.Items.Count && this.FileGrid.Items.Count > 0,
+                "Select all works in the panel while its deletion is running");
+            this.UpdateLayout();
+            var Viewport = this.MarqueeViewport();
+            var Origin = Viewport is { } Bounds ? new Point(Bounds.Bounds.Left + 30, Bounds.Bounds.Bottom - 10) : new Point();
+            Check(Viewport is not null && this.PrepareMarqueeSelection(this.FileGrid.InputHitTest(Origin) as DependencyObject ?? this.FileGrid, Origin, ModifierKeys.None, 1),
+                "Marquee selection can start while a deletion is running");
+            this.EndMarqueeSelection(Cancel: true);
+            this.ClearFileSelection();
+            Check(await this.DeleteShellSelectionAsync([Second], false) && !System.IO.File.Exists(Second)
+                && this.OperationBusy && !Pending.IsCompleted && !this.Entries.Any(Entry => SamePath(Entry.FullPath, Second)),
+                "A second deletion runs and refreshes the list while the first is still running");
+            Check(await this.NavigateAsync(InitialPath), "Navigation returns to the original folder during deletion");
+            this.SearchBox.Text = "Example";
+            await this.WaitForSearchSmokeAsync();
             Release.Set();
             await Pending.WaitAsync(TimeSpan.FromSeconds(10));
             Check(!System.IO.File.Exists(File) && !Directory.Exists(Folder) && !this.OperationBusy
                 && SamePath(this.CurrentPath, InitialPath) && this.SearchBox.Text == "Example",
                 "Deletion completes without changing the browsed folder or search");
+            Check(!this.HostWindow.Tabs.Any(Page => Page.OperationBusy) && this.HostWindow.OperationsBlockExit && !Orphan.IsCompleted,
+                "The window still waits for the closed tab's deletion before exiting");
+            ReleaseOrphan.Set();
+            Check(await Orphan.WaitAsync(TimeSpan.FromSeconds(10)) && !System.IO.File.Exists(Third) && !this.HostWindow.OperationsBlockExit,
+                "The closed tab's deletion completes in the background and no longer blocks exit");
             Check((ShellContextMenu.DeleteOperationFlags(false) & 0x80040u) == 0x80040u
                 && ShellContextMenu.DeleteOperationFlags(true) == 0,
                 "Normal deletion requests the Recycle Bin and Shift deletion retains permanent-delete semantics");
@@ -383,6 +426,7 @@ public partial class ExplorerTab
         finally
         {
             Release.Set();
+            ReleaseOrphan.Set();
             if (Pending is not null) await Pending;
             this.DeleteShellItems = Original;
             this.SearchBox.Clear();

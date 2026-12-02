@@ -91,7 +91,7 @@ public partial class ExplorerTab
 
         var Config = Path.Combine(Root, "Settings.json");
         File.WriteAllText(Config, JsonSerializer.Serialize(new AppSettings { LastPath = Root, ExitOnClose = true }));
-        var Probe = new MainWindow(Config, RestoreWorkspace: true) { Owner = this.HostWindow, ShowActivated = false, ShowInTaskbar = false };
+        MainWindow? Probe = new MainWindow(Config, RestoreWorkspace: true) { Owner = this.HostWindow, ShowActivated = false, ShowInTaskbar = false };
         try
         {
             Probe.Show(); await Probe.WorkspaceRestored;
@@ -125,8 +125,20 @@ public partial class ExplorerTab
             var SearchMatches = this.Files.SearchEntries(EnumFixture, SearchQuery.Parse("Item-299"), ShowHidden: true);
             Check(SearchMatches.Count == 1 && SearchMatches[0].Name == "Item-299.txt",
                 "FileSystemEnumerable recursive search finds exact matches without allocating FileInfo per skipped file");
+
+            var IconDiag = ShellIconService.GetDiagnostics();
+            Check(IconDiag.CacheBytes >= 0 && IconDiag.CacheBytes <= ShellIconService.CacheByteBudget,
+                "Shell icon cache stays within its configured memory byte budget");
+            var DisposedTab = Page;
+            Probe.RequestExit();
+            Probe = null;
+            Check(DisposedTab.Entries.Count == 0 && DisposedTab.FolderEntries.Count == 0
+                && DisposedTab.FileGrid.ItemsSource is null && DisposedTab.FileGrid.Columns.Count == 0
+                && DisposedTab.Roots.Count == 0 && DisposedTab.History.Count == 0 && DisposedTab.BrowseStates.Count == 0
+                && DisposedTab.VersionStatusByPath.Count == 0 && DisposedTab.VersionSnapshots.Count == 0,
+                "Closing a tab releases its file entries, columns, tree roots, history, and version-control caches");
         }
-        finally { Probe.RequestExit(); }
+        finally { Probe?.RequestExit(); }
         if (AppMain.ScreenshotPath is { } Output)
             File.WriteAllText(Path.Combine(Path.GetDirectoryName(Output)!, "InternalPerformance.json"), JsonSerializer.Serialize(Metrics, new JsonSerializerOptions { WriteIndented = true }));
     }

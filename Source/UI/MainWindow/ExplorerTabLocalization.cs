@@ -55,6 +55,8 @@ public partial class ExplorerTab
                     Layout.SelectedPaths = Layout.SelectedPaths?.Where(AppMain.IsInsideSmokeScope).ToList();
                 }
         }
+        this.PinnedFilePaths = new((this.Settings.PinnedFilePaths ?? [])
+            .Where(Path => !string.IsNullOrWhiteSpace(Path) && (!AppMain.SmokeTest || AppMain.IsInsideSmokeScope(Path))), StringComparer.OrdinalIgnoreCase);
         LanguageService.SetLanguage(this.Settings.Language);
         this.HostWindow.RegisterFolderViews(this.Settings);
         this.Settings.UpgradeShortcutDefaults();
@@ -209,6 +211,7 @@ public partial class ExplorerTab
             LastPath = string.IsNullOrEmpty(this.CurrentPath) ? this.Settings.LastPath : this.CurrentPath,
             FileView = this.Settings.FileView,
             FileViewIconSize = this.Settings.FileViewIconSize,
+            PinnedFilePaths = this.CapturePinnedFilePaths(),
             FolderViews = this.HostWindow.CaptureFolderViews(),
             FolderViewDefaults = this.HostWindow.CaptureFolderViewDefaults(),
             FolderViewIconSizes = this.HostWindow.CaptureFolderIconSizes(),

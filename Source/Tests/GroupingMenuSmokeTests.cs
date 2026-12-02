@@ -110,6 +110,30 @@ public partial class ExplorerTab
             await Page.NavigateAsync(Root); Page.SelectPath(Alpha);
             GroupMenu = OpenMenu(Page); Click(GroupMenu, "Size"); Click(GroupMenu, "Descending");
             Page.ColumnMenuButton.ContextMenu!.IsOpen = false;
+            await Settle();
+            var Beta = Path.Combine(Root, "Beta.bin");
+            Button PinButton(string ItemPath) => Visuals<Button>(Page.FileGrid).Single(Button => Button.Name == "RowPinButton"
+                && Button.DataContext is FileEntry Entry && Entry.FullPath == ItemPath);
+            var OriginalOrder = Page.View!.Cast<FileEntry>().Select(Entry => Entry.FullPath).ToArray();
+            var PinFile = PinButton(Alpha);
+            Check(PinFile.IsVisible && Equals(PinFile.Content, "\uE718") && PinFile.ToolTip is string,
+                "Details displays an actionable pin icon in the file name cell");
+            PinFile.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Settle();
+            Check(Page.View!.Cast<FileEntry>().First().FullPath == Alpha
+                && Equals(PinButton(Alpha).Content, "\uE77A")
+                && Page.SelectedEntries().Single().FullPath == Alpha,
+                "Pinning a file puts it above all normal groups in descending order and retains selection");
+            var ChildPath = Path.Combine(Root, "Child");
+            PinButton(ChildPath).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Settle();
+            var TopGroup = (System.Windows.Data.CollectionViewGroup)Page.View.Groups![0];
+            Check(TopGroup.Items.OfType<FileEntry>().Select(Entry => Entry.FullPath).ToHashSet().SetEquals([Alpha, ChildPath]),
+                "Pinned files and folders share the first group");
+            PinButton(ChildPath).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Settle();
+            Check(Page.View.Cast<FileEntry>().Skip(1).Select(Entry => Entry.FullPath).SequenceEqual(OriginalOrder.Where(Path => Path != Alpha)),
+                "Unpinning a folder restores its normal position");
             Probe.PersistWorkspaceNow(); Probe.RequestExit(); Probe = null;
             await Open(); Page = Probe!.ActiveTab!; await Settle(); GroupMenu = OpenMenu(Page);
             Check(Page.FileGroupProperty == nameof(FileEntry.Size) && Page.FileGroupDescending
@@ -117,6 +141,23 @@ public partial class ExplorerTab
                 && Page.SelectedEntries().Single().FullPath == Alpha,
                 "Restart restores grouping field, direction, menu checks and file selection");
             Page.ColumnMenuButton.ContextMenu!.IsOpen = false;
+            Check(Page.View!.Cast<FileEntry>().First().FullPath == Alpha && Equals(PinButton(Alpha).Content, "\uE77A"),
+                "Restart restores a pinned entry and its unpin action");
+            await Page.ExecuteBackgroundCommandAsync("CDir.Group.None");
+            await Page.ExecuteBackgroundCommandAsync("CDir.Sort.Size");
+            await Page.ExecuteBackgroundCommandAsync("CDir.Sort.Descending");
+            Check(Page.View!.Cast<FileEntry>().First().FullPath == Alpha, "Pinning also takes priority in a flat Details view");
+            Page.ChangeFileView(FileViewMode.List);
+            Check(Page.View.Cast<FileEntry>().Where(Entry => !Entry.IsDirectory).First().FullPath == Beta,
+                "List view uses normal ordering");
+            Page.ChangeFileView(FileViewMode.Details);
+            await Settle();
+            Check(Page.View.Cast<FileEntry>().First().FullPath == Alpha, "Returning to Details restores pinned ordering");
+            PinButton(Alpha).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Settle();
+            Check(Page.View.Cast<FileEntry>().Where(Entry => !Entry.IsDirectory).First().FullPath == Beta
+                && Equals(PinButton(Alpha).Content, "\uE718"),
+                "Unpinning restores the previous column sort and pin action");
 
             Page.FileGroupProperty = ""; Page.FileGroupDescending = false;
             var Entries = Enumerable.Range(0, 10000).Select(Index => new FileEntry

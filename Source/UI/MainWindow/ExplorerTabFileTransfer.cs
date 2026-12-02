@@ -64,7 +64,7 @@ public partial class ExplorerTab
 
     private FileTransferPlan? PlanFileTransfer(IDataObject Data, string? Destination, DragDropEffects Allowed)
     {
-        if (this.WindowClosed || this.OperationBusy || this.Loading || ShellLocations.IsVirtual(Destination) || string.IsNullOrWhiteSpace(Destination)) return null;
+        if (this.WindowClosed || this.Loading || ShellLocations.IsVirtual(Destination) || string.IsNullOrWhiteSpace(Destination)) return null;
         var Effect = this.Settings.CopyOnDrop ? DragDropEffects.Copy : DragDropEffects.Move;
         try
         {
@@ -118,7 +118,6 @@ public partial class ExplorerTab
 
     private async Task<bool> TransferFilesAsync(string[] Paths, string Destination, bool Move, byte[][]? ShellItemIds = null)
     {
-        if (this.OperationBusy) return false;
         var Request = new ShellTransferRequest(new System.Windows.Interop.WindowInteropHelper(this.HostWindow).Handle,
             Paths, Destination, Move, this.Files.OperationHistory, AppMain.SmokeTest,
             AppMain.SmokeTest && this.ReplaceTransferConflictsInSmoke, this.TransferCancellation, ShellItemIds);
@@ -153,7 +152,7 @@ public partial class ExplorerTab
     private DragDropEffects ShowFileTransferFeedback(IDataObject Data, DependencyObject? Source, bool Sidebar, DragDropEffects Allowed)
     {
         this.ClearFileTransferFeedback();
-        if (this.ReceivingFileDrop || this.WindowClosed || this.OperationBusy || this.Loading
+        if (this.ReceivingFileDrop || this.WindowClosed || this.Loading
             || this.FileTransferTarget(Source, Sidebar) is not { } Target || ShellLocations.IsVirtual(Target.Path)
             || (!HasFileDrop(Data) && !ShellDropData.IsPresent(Data))) return DragDropEffects.None;
         // Hovering must only query advertised formats, never request delayed contents.
@@ -224,7 +223,7 @@ public partial class ExplorerTab
         E.Handled = true;
         E.Effects = DragDropEffects.None;
         this.ClearFileTransferFeedback();
-        if (this.ReceivingFileDrop || this.OperationBusy || this.Loading || this.WindowClosed
+        if (this.ReceivingFileDrop || this.Loading || this.WindowClosed
             || this.FileTransferTarget(E.OriginalSource as DependencyObject, ReferenceEquals(Sender, this.SidebarPanel)) is not { } Target
             || ShellLocations.IsVirtual(Target.Path) || (!HasFileDrop(E.Data) && !ShellDropData.IsPresent(E.Data))) return;
         this.ReceivingFileDrop = true;

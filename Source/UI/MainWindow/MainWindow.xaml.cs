@@ -195,12 +195,16 @@ public partial class MainWindow : Window
             if (this.PresentedTab is { } Previous) Previous.IsHitTestVisible = false;
         }
         var HeaderControl = this.SeparatePinnedTabs && Page.IsTabPinned ? this.PinnedTabHeaders : this.TabHeaders;
-        HeaderControl.UpdateLayout();
-        (HeaderControl.ItemContainerGenerator.ContainerFromItem(this.Headers.Single(Header => ReferenceEquals(Header.Page, Page))) as FrameworkElement)?.BringIntoView();
-        if (ReferenceEquals(Page, this.PaneTabs(this.ActivePane).Last()) && !(this.SeparatePinnedTabs && Page.IsTabPinned))
+        // The first header is already at the start of its strip. Let WPF lay it out with the first frame.
+        if (this.IsLoaded)
         {
-            this.TabScroll.UpdateLayout();
-            this.NewTabButton.BringIntoView();
+            HeaderControl.UpdateLayout();
+            (HeaderControl.ItemContainerGenerator.ContainerFromItem(this.Headers.Single(Header => ReferenceEquals(Header.Page, Page))) as FrameworkElement)?.BringIntoView();
+            if (ReferenceEquals(Page, this.PaneTabs(this.ActivePane).Last()) && !(this.SeparatePinnedTabs && Page.IsTabPinned))
+            {
+                this.TabScroll.UpdateLayout();
+                this.NewTabButton.BringIntoView();
+            }
         }
         Page.RestoreTabFocus();
         this.PersistWorkspaceNow();
@@ -233,7 +237,9 @@ public partial class MainWindow : Window
     internal bool CloseTab(ExplorerTab Page)
     {
         if (!this.Tabs.Contains(Page)) return false;
-        if (Page.IsOperationBusy) { Page.ShowBusyCloseNotice(); return false; }
+        // A running copy or delete continues after its tab closes; only closing the
+        // window (including through its final tab) waits for it.
+        if (this.Tabs.Count == 1 && Page.IsOperationBusy) { Page.ShowBusyCloseNotice(); return false; }
         // The final tab follows the same saved close behavior as the caption button.
         if (this.Tabs.Count == 1) { this.Close(); return true; }
         var Pane = this.PaneFor(Page);
@@ -284,6 +290,19 @@ public partial class MainWindow : Window
             if (!ReferenceEquals(Page, Source)) Page.ApplySharedUIPreferences(this.SharedUIPreferences);
         this.UpdatePinnedTabLayout(Source.PageSettings.SeparatePinnedTabs);
         this.PersistWorkspaceNow();
+    }
+
+    internal static void SynchronizeSidebarCategories(ExplorerTab Source)
+    {
+        if (Application.Current is null) return;
+        foreach (var Window in Application.Current.Windows.OfType<MainWindow>().ToArray())
+            foreach (var Page in Window.Tabs.ToArray())
+            {
+                if (ReferenceEquals(Page, Source)
+                    || !string.Equals(Page.SidebarSettingsScope, Source.SidebarSettingsScope, StringComparison.OrdinalIgnoreCase)) continue;
+                var (Categories, Order) = Source.CaptureSidebarCategories();
+                Page.ApplySidebarCategories(Categories, Order);
+            }
     }
 
     private void NewTabClick(object Sender, RoutedEventArgs E) => this.AddTab();
@@ -347,13 +366,6 @@ public partial class MainWindow : Window
         E.Handled = true;
         if (Sender is not MenuItem { DataContext: TabHeader Header, Tag: string Command }) return;
         var Targets = this.TabsForCloseCommand(Header.Page, Command);
-        // Check the whole batch before changing the tab collection.
-        if (Targets.FirstOrDefault(Page => Page.IsOperationBusy) is { } Busy)
-        {
-            this.SelectTab(Busy);
-            Busy.ShowBusyCloseNotice();
-            return;
-        }
         if (Targets.Length == 0) return;
         if (Command == "CloseTab") { this.CloseTab(Header.Page); return; }
         var SelectAnchor = this.ActiveTab is null || Targets.Contains(this.ActiveTab);
@@ -446,6 +458,11 @@ public partial class MainWindow : Window
     }
     internal IntPtr BrowserAppCommand(IntPtr Window, int Message, IntPtr WParam, IntPtr LParam, ref bool Handled)
     {
+        if (!AppMain.SmokeTest && UserEnvironmentService.IsEnvironmentChange(Message, LParam))
+        {
+            UserEnvironmentService.Apply();
+            return IntPtr.Zero;
+        }
         if (Message == 0x020E) // WM_MOUSEHWHEEL is not exposed as a WPF wheel event.
         {
             var Position = new Point((short)(LParam.ToInt64() & 0xffff), (short)((LParam.ToInt64() >> 16) & 0xffff));
@@ -541,6 +558,12 @@ public partial class MainWindow : Window
         return false;
     }
 
+    // Operations from closed tabs still run on background threads that end with
+    // the process, so the last window waits for every operation in the process.
+    internal bool OperationsBlockExit => this.Tabs.Any(Page => Page.IsOperationBusy)
+        || ExplorerTab.RunningOperationCount > 0
+            && Application.Current?.Windows.OfType<MainWindow>().All(Window => ReferenceEquals(Window, this) || !Window.IsVisible) != false;
+
     private void WindowClosing(object? Sender, CancelEventArgs E)
     {
         if (this.SessionIsEnding) return;
@@ -553,12 +576,12 @@ public partial class MainWindow : Window
             this.Hide();
             return;
         }
-        var Busy = this.Tabs.FirstOrDefault(Page => Page.IsOperationBusy);
-        if (Busy is not null)
+        if (this.OperationsBlockExit)
         {
             E.Cancel = true;
-            this.SelectTab(Busy);
-            Busy.ShowBusyCloseNotice();
+            var Busy = this.Tabs.FirstOrDefault(Page => Page.IsOperationBusy);
+            if (Busy is not null) this.SelectTab(Busy);
+            (Busy ?? this.ActiveTab)?.ShowBusyCloseNotice();
             return;
         }
         if (!this.ChooseExitPersistence()) { E.Cancel = true; return; }

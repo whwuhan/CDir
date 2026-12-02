@@ -108,7 +108,7 @@ public partial class ExplorerTab
                 && this.PlanFileTransfer(new DataObject(DataFormats.Text, "Not files"), Target, DragDropEffects.All) is null,
                 "Drag negotiation rejects unavailable modes same-directory drops recursive targets and non-file data");
             this.OperationBusy = true;
-            Check(this.PlanFileTransfer(Data, Inbox, DragDropEffects.All) is null, "An ongoing file operation prevents a second transfer");
+            Check(this.PlanFileTransfer(Data, Inbox, DragDropEffects.All) is not null, "A second transfer can start while another file operation runs");
             this.OperationBusy = false;
             this.Loading = true;
             Check(this.PlanFileTransfer(Data, Inbox, DragDropEffects.All) is null, "Navigation loading prevents a transfer to a changing target");

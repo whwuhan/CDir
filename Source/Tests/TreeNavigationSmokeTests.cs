@@ -346,6 +346,53 @@ public partial class ExplorerTab
             Check(Branch(ParentNode).All(Node => !Node.IsExpanded) && !Unloaded.IsLoaded,
                 "Collapse cancels an in-flight recursive expansion and does not load unopened directories");
             ParentNode.Children.Remove(Unloaded);
+
+            // Leaf folders (empty, files-only, or hidden-subdir-only while hidden items are off)
+            // must not show an expand arrow before being clicked; adding/removing a subfolder updates it.
+            var ArrowRoot = Directory.CreateDirectory(Path.Combine(Fixture, "ArrowProbe")).FullName;
+            var EmptyDir = Directory.CreateDirectory(Path.Combine(ArrowRoot, "EmptyFolder")).FullName;
+            var FilesOnlyDir = Directory.CreateDirectory(Path.Combine(ArrowRoot, "FilesOnlyFolder")).FullName;
+            File.WriteAllText(Path.Combine(FilesOnlyDir, "only-a-file.txt"), "data");
+            var HiddenOnlyDir = Directory.CreateDirectory(Path.Combine(ArrowRoot, "HiddenSubdirOnly")).FullName;
+            var HiddenChild = Directory.CreateDirectory(Path.Combine(HiddenOnlyDir, ".hidden"));
+            File.SetAttributes(HiddenChild.FullName, File.GetAttributes(HiddenChild.FullName) | FileAttributes.Hidden);
+            File.WriteAllText(Path.Combine(HiddenOnlyDir, "readme.txt"), "data");
+            var WithChildDir = Directory.CreateDirectory(Path.Combine(ArrowRoot, "WithSubfolder")).FullName;
+            Directory.CreateDirectory(Path.Combine(WithChildDir, "Nested"));
+            var InitialShowHidden = this.Settings.ShowHidden;
+            this.Settings.ShowHidden = false;
+            try
+            {
+                await this.NavigateAsync(ArrowRoot, RevealTree: true, SyncNavigationTree: true);
+                await Settle();
+                var ArrowRootNode = Branch(this.Roots[0]).Single(Node => SamePath(Node.FullPath, ArrowRoot));
+                await this.EnsureChildrenAsync(ArrowRootNode);
+                ArrowRootNode.IsExpanded = true;
+                await Settle();
+                Visibility ArrowVisibility(string FolderPath)
+                {
+                    var Node = ArrowRootNode.Children.Single(Child => SamePath(Child.FullPath, FolderPath));
+                    var Item = Container(Node);
+                    return ((System.Windows.Controls.Primitives.ToggleButton)Item.Template.FindName("Expander", Item)).Visibility;
+                }
+                Check(ArrowVisibility(EmptyDir) == Visibility.Hidden
+                    && ArrowVisibility(FilesOnlyDir) == Visibility.Hidden
+                    && ArrowVisibility(HiddenOnlyDir) == Visibility.Hidden
+                    && ArrowVisibility(WithChildDir) == Visibility.Visible,
+                    "Directory tree hides expand arrows on empty, files-only, and hidden-subdir-only folders while showing them on folders with visible subfolders");
+                var AddedSub = Directory.CreateDirectory(Path.Combine(FilesOnlyDir, "Appeared")).FullName;
+                await this.RefreshAsync(RefreshTree: true);
+                await Settle();
+                Check(ArrowVisibility(FilesOnlyDir) == Visibility.Visible,
+                    "Refreshing reveals the expand arrow once a subfolder is created inside a previously files-only folder");
+                Directory.Delete(AddedSub);
+                await this.RefreshAsync(RefreshTree: true);
+                await Settle();
+                Check(ArrowVisibility(FilesOnlyDir) == Visibility.Hidden,
+                    "Refreshing hides the expand arrow again once the last subfolder is removed");
+            }
+            finally { this.Settings.ShowHidden = InitialShowHidden; }
+
             await this.NavigateAsync(Deep);
             await Settle();
 

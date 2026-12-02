@@ -102,9 +102,9 @@ public partial class ExplorerTab
             this.OperationBusy = true;
             // The completed copy refreshed and regenerated the breadcrumb buttons.
             Current = SegmentButton(Child);
-            var BusyDrop = Route(Current, DragDrop.PreviewDropEvent, RemainingData);
-            Check(BusyDrop.Handled && BusyDrop.Effects == DragDropEffects.None,
-                "A busy application rejects a second operation through the address bar");
+            var BusyOver = Route(Current, DragDrop.PreviewDragOverEvent, RemainingData);
+            Check(BusyOver.Handled && BusyOver.Effects == DragDropEffects.Copy,
+                "The address bar accepts another transfer while a file operation runs");
             this.OperationBusy = false;
         }
         finally

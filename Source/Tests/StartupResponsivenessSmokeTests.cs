@@ -1,7 +1,9 @@
+using System.ComponentModel;
 using System.IO;
 using System.Reflection;
 using System.Text.Json;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Threading;
 using CDir.Models;
@@ -31,6 +33,13 @@ public partial class ExplorerTab
         var Probe = new MainWindow(SettingsFile, RestoreWorkspace: true, InitialWorkspace: State)
             { Owner = this.HostWindow, ShowActivated = false, ShowInTaskbar = false };
         var Page = Probe.ActiveTab!;
+        var SourceProperty = DependencyPropertyDescriptor.FromProperty(ItemsControl.ItemsSourceProperty, typeof(DataGrid));
+        var StartupBindings = 0;
+        void CountBinding(object? Sender, EventArgs Args)
+        {
+            if (Page.FileGrid.ItemsSource is not null) StartupBindings++;
+        }
+        SourceProperty.AddValueChanged(Page.FileGrid, CountBinding);
         Page.BeforeColumnMeasurementForTests = async () =>
         {
             Started.TrySetResult(!Page.Dispatcher.CheckAccess());
@@ -43,6 +52,7 @@ public partial class ExplorerTab
             Probe.Show();
             Check(await Started.Task.WaitAsync(TimeSpan.FromSeconds(15)),
                 "Automatic font measurement runs away from the UI dispatcher");
+            Check(StartupBindings == 1, "The first directory binds the file grid once before automatic column fitting");
             Check(Page.IsInitialContentReady && Page.IsVisible && Page.IsHitTestVisible && !Page.Loading
                 && Probe.PreferencesMenuItem.IsEnabled && !Probe.WorkspaceRestored.IsCompleted,
                 "A drawn startup file panel is usable while automatic width measurement is deliberately held");
@@ -77,6 +87,7 @@ public partial class ExplorerTab
         }
         finally
         {
+            SourceProperty.RemoveValueChanged(Page.FileGrid, CountBinding);
             Release.TrySetResult();
             Page.BeforeColumnMeasurementForTests = null;
             Probe.RequestExit();

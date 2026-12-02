@@ -79,17 +79,18 @@ public sealed class FolderNode : INotifyPropertyChanged
             this.Changed();
         }
     }
-    public FolderNode(string Name, string FullPath, bool IsDrive = false, string? NameKey = null)
+    public FolderNode(string Name, string FullPath, bool IsDrive = false, string? NameKey = null, bool HasChildren = true)
     {
         this.OriginalName = Name;
         this.NameKey = NameKey;
         this.FullPath = FullPath;
         this.IsDrive = IsDrive;
-        if (!this.IsPlaceholder) this.Children.Add(new FolderNode("", "", NameKey: "TreeExpandHint"));
+        if (!this.IsPlaceholder && HasChildren) this.Children.Add(new FolderNode("", "", NameKey: "TreeExpandHint"));
     }
     public FolderNode(DriveEntry Drive) : this(Drive.Name, Drive.FullPath, true) => this.NameProvider = () => Drive.Name;
     // Reuse completed directory reads, keeping mutable nodes and in-flight loads independent.
-    private FolderNode(FolderNode Source, bool CloneChildren = true) : this(Source.OriginalName, Source.FullPath, Source.IsDrive, Source.NameKey)
+    private FolderNode(FolderNode Source, bool CloneChildren = true)
+        : this(Source.OriginalName, Source.FullPath, Source.IsDrive, Source.NameKey, HasChildren: Source.Children.Count > 0)
     {
         this.NameProvider = Source.NameProvider;
         this.VersionStatus = Source.VersionStatus;
@@ -99,6 +100,18 @@ public sealed class FolderNode : INotifyPropertyChanged
         foreach (var Child in Source.Children) this.Children.Add(new FolderNode(Child));
         this.IsLoaded = true;
         this.IsExpanded = Source.IsExpanded;
+    }
+    internal void SetHasSubdirectories(bool HasSubdirectories)
+    {
+        if (this.IsPlaceholder || this.IsLoaded) return;
+        if (HasSubdirectories)
+        {
+            if (this.Children.Count == 0) this.Children.Add(new FolderNode("", "", NameKey: "TreeExpandHint"));
+        }
+        else if (this.Children.Count == 1 && this.Children[0].IsPlaceholder)
+        {
+            this.Children.Clear();
+        }
     }
     internal FolderNode CloneLoadedTree() => new(this);
     internal FolderNode CloneRootEntry() => new(this, CloneChildren: false);

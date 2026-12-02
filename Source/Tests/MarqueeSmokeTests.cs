@@ -17,6 +17,7 @@ public partial class ExplorerTab
     private async Task RunMarqueeSmokeChecksAsync(List<string> Passed)
     {
         await this.RunSelectionEscapeSmokeChecksAsync(Passed);
+        await this.RunSelectAllSmokeChecksAsync(Passed);
         var InitialPath = this.CurrentPath;
         var InitialSort = this.SortProperty;
         var InitialDirection = this.SortDirection;
@@ -135,7 +136,8 @@ public partial class ExplorerTab
             var Header = FindVisualChild<DataGridColumnHeader>(this.FileGrid)!;
             Check(!this.PrepareMarqueeSelection(Header, Start, ModifierKeys.None, 1), "Headers cannot start marquee selection");
             this.OperationBusy = true;
-            Check(!this.PrepareMarqueeSelection(Cell, Start, ModifierKeys.None, 1), "Busy file operations prevent new marquee selection");
+            Check(this.PrepareMarqueeSelection(Cell, Start, ModifierKeys.None, 1), "Running file operations still allow marquee selection");
+            this.EndMarqueeSelection(Cancel: true);
             this.OperationBusy = false;
             this.PrepareMarqueeSelection(Cell, Start, ModifierKeys.None, 1);
             this.UpdateMarqueeSelection(new Point(Start.X - 50, Viewport.Bounds.Bottom + 50));

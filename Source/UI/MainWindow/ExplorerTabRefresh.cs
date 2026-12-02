@@ -43,7 +43,7 @@ public partial class ExplorerTab
         try
         {
             var Updated = await Task.Run(() => this.Files.GetEntries(Path, ShowHidden, SortByName: false));
-            bool Current() => !this.WindowClosed && !this.OperationBusy && !this.Loading && Navigation == this.NavigationVersion
+            bool Current() => !this.WindowClosed && !this.Loading && Navigation == this.NavigationVersion
                 && Search == this.SearchVersion && Request == this.FolderRefreshVersion && SamePath(Path, this.CurrentPath);
             if (this.InlineRenameTarget is not null) { this.FolderRefreshPending = true; return; }
             if (!Current()) return;
@@ -66,13 +66,16 @@ public partial class ExplorerTab
             else this.RefreshFileRows(Updated);
             this.QueueShellColumnValues();
             this.QueueDriveUsageRefresh(Path);
+            var HasChildDirs = Updated.Any(Entry => Entry.IsDirectory);
+            foreach (var Node in this.AllVersionNodes())
+                if (!Node.IsLoaded && SamePath(Node.FullPath, Path)) Node.SetHasSubdirectories(HasChildDirs);
             var Trees = await Task.Run(() =>
             {
                 var Known = new Dictionary<string, IReadOnlyList<DirectoryEntry>?>(StringComparer.OrdinalIgnoreCase);
                 IReadOnlyList<DirectoryEntry>? ReadChildren(string Directory)
                 {
                     if (Known.TryGetValue(Directory, out var Cached)) return Cached;
-                    try { return Known[Directory] = this.Files.GetDirectories(Directory, ShowHidden); }
+                    try { return Known[Directory] = this.Files.GetDirectories(Directory, ShowHidden, ProbeChildren: true); }
                     catch (Exception Error) when (Error is IOException or UnauthorizedAccessException or System.Security.SecurityException)
                     { return Known[Directory] = null; }
                 }
@@ -83,6 +86,7 @@ public partial class ExplorerTab
             var WasSuppressed = this.SuppressTreeSelectionScroll;
             this.SyncingTree = true;
             this.SuppressTreeSelectionScroll = true;
+            var Unprobed = new List<FolderNode>();
             try
             {
                 foreach (var Tree in Trees)
@@ -90,12 +94,24 @@ public partial class ExplorerTab
                     if (Tree.Children is null || !Tree.Node.IsLoaded || Tree.Node.LoadTask is not null || Tree.Node.LoadVersion != Tree.Version) continue;
                     var Existing = Tree.Node.Children.Where(Node => !Node.IsPlaceholder)
                         .ToDictionary(Node => Node.FullPath, StringComparer.OrdinalIgnoreCase);
-                    var Children = Tree.Children.Select(Child => Existing.TryGetValue(Child.FullPath, out var Node)
-                        && Node.Name == Child.Name ? Node : new FolderNode(Child.Name, Child.FullPath)).ToArray();
+                    var Children = Tree.Children.Select(Child =>
+                    {
+                        if (Existing.TryGetValue(Child.FullPath, out var Node) && Node.Name == Child.Name)
+                        {
+                            if (Node.IsLoaded) return Node;
+                            if (Child.Probed) Node.SetHasSubdirectories(Child.HasSubdirectories);
+                            else Unprobed.Add(Node);
+                            return Node;
+                        }
+                        var Created = new FolderNode(Child.Name, Child.FullPath, HasChildren: Child.HasSubdirectories);
+                        if (!Child.Probed) Unprobed.Add(Created);
+                        return Created;
+                    }).ToArray();
                     ReconcileItems(Tree.Node.Children, Children);
                 }
             }
             finally { this.SyncingTree = WasSyncing; this.SuppressTreeSelectionScroll = WasSuppressed; }
+            if (Unprobed.Count > 0) this.QueueSubdirectoryProbe(Unprobed);
 
 
             this.ScheduleVersionRefresh();

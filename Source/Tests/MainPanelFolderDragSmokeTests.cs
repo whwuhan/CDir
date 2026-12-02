@@ -218,7 +218,7 @@ public partial class ExplorerTab
                 "Cancelled drags leave categories unchanged and remove the target highlight");
             this.ActiveMainPanelFolderDrag = Payload;
             this.OperationBusy = true;
-            try { Check(this.DraggedMainPanelFolders(Data) is null && this.CreateMainPanelFolderDrag() is null, "Busy file operations disable category drag additions"); }
+            try { Check(this.DraggedMainPanelFolders(Data) is not null, "Category drag additions remain available while a file operation runs"); }
             finally { this.OperationBusy = false; }
             this.Loading = true;
             try { Check(this.DraggedMainPanelFolders(Data) is null, "Navigation loading disables category drag additions"); }

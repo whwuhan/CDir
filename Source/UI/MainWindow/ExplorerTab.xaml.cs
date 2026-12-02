@@ -37,7 +37,17 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
     private string CurrentPath = "";
     private string? NavigatingPath;
     private bool Loading;
-    private bool OperationBusy;
+    // File operations run concurrently; browsing and file interactions stay
+    // available. Only tab/window closing, Preferences and Undo wait for them.
+    private int ActiveOperations;
+    // Operations of closed tabs keep running on background threads, so the
+    // process must not exit until every operation in it has finished.
+    internal static int RunningOperationCount { get; private set; }
+    private bool OperationBusy
+    {
+        get => this.ActiveOperations > 0;
+        set => this.ActiveOperations = value ? Math.Max(this.ActiveOperations, 1) : 0;
+    }
     private bool SyncingTree;
     private bool SuppressTreeSelectionScroll;
     private bool WindowClosed;
@@ -96,7 +106,7 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
             this.RefreshTimer.Stop();
             if (this.CurrentSearch.IsActive) { this.FolderRefreshPending = true; return; }
             if (this.WindowClosed) return;
-            if (this.Loading || this.OperationBusy || this.FolderRefreshGate.CurrentCount == 0) { this.RefreshTimer.Start(); return; }
+            if (this.Loading || this.FolderRefreshGate.CurrentCount == 0) { this.RefreshTimer.Start(); return; }
             await this.RefreshAsync();
         };
         this.ApplyGridLines();
@@ -143,6 +153,8 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
         var LoadedFavorites = await Favorites;
         if (this.WindowClosed) { this.InitialLayoutReady.TrySetResult(); return; }
         this.FavoritesList.ItemsSource = LoadedFavorites;
+        this.QueueSubdirectoryProbe(LoadedFavorites.Where(Favorite => !Favorite.IsVirtual).Select(Favorite => Favorite.Node)
+            .Concat(this.CustomCategories.SelectMany(Category => Category.Folders).Select(Folder => Folder.Node)));
         if (!AppMain.SmokeTest && this.InitialRoots is not { Length: > 0 }) await this.RefreshRootsAsync();
         if (this.InitialNavigationVersion == this.NavigationVersion && !this.WindowClosed)
         {
@@ -308,13 +320,30 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
                 foreach (var Key in this.BrowseStates.Keys.Where(Key => Key > this.HistoryIndex).ToArray()) this.BrowseStates.Remove(Key);
                 this.History.Add(this.CurrentPath);
                 this.HistoryTreeKeys.Add(TreeKey);
+                if (this.History.Count > 200)
+                {
+                    var Drop = this.History.Count - 200;
+                    this.History.RemoveRange(0, Drop);
+                    this.HistoryTreeKeys.RemoveRange(0, Drop);
+                    var Shifted = this.BrowseStates.Where(Pair => Pair.Key >= Drop)
+                        .ToDictionary(Pair => Pair.Key - Drop, Pair => Pair.Value);
+                    this.BrowseStates.Clear();
+                    foreach (var Pair in Shifted) this.BrowseStates[Pair.Key] = Pair.Value;
+                }
                 this.HistoryIndex = this.History.Count - 1;
             }
             this.UseNavigationTree(TreeKey);
             this.UpdateAddressPath(PreserveEditing: this.AddressEditing && (!this.IsInitialContentReady
                 || !RecordHistory && PreserveFilter && SamePath(OldPath, this.CurrentPath)));
             if (!PreserveFilter) this.SearchBox.Text = "";
-            this.ShowEntries(this.FolderEntries, SearchSelection);
+            var HasChildDirs = !Computer && Result.Entries.Any(Entry => Entry.IsDirectory);
+            if (!Computer)
+                foreach (var Node in this.AllVersionNodes())
+                    if (!Node.IsLoaded && SamePath(Node.FullPath, this.CurrentPath)) Node.SetHasSubdirectories(HasChildDirs);
+            // QueueSearch binds the normal directory's collection and restores its selection.
+            // The virtual drive view handles its collection separately.
+            if (Computer) this.ShowEntries(this.FolderEntries, SearchSelection);
+            this.QueueSearch(Debounce: false, Selection: SelectPath is null ? SearchSelection : [SelectPath]);
             // The directory is committed. Optional sizing/tree recovery must not
             // keep Open, navigation and Preferences disabled behind a drawn frame.
             this.Loading = false;
@@ -324,10 +353,8 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
                 this.IsInitialContentReady = true;
                 this.HostWindow.TabReady(this);
             }
-            if (SelectPath is not null) this.SelectPath(SelectPath);
             this.ConfigureWatcher();
             this.ScheduleVersionRefresh();
-            this.QueueSearch(Debounce: false, Selection: SelectPath is null ? SearchSelection : [SelectPath]);
             // Fit newly opened folders; explicit refresh commands refit after the filtered list is ready.
             if (!Computer && !PreserveFilter && this.Settings.AutoFitColumnsOnNavigation)
                 await this.FitVisibleColumnsAsync(Version);
@@ -368,19 +395,24 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
         {
             try
             {
-                var Children = await Task.Run(() => this.Files.GetDirectories(Node.FullPath, ShowHidden));
+                var Children = await Task.Run(() => this.Files.GetDirectories(Node.FullPath, ShowHidden, ProbeChildren: true));
                 if (LoadVersion != Node.LoadVersion || this.WindowClosed) return;
                 Node.Children.Clear();
                 var Slice = Stopwatch.StartNew();
-                foreach (var Child in Children)
+                var Overflow = new List<FolderNode>();
+                for (var Index = 0; Index < Children.Count; Index++)
                 {
                     if (LoadVersion != Node.LoadVersion || this.WindowClosed) return;
-                    Node.Children.Add(new FolderNode(Child.Name, Child.FullPath));
+                    var Child = Children[Index];
+                    var ChildNode = new FolderNode(Child.Name, Child.FullPath, HasChildren: Child.HasSubdirectories);
+                    Node.Children.Add(ChildNode);
+                    if (!Child.Probed) Overflow.Add(ChildNode);
                     if (Slice.ElapsedMilliseconds < 8) continue;
                     await Dispatcher.Yield(DispatcherPriority.Background);
                     Slice.Restart();
                 }
                 Node.IsLoaded = true;
+                if (Overflow.Count > 0) this.QueueSubdirectoryProbe(Overflow);
                 this.ScheduleVersionRefresh();
             }
             catch (System.Exception Ex)
@@ -595,7 +627,7 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
         // the same path in several independent trees. Rebuilding loses its origin.
         await this.RefreshCurrentFolderAsync(RefreshTree, NavigationTreeOnly: true, RebuildRows: RebuildRows);
         if (RefreshTree && Version == this.NavigationVersion && Key == this.NavigationTreeKey
-            && !this.Loading && !this.OperationBusy && this.InlineRenameTarget is null)
+            && !this.Loading && this.InlineRenameTarget is null)
             await this.SyncNavigationTreeAsync(Key, this.CurrentPath, Version, Reveal: true, ScrollToSelection: true);
     }
     private void ClearSearchClick(object Sender, RoutedEventArgs E) => this.SearchBox.Clear();
@@ -759,7 +791,7 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
     }
     private void OpenSelectedFilesWithDefaultApp()
     {
-        if (this.Loading || this.OperationBusy || this.IsVirtualLocation) return;
+        if (this.Loading || this.IsVirtualLocation) return;
         foreach (var Entry in this.SelectedEntries().Where(Entry => !Entry.IsDirectory)) this.OpenFileWithDefaultApp(Entry);
     }
     private async void OpenClick(object Sender, RoutedEventArgs E) => await this.OpenSelectedAsync();
@@ -828,7 +860,7 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
     private async void PasteClick(object Sender, RoutedEventArgs E) => await this.PasteAsync();
     private async Task PasteAsync()
     {
-        if (this.OperationBusy || this.Loading || this.IsVirtualLocation || this.CurrentPath.Length == 0) return;
+        if (this.Loading || this.IsVirtualLocation || this.CurrentPath.Length == 0) return;
         try
         {
             if (FailedFileClipboard is { } Failed && this.ReadClipboardVersion() == Failed.Version)
@@ -864,7 +896,7 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
     private async void NewFolderClick(object Sender, RoutedEventArgs E) => await this.NewFolderAsync();
     private async Task NewFolderAsync()
     {
-        if (this.OperationBusy || this.Loading || this.IsVirtualLocation || this.CurrentPath.Length == 0) return;
+        if (this.Loading || this.IsVirtualLocation || this.CurrentPath.Length == 0) return;
         this.CancelInlineRename();
         var Parent = this.CurrentPath;
         var Navigation = this.NavigationVersion;
@@ -875,7 +907,7 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
     private async void RenameClick(object Sender, RoutedEventArgs E) => await this.RenameAsync();
     private Task RenameAsync()
     {
-        if (!this.IsVirtualLocation && !this.OperationBusy && !this.Loading && this.SelectedEntries() is { Length: 1 } Entries)
+        if (!this.IsVirtualLocation && !this.Loading && this.SelectedEntries() is { Length: 1 } Entries)
             this.BeginFileRename(Entries[0].FullPath);
         return Task.CompletedTask;
     }
@@ -884,7 +916,7 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
     {
         if (this.IsComputer) return;
         if (this.IsRecycleBin) { await this.ExecuteRecycleSelectionAsync("delete"); return; }
-        if (this.OperationBusy || this.Loading) return;
+        if (this.Loading) return;
         var Entries = this.SelectedEntries();
         if (Entries.Length == 0) return;
         await this.DeleteShellSelectionAsync(Entries.Select(Entry => Entry.FullPath).ToArray(), Permanently: false);
@@ -892,11 +924,12 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
     private long OperationVersion;
     private async Task<bool> RunOperationAsync(string Progress, System.Action Action, string Success, bool RequiresSta = false)
     {
-        if (this.OperationBusy) return false;
         var Version = ++this.OperationVersion;
         ++this.FolderRefreshVersion;
         this.RefreshTimer.Stop();
-        this.OperationBusy = true;
+        this.ActiveOperations++;
+        RunningOperationCount++;
+        var Host = this.HostWindow;
         this.UpdateActions();
         this.ShowNotice(Progress);
         System.Exception? Failure = null;
@@ -920,10 +953,16 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
         }
-        finally { this.OperationBusy = false; this.UpdateActions(); }
+        finally
+        {
+            this.ActiveOperations = Math.Max(0, this.ActiveOperations - 1);
+            RunningOperationCount = Math.Max(0, RunningOperationCount - 1);
+            this.UpdateActions();
+        }
         void ShowResult()
         {
-            if (Version != this.OperationVersion || this.OperationBusy) return;
+            // A newer operation owns the status line until it finishes.
+            if (Version != this.OperationVersion) return;
             if (Failure is OperationCanceledException) this.ShowNotice(LanguageService.Text("OperationCancelled"));
             else if (Failure is not null) this.ShowNotice(LanguageService.Text("OperationIncomplete", FriendlyError(Failure)), true);
             else this.ShowNotice(Success);
@@ -932,10 +971,14 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
         ShowResult();
         try
         {
-            if (this.Loading) this.ScheduleRefresh();
-            else await this.RefreshCurrentFolderAsync(true);
-            foreach (var Tab in this.HostWindow.Tabs.Where(Tab => !ReferenceEquals(Tab, this)).ToArray())
-                if (Tab.Loading || Tab.OperationBusy) Tab.ScheduleRefresh();
+            // The tab may have been closed while the operation ran; other tabs still refresh.
+            if (!this.WindowClosed)
+            {
+                if (this.Loading) this.ScheduleRefresh();
+                else await this.RefreshCurrentFolderAsync(true);
+            }
+            foreach (var Tab in Host.Tabs.Where(Tab => !ReferenceEquals(Tab, this)).ToArray())
+                if (Tab.Loading) Tab.ScheduleRefresh();
                 else await Tab.RefreshCurrentFolderAsync(false);
         }
         finally { ShowResult(); }
@@ -1069,6 +1112,11 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
         this.EndMarqueeSelection();
         this.WindowClosed = true;
         this.ShellColumnsCancellation?.Cancel();
+        this.ShellColumnsCancellation?.Dispose();
+        this.ShellColumnsCancellation = null;
+        this.SubdirectoryProbeCancellation?.Cancel();
+        this.SubdirectoryProbeCancellation?.Dispose();
+        this.SubdirectoryProbeCancellation = null;
         if (this.AddressChildrenMenu is { } Children) Children.IsOpen = false;
         this.CloseRecycleBinView();
         CutClipboardChanged -= this.RefreshCutFeedback;
@@ -1082,10 +1130,44 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
         this.NavigationVersion++;
         this.CancelFolderSizes();
         this.Watcher?.Dispose();
+        this.Watcher = null;
         this.RefreshTimer.Stop();
         this.DriveUsageTimer.Stop();
         this.FileViewSaveTimer?.Stop();
+        this.MarqueeScrollTimer?.Stop();
         this.StopVersionControl();
+        if (this.CountedView is not null)
+        {
+            this.CountedView.CollectionChanged -= this.FileCountsChanged;
+            this.CountedView = null;
+        }
+        // Detach bindings and clear per-tab caches so closed tabs and their
+        // FileEntry/FolderNode/DataGridColumn trees are immediately reclaimable.
+        this.SyncingFileViews = true;
+        try { this.FileGrid.ItemsSource = null; this.FileTiles.ItemsSource = null; }
+        finally { this.SyncingFileViews = false; }
+        this.FileGrid.Columns.Clear();
+        this.ColumnsByKey.Clear();
+        this.ColumnHeaderHintStyles.Clear();
+        this.FolderTree.ItemsSource = null;
+        this.FavoritesList.ItemsSource = null;
+        this.SidebarSectionsList.ItemsSource = null;
+        this.StickySidebarAncestors.ItemsSource = null;
+        this.StickySidebarRoot.DataContext = null;
+        this.StickySidebarSection.DataContext = null;
+        this.StickySectionTarget = null;
+        this.StickyRowLayouts.Clear();
+        this.Entries = [];
+        this.FolderEntries = [];
+        this.View = null;
+        this.Roots.Clear();
+        this.CustomCategories.Clear();
+        this.SidebarSections.Clear();
+        this.History.Clear();
+        this.HistoryTreeKeys.Clear();
+        this.BrowseStates.Clear();
+        this.PendingSearchSelection.Clear();
+        this.ClearLifecycleHandlers();
     }
 
     [DllImport("user32.dll", EntryPoint = "GetClipboardSequenceNumber")]

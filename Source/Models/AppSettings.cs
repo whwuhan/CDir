@@ -24,6 +24,7 @@ internal sealed class AppSettings
 
     public FileViewMode FileView { get; set; } = FileViewMode.Details;
     public int FileViewIconSize { get; set; }
+    public List<string>? PinnedFilePaths { get; set; }
     public Dictionary<string, FileViewMode>? FolderViews { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, FileViewMode>? FolderViewDefaults { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, int>? FolderViewIconSizes { get; set; } = new(StringComparer.OrdinalIgnoreCase);

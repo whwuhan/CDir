@@ -269,9 +269,8 @@ public partial class ExplorerTab
             Check(Probe.Panes.Count == 2 && ReferenceEquals(C.Parent, A.Parent) && !C.IsTabPinned && !Probe.Panes.Contains(Source),
                 "Moving the last tab to another strip merges its empty pane and updates the pin state");
             Probe.SelectTab(D); D.OperationBusy = true;
-            Check(!Probe.CloseTab(D) && Probe.Panes.Count == 2, "A busy tab keeps its pane open");
+            Check(Probe.CloseTab(D) && Probe.Panes.Count == 1, "Closing the last nested tab, even during a file operation, restores a single full workspace");
             D.OperationBusy = false;
-            Check(Probe.CloseTab(D) && Probe.Panes.Count == 1, "Closing the last nested tab restores a single full workspace");
             await Settle();
             // Leave a clean two-pane example as the release preview.
             Probe.SelectTab(C); Drag = Begin(C); Target = Probe.ActivePane;

@@ -17,7 +17,7 @@ public partial class ExplorerTab
     private async void RecycleBinClick(object Sender, RoutedEventArgs E)
     {
         E.Handled = true;
-        if (!this.OperationBusy && !this.Loading) await this.NavigateAsync(CDir.Services.ShellLocations.RecycleBin, TreeKey: "quick-access");
+        if (!this.Loading) await this.NavigateAsync(CDir.Services.ShellLocations.RecycleBin, TreeKey: "quick-access");
     }
 
     private void ToggleSidebarClick(object Sender, RoutedEventArgs E)
@@ -93,10 +93,10 @@ public partial class ExplorerTab
         this.RestoreSidebarCategories(this.Settings.CustomCategories, this.Settings.SidebarOrder);
     }
 
-    private void RestoreSidebarCategories(IEnumerable<SidebarCategory>? Categories, IEnumerable<string>? Order = null)
+    private void RestoreSidebarCategories(IEnumerable<SidebarCategory>? Categories, IEnumerable<string>? Order = null, bool Clone = true)
     {
         var Restored = (Categories ?? []).Where(Category => Category is not null && !string.IsNullOrWhiteSpace(Category.Name))
-            .Select(Category => Category.Clone())
+            .Select(Category => Clone ? Category.Clone() : Category)
             .DistinctBy(Category => Category.Name, StringComparer.OrdinalIgnoreCase).ToArray();
         this.CustomCategories.Clear();
         var Ids = new HashSet<string>(StringComparer.Ordinal);
@@ -163,6 +163,46 @@ public partial class ExplorerTab
     private void SaveSidebarCategories()
     {
         if (!this.SaveSettings()) this.ShowNotice(LanguageService.Text("SettingsSaveError"), true);
+        MainWindow.SynchronizeSidebarCategories(this);
+    }
+
+    internal string SidebarSettingsScope => this.LayoutProbeSettingsFile ?? this.SettingsPath;
+
+    internal (SidebarCategory[] Categories, string[] Order) CaptureSidebarCategories()
+        => (this.CustomCategories.Select(Category => Category.Clone()).ToArray(), this.SidebarSections.Select(this.SidebarSectionKey).ToArray());
+
+    // Another tab saved its categories. Update in place so expanded bookmark
+    // trees and per-tab section expansion survive; a stale copy saved later
+    // would otherwise overwrite the other tab's bookmarks.
+    internal void ApplySidebarCategories(SidebarCategory[] Source, string[] Order)
+    {
+        if (this.WindowClosed) return;
+        var Existing = this.CustomCategories.GroupBy(Category => Category.Id, StringComparer.Ordinal)
+            .ToDictionary(Group => Group.Key, Group => Group.First(), StringComparer.Ordinal);
+        var Merged = new List<SidebarCategory>();
+        var Added = new List<FolderNode>();
+        foreach (var Incoming in Source)
+        {
+            if (!Existing.TryGetValue(Incoming.Id, out var Category))
+            {
+                Merged.Add(Incoming);
+                Added.AddRange(Incoming.Folders.Select(Folder => Folder.Node));
+                continue;
+            }
+            Category.Name = Incoming.Name;
+            var Folders = Category.Folders.GroupBy(Folder => Folder.FullPath, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(Group => Group.Key, Group => Group.First(), StringComparer.OrdinalIgnoreCase);
+            var Desired = Incoming.Folders.Select(Folder =>
+            {
+                if (Folders.TryGetValue(Folder.FullPath, out var Kept)) return Kept;
+                Added.Add(Folder.Node);
+                return Folder;
+            }).ToArray();
+            ReconcileItems(Category.Folders, Desired);
+            Merged.Add(Category);
+        }
+        this.RestoreSidebarCategories(Merged, Order, Clone: false);
+        if (Added.Count > 0) this.QueueSubdirectoryProbe(Added);
     }
 
     private void AddCategoryClick(object Sender, RoutedEventArgs E)

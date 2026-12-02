@@ -237,7 +237,7 @@ public partial class ExplorerTab
         if (TreeMenuFolder(Menu.DataContext) is not { IsPlaceholder: false }) { Menu.IsOpen = false; return; }
         UpdateMenuHeaders(Menu);
         foreach (var Item in Menu.Items.OfType<MenuItem>())
-            if (Item.Tag is "NewFolder") Item.IsEnabled = !this.WindowClosed && !this.OperationBusy && !this.Loading;
+            if (Item.Tag is "NewFolder") Item.IsEnabled = !this.WindowClosed && !this.Loading;
     }
 
     private async void ExpandAllSubfoldersClick(object Sender, RoutedEventArgs E)
@@ -296,6 +296,35 @@ public partial class ExplorerTab
         }));
         ++this.PanelFocusVersion;
         this.PanelTreeSyncRequested = false;
+    }
+
+    private CancellationTokenSource? SubdirectoryProbeCancellation;
+
+    private void QueueSubdirectoryProbe(IEnumerable<FolderNode> Nodes)
+    {
+        if (this.WindowClosed) return;
+        var Pending = Nodes.Where(Node => !Node.IsPlaceholder && !Node.IsLoaded && !CDir.Services.ShellLocations.IsVirtual(Node.FullPath)
+            && (!AppMain.SmokeTest || AppMain.IsInsideSmokeScope(Node.FullPath))).ToArray();
+        if (Pending.Length == 0) return;
+        var ShowHidden = this.Settings.ShowHidden;
+        this.SubdirectoryProbeCancellation ??= new CancellationTokenSource();
+        var Token = this.SubdirectoryProbeCancellation.Token;
+        _ = ProbeAsync();
+        async Task ProbeAsync()
+        {
+            try
+            {
+                var Results = await Task.Run(() => Pending.Select(Node =>
+                {
+                    Token.ThrowIfCancellationRequested();
+                    return (Node, HasChildren: this.Files.HasSubdirectories(Node.FullPath, ShowHidden));
+                }).ToArray(), Token);
+                if (this.WindowClosed || Token.IsCancellationRequested || ShowHidden != this.Settings.ShowHidden) return;
+                foreach (var (Node, HasChildren) in Results)
+                    if (!Node.IsLoaded) Node.SetHasSubdirectories(HasChildren);
+            }
+            catch (OperationCanceledException) { }
+        }
     }
 
     private void CollapseTreeBranches(IEnumerable<FolderNode> Roots)

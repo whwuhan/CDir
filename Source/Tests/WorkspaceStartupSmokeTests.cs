@@ -176,7 +176,10 @@ public partial class ExplorerTab
                     Check(Probe.Panes.All(Pane => Pane.Selected!.IsVisible && Pane.Selected.IsInitialLayoutReady)
                         && Probe.Tabs.All(Page => Page.IsTabPinned == State.Tabs[Probe.Tabs.IndexOf(Page)].IsPinned)
                         && Probe.Tabs.All(Page => Page.SelectedEntries().Any(Entry => Entry.Name == "File 00.txt")),
-                        "Concurrent startup preserves visible pane selections, pin flags and file selections: " + Trial);
+                        "Concurrent startup preserves visible pane selections, pin flags and file selections: " + Trial + " ("
+                        + string.Join("; ", Probe.Tabs.Where(Page => !Page.SelectedEntries().Any(Entry => Entry.Name == "File 00.txt"))
+                            .Select(Page => $"{Page.TabAlias}: selected={Page.FileGrid.SelectedItems.Count}, items={Page.FileGrid.Items.Count}, entries={Page.Entries.Count}"
+                                + $", view={Page.Settings.FileView}, loading={Page.Loading}, ready={Page.IsInitialLayoutReady}, visible={Page.IsVisible}, path={Page.CurrentPath}")) + ")");
                     Check(Probe.PersistWorkspaceNow() && DurableJsonStore.Read<WorkspaceState>(SettingsFile + ".workspace.json")
                         is { Tabs.Count: 12, ActiveTab: 11 }, "Only a complete twelve-tab workspace is saved after restoration: " + Trial);
                     Check(Ticks > 0, "The input dispatcher remains serviced during workspace startup: " + Trial);
