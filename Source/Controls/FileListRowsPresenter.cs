@@ -14,6 +14,7 @@ public sealed class FileListRowsPresenter : DataGridRowsPresenter, IScrollInfo
     private double Top;
     private double AvailableHeight;
     private int UpdatingBase;
+    private (ScrollViewer Owner, double Offset)? BaseRequest;
     private DataGrid? Grid => ItemsControl.GetItemsOwner(this) as DataGrid;
     private bool Grouped => this.Grid?.IsGrouping == true;
     private int Count => this.Grid?.Items.Count ?? 0;
@@ -43,29 +44,39 @@ public sealed class FileListRowsPresenter : DataGridRowsPresenter, IScrollInfo
 
     public FileListRowsPresenter() => this.RenderTransform = this.Shift;
 
-    private void Synchronize()
+    private void UpdateTailOffset()
     {
         // WPF's hierarchical virtualizer owns group headers and nested rows.
         // The flat-list tail offset cannot represent that variable-height layout.
-        if (this.Grouped) { this.Top = 0; this.Shift.Y = 0; return; }
-        this.Top = Math.Clamp(this.Top, 0, this.Maximum);
-        var BaseTop = Math.Floor(Math.Min(this.Top, Math.Max(0, base.ExtentHeight - base.ViewportHeight)));
-        if (Math.Abs(base.VerticalOffset - BaseTop) > .001)
-        {
-            this.UpdatingBase++;
-            try { base.SetVerticalOffset(BaseTop); }
-            finally { this.UpdatingBase--; }
-        }
+        if (this.Grouped) { this.Top = 0; this.Shift.Y = 0; this.BaseRequest = null; return; }
         this.Shift.Y = -Math.Max(0, this.Top - base.VerticalOffset) * this.RowHeight;
         base.ScrollOwner?.InvalidateScrollInfo();
     }
+
+    private void RequestBaseOffset()
+    {
+        if (this.Grouped || base.ScrollOwner is not { } Owner) return;
+        // WPF computes the native end during measure. Request the logical row
+        // once and use the resulting offset for the trailing space. Feeding the
+        // measured extent/viewport back into SetVerticalOffset can keep WPF
+        // recycling and measuring the same rows after input has stopped.
+        var Offset = Math.Floor(this.Top);
+        var Request = (Owner, Offset);
+        if (this.BaseRequest == Request) return;
+        this.BaseRequest = Request;
+        this.UpdatingBase++;
+        try { base.SetVerticalOffset(Offset); }
+        finally { this.UpdatingBase--; }
+    }
+
     private void SetTop(double Value)
     {
         if (double.IsNaN(Value)) throw new ArgumentOutOfRangeException(nameof(Value));
         this.Top = Math.Clamp(Value, 0, this.Maximum);
-        this.Synchronize();
-        this.InvalidateArrange();
+        this.RequestBaseOffset();
+        this.UpdateTailOffset();
     }
+
     protected override Size MeasureOverride(Size Available)
     {
         if (double.IsFinite(Available.Height)) this.AvailableHeight = Available.Height;
@@ -73,20 +84,21 @@ public sealed class FileListRowsPresenter : DataGridRowsPresenter, IScrollInfo
         Size Result;
         try { Result = base.MeasureOverride(Available); }
         finally { this.UpdatingBase--; }
-        this.Synchronize();
+        this.UpdateTailOffset();
         return Result;
     }
     protected override Size ArrangeOverride(Size Final)
     {
         var Result = base.ArrangeOverride(Final);
-        this.Synchronize();
+        this.UpdateTailOffset();
         return Result;
     }
     protected override void OnViewportOffsetChanged(Vector Old, Vector Current)
     {
         base.OnViewportOffsetChanged(Old, Current);
         if (this.Grouped) { this.Shift.Y = 0; return; }
-        if (this.UpdatingBase != 0) return;
+        if (this.UpdatingBase != 0 || Old.Y == Current.Y) return;
+        this.BaseRequest = null;
         this.Top = Math.Clamp(Current.Y, 0, this.Maximum);
         this.Shift.Y = 0;
         base.ScrollOwner?.InvalidateScrollInfo();
@@ -97,7 +109,7 @@ public sealed class FileListRowsPresenter : DataGridRowsPresenter, IScrollInfo
         try { base.OnItemsChanged(Sender, E); }
         finally { this.UpdatingBase--; }
         if (E.Action == NotifyCollectionChangedAction.Reset) this.Top = 0;
-        this.Synchronize();
+        this.SetTop(this.Top);
     }
     private double TopFor(int Index)
     {
@@ -116,6 +128,7 @@ public sealed class FileListRowsPresenter : DataGridRowsPresenter, IScrollInfo
         this.UpdatingBase++;
         try { base.BringIndexIntoView(Index); }
         finally { this.UpdatingBase--; }
+        this.BaseRequest = null;
         this.SetTop(Target);
     }
     private Rect MakeRowVisible(Visual Visual, Rect Bounds)

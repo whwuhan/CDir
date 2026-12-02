@@ -94,6 +94,22 @@ public partial class ExplorerTab
             await EndAtTop("Long list");
             Check(Page.FileGrid.ItemContainerGenerator.ContainerFromIndex(0) is null,
                 "Scrolling to the final row keeps distant rows virtualized");
+            // Restore a saved fractional offset close to the native end while
+            // the viewport is changing, then leave the dispatcher idle.
+            Viewer.ScrollToVerticalOffset(Page.FileGrid.Items.Count - 3.5);
+            Probe.Height += 13;
+            await Settle();
+            var Realizations = 0;
+            void CountRow(object? Sender, DataGridRowEventArgs Args) => Realizations++;
+            Page.FileGrid.LoadingRow += CountRow;
+            try
+            {
+                await Task.Delay(150);
+                await Settle();
+                Check(Realizations == 0 && Math.Abs(Viewer.VerticalOffset - (Page.FileGrid.Items.Count - 3.5)) < .01,
+                    "A fractional offset near the native end survives a resize and stops recycling rows at idle");
+            }
+            finally { Page.FileGrid.LoadingRow -= CountRow; }
             Viewer.ScrollToTop(); await Settle();
             Check(Viewer.VerticalOffset == 0 && (Page.FileGrid.ItemContainerGenerator.ContainerFromIndex(0) as DataGridRow)?.Margin.Bottom == 0,
                 "Scrolling back recycles rows without retaining the final row's padding");
