@@ -131,10 +131,11 @@ public partial class ExplorerTab
             var Right = await Add();
             Right.OperationBusy = true;
             await Invoke(C, "CloseRightTabs");
-            Check(Probe.Tabs.SequenceEqual(new[] { C, Middle, Right }) && !Middle.WindowClosed && !Right.WindowClosed
-                && ReferenceEquals(Probe.ActiveTab, Right),
-                "Bulk close checks running file operations before removing any tabs and reveals the busy workspace");
+            Check(Probe.Tabs.SequenceEqual(new[] { C }) && Middle.WindowClosed && Right.WindowClosed,
+                "Bulk close also closes tabs whose file operations keep running");
             Right.OperationBusy = false;
+            Middle = await Add();
+            Right = await Add();
             Probe.SelectTab(C);
             await Invoke(Middle, "CloseOtherTabs");
             Check(Probe.Tabs.Count == 1 && ReferenceEquals(Probe.ActiveTab, Middle) && C.WindowClosed && Right.WindowClosed,

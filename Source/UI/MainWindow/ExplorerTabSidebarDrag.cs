@@ -230,7 +230,7 @@ public partial class ExplorerTab
         {
             if (this.MainPanelDropCategory(Position) is { } Other && !ReferenceEquals(Other, Folder.Category))
             {
-                if (this.WindowClosed || this.OperationBusy || this.Loading) { this.ClearSidebarDropFeedback(); return DragDropEffects.None; }
+                if (this.WindowClosed || this.Loading) { this.ClearSidebarDropFeedback(); return DragDropEffects.None; }
                 this.ShowMainPanelDropHighlight(Other);
                 return DragDropEffects.Move;
             }

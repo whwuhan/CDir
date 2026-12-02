@@ -134,10 +134,12 @@ public partial class ExplorerTab
         private readonly bool GroupDescending;
         private readonly bool Descending;
         private readonly bool DirectoriesFirst;
+        private readonly bool PrioritizePins;
 
         internal FileViewComparer(ExplorerTab Tab)
         {
             this.Property = Tab.SortProperty;
+            this.PrioritizePins = Tab.IsDetailsView;
             this.Grouped = Tab.FileGroupProperty.Length > 0;
             this.GroupDescending = Tab.FileGroupDescending;
             this.Descending = Tab.SortDirection == ListSortDirection.Descending;
@@ -167,7 +169,8 @@ public partial class ExplorerTab
         public int Compare(object? Left, object? Right)
         {
             if (Left is not FileEntry A || Right is not FileEntry B) return 0;
-            if (this.Grouped)
+            if (this.PrioritizePins && A.IsPinned != B.IsPinned) return A.IsPinned ? -1 : 1;
+            if (this.Grouped && !(this.PrioritizePins && A.IsPinned))
             {
                 var Group = A.ViewGroupOrder.CompareTo(B.ViewGroupOrder);
                 if (Group == 0) Group = this.Comparison.Compare(A.ViewGroup, B.ViewGroup, System.Globalization.CompareOptions.StringSort);
@@ -207,10 +210,12 @@ public partial class ExplorerTab
         if (this.IsComputer) return;
         List.CustomSort = new FileViewComparer(this);
         if (this.FileGroupProperty.Length == 0) return;
-        if (this.IsDetailsView) List.GroupDescriptions.Add(new PropertyGroupDescription(nameof(FileEntry.ViewGroup)));
+        if (this.IsDetailsView) List.GroupDescriptions.Add(new PropertyGroupDescription(nameof(FileEntry.DetailsViewGroup)));
     }
     private void AssignFileGroup(FileEntry Entry, DateTime Today)
     {
+        Entry.CanPin = !this.IsVirtualLocation;
+        Entry.IsPinned = Entry.CanPin && this.PinnedFilePaths.Contains(Entry.FullPath);
         Entry.ViewGroup = this.IsComputer ? "" : this.GroupLabel(Entry, Today);
         // Group order follows the underlying dates and sizes, independently
         // of translated labels such as Small, Medium, Today and Yesterday.
@@ -223,7 +228,7 @@ public partial class ExplorerTab
             _ => this.ColumnGroup(Entry, Today).Order
         };
     }
-    private void RefreshBackgroundLayout()
+    private void RefreshBackgroundLayout(bool Reveal = true)
     {
         this.CancelInlineRename();
         this.EndMarqueeSelection();
@@ -254,16 +259,19 @@ public partial class ExplorerTab
         // realizes the old viewport and then builds it again for the selection.
         // Details starts at the first group; tiles position the anchor during
         // their next normal measure, before generating visible containers.
-        if (!this.IsDetailsView && Anchor is not null && FindVisualChild<CDir.Controls.FileTilePanel>(this.FileTiles) is { } Panel)
-            Panel.RevealAfterResize(this.FileTiles.Items.IndexOf(Anchor));
-        else FindVisualChild<ScrollViewer>(this.FileGrid)?.ScrollToTop();
+        if (Reveal)
+        {
+            if (!this.IsDetailsView && Anchor is not null && FindVisualChild<CDir.Controls.FileTilePanel>(this.FileTiles) is { } Panel)
+                Panel.RevealAfterResize(this.FileTiles.Items.IndexOf(Anchor));
+            else FindVisualChild<ScrollViewer>(this.FileGrid)?.ScrollToTop();
+        }
         this.FileLayoutStage?.Invoke("Reveal");
         this.HostWindow.PersistWorkspaceNow();
         this.FileLayoutStage?.Invoke("Persist");
     }
     private async Task PasteShortcutAsync()
     {
-        if (this.OperationBusy || this.Loading || this.IsVirtualLocation || this.CurrentPath.Length == 0) return;
+        if (this.Loading || this.IsVirtualLocation || this.CurrentPath.Length == 0) return;
         string[] Paths;
         try { Paths = this.ReadClipboardFiles()?.GetData(DataFormats.FileDrop) as string[] ?? []; }
         catch (Exception Error) when (Error is COMException or System.Threading.ThreadStateException) { Paths = []; }

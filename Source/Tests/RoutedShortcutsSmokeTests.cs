@@ -17,6 +17,7 @@ public partial class ExplorerTab
         Directory.CreateDirectory(Path.Combine(Fixture, "Folder"));
         File.WriteAllText(Path.Combine(Fixture, "File.txt"), "Shortcut routing fixture");
         var InitialTabs = this.HostWindow.Tabs.ToArray();
+        var UserClipboard = this.ReadClipboardFiles;
         void Check(bool Condition, string Name)
         {
             if (!Condition) throw new InvalidOperationException("Routed shortcut check failed: " + Name);
@@ -33,12 +34,15 @@ public partial class ExplorerTab
         try
         {
             await this.NavigateAsync(Fixture);
-            // File mutation commands are exercised while busy so routing can be checked without dialogs,
-            // launching a document, or consuming the user's clipboard. Their operations have separate tests.
+            // Commands are exercised while an operation is running so tab closing, Preferences and Undo
+            // stay blocked. File interactions remain available, so Paste reads an empty stub clipboard
+            // instead of the user's clipboard. Their operations have separate tests.
+            this.ReadClipboardFiles = () => null;
             foreach (var Definition in KeyboardShortcut.All.Where(Item => !Item.TerminalOnly
                 && Item.Id is not ("ToggleTerminal" or "CopyCurrentFolderPath" or "NewWindow")))
             {
                 this.CancelAddressEdit();
+                this.CancelInlineRename();
                 this.FileGrid.SelectedItems.Clear();
                 this.OperationBusy = true;
                 Check(KeyboardShortcut.TryParse(this.ShortcutBindings[Definition.Id], out var Key, out var Modifiers),
@@ -51,6 +55,10 @@ public partial class ExplorerTab
                 await Settle();
             }
             this.OperationBusy = false;
+            this.ReadClipboardFiles = UserClipboard;
+            this.CancelInlineRename();
+            foreach (var Created in Directory.GetDirectories(Fixture).Where(Path => !System.IO.Path.GetFileName(Path).Equals("Folder", StringComparison.Ordinal)))
+                Directory.Delete(Created, true);
             await this.NavigateAsync(Fixture, RecordHistory: false);
             this.FileGrid.SelectedItems.Clear();
             var SelectAll = new KeyEventArgs(new SmokeKeyboardDevice(ModifierKeys.Control), PresentationSource.FromVisual(this.FileGrid), 0, Key.A)
@@ -100,6 +108,7 @@ public partial class ExplorerTab
         finally
         {
             this.OperationBusy = false;
+            this.ReadClipboardFiles = UserClipboard;
             this.Settings.ShowSidebar = InitialSidebar;
             this.ApplySidebarVisibility();
             this.CancelAddressEdit();

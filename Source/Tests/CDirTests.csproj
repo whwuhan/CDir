@@ -13,6 +13,8 @@
     <Compile Include="SearchTests.cs" />
     <Compile Include="EnglishTextCaseTests.cs" />
     <Compile Include="FolderSizeTests.cs" />
+    <Compile Include="UserEnvironmentTests.cs" />
+    <Compile Include="../Services/UserEnvironmentService.cs" Link="Services/UserEnvironmentService.cs" />
     <Compile Include="../Services/FolderSizeService.cs" Link="Services/FolderSizeService.cs" />
     <Compile Include="../Models/FileEntry.cs" Link="Models/FileEntry.cs" />
     <Compile Include="../Models/SearchQuery.cs" Link="Models/SearchQuery.cs" />

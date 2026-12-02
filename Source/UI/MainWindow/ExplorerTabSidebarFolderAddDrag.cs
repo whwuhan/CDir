@@ -18,7 +18,6 @@ public partial class ExplorerTab
 
     private SidebarFolderAddSource? SidebarFolderAddFromSource(DependencyObject? Source, int ClickCount)
     {
-        if (this.OperationBusy) return null;
         if (FindAncestor<TreeViewItem>(Source) is { DataContext: FolderNode { IsPlaceholder: false } Node } Item
             && this.IsSidebarFolderTree(FindAncestor<TreeView>(Item)) && FindAncestor<ToggleButton>(Source) is null)
             return new(new FileEntry { Name = Node.Name, FullPath = Node.FullPath, IsDirectory = true }, Item);
@@ -36,7 +35,7 @@ public partial class ExplorerTab
 
     private async Task OpenSidebarTreeFolderAsync(TreeViewItem Item, bool Navigate, bool ToggleExpansion = false)
     {
-        if (this.OperationBusy || this.WindowClosed || Item.DataContext is not FolderNode Node) return;
+        if (this.WindowClosed || Item.DataContext is not FolderNode Node) return;
         ++this.PanelFocusVersion;
         this.PanelTreeSyncRequested = false;
         // Mouse selection must not run the keyboard-selection navigation handler.
@@ -80,7 +79,7 @@ public partial class ExplorerTab
 
     private void StartSidebarFolderAddDrag(SidebarFolderAddSource Source)
     {
-        if (this.OperationBusy || this.Loading || this.WindowClosed) return;
+        if (this.Loading || this.WindowClosed) return;
         if (Source.Element is Button Button) Button.ReleaseMouseCapture();
         if (Mouse.Captured is UIElement Captured && this.IsSidebarFolderTree(FindAncestor<TreeView>(Captured))) Captured.ReleaseMouseCapture();
         var Payload = new SidebarFolderAddPayload(this, Source.Folder);
@@ -100,7 +99,7 @@ public partial class ExplorerTab
     private FileEntry[]? SidebarFolderAddition(IDataObject Data)
     {
         if (this.DraggedMainPanelFolders(Data) is { } MainPanel) return MainPanel.Folders;
-        if (this.WindowClosed || this.OperationBusy || this.Loading) return null;
+        if (this.WindowClosed || this.Loading) return null;
         try
         {
             if (this.ActiveSidebarFolderAddDrag is not null && Data.GetDataPresent(SidebarFolderAddDragFormat, false)
@@ -124,7 +123,7 @@ public partial class ExplorerTab
 
     private bool AddDroppedFolders(FileEntry[] Folders, Point Position)
     {
-        if (this.OperationBusy || this.Loading || this.WindowClosed || this.FolderAdditionDropTarget(Folders, Position) is not { } Category
+        if (this.Loading || this.WindowClosed || this.FolderAdditionDropTarget(Folders, Position) is not { } Category
             || !this.AddFoldersToCategory(Category, Folders)) return false;
         if (this.SidebarSectionElement(Category) is { } Section) Section.IsExpanded = true;
         // A category shortcut drop does not browse the source or reveal its ancestors.

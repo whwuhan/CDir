@@ -57,16 +57,23 @@ public partial class MainWindow
         }
     }
 
-    private string? ReadSharedState(string Path)
+    private static string? ReadSharedStateSnapshot(string Path)
     {
-        try { return NormalizeSharedState(DurableJsonStore.ReadText(Path), string.Equals(Path, this.WorkspacePath, StringComparison.OrdinalIgnoreCase)); }
+        try { return DurableJsonStore.ReadText(Path); }
         catch (Exception Error) when (Error is IOException or UnauthorizedAccessException or JsonException or System.Security.SecurityException) { return null; }
+    }
+
+    private string? NormalizeSharedStateSnapshot(string Path, string? Snapshot)
+    {
+        if (Snapshot is null) return null;
+        try { return NormalizeSharedState(Snapshot, Workspace: string.Equals(Path, this.WorkspacePath, StringComparison.OrdinalIgnoreCase)); }
+        catch (JsonException) { return null; }
     }
 
     internal void RecordSharedWrite(string Path, string Json)
     {
         if (this.SharedStateBaselines.ContainsKey(Path))
-            this.SharedStateBaselines[Path] = NormalizeSharedState(Json, string.Equals(Path, this.WorkspacePath, StringComparison.OrdinalIgnoreCase));
+            this.SharedStateBaselines[Path] = Json;
     }
 
     private bool HasSharedStateConflict()
@@ -77,7 +84,8 @@ public partial class MainWindow
         if (this.WorkspacePath is { } Path && this.CaptureWorkspace() is { } State)
             Pending[Path] = NormalizeSharedState(JsonSerializer.Serialize(State), Workspace: true);
         return Pending.Any(Item => this.SharedStateBaselines.TryGetValue(Item.Key, out var Baseline)
-            && this.ReadSharedState(Item.Key) is { } Disk && Disk != Baseline && Disk != Item.Value);
+            && this.NormalizeSharedStateSnapshot(Item.Key, ReadSharedStateSnapshot(Item.Key)) is { } Disk
+            && Disk != Item.Value && Disk != this.NormalizeSharedStateSnapshot(Item.Key, Baseline));
     }
 
     private int PeerProbeActive;
@@ -164,7 +172,7 @@ public partial class MainWindow
     private bool RestoringWorkspace;
     private bool WorkspaceClosed;
     private bool LastWorkspaceMaximized;
-    private string? LastWorkspaceJson;
+    private string? LastWorkspaceHash;
     private DispatcherTimer? WorkspaceTimer;
     internal Task WorkspaceRestored { get; private set; } = Task.CompletedTask;
     // Keep directory/tree restoration bounded while still allowing input and
@@ -175,11 +183,12 @@ public partial class MainWindow
     {
         this.SharedSettingsPath = SettingsFile ?? (AppMain.SmokeTest ? null
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CDir", "Settings.json"));
-        if (this.SharedSettingsPath is { } SettingsPath) this.SharedStateBaselines[SettingsPath] = this.ReadSharedState(SettingsPath);
+        if (this.SharedSettingsPath is { } SettingsPath) this.SharedStateBaselines[SettingsPath] = ReadSharedStateSnapshot(SettingsPath);
         if (!Restore || AppMain.SmokeTest && SettingsFile is null) return null;
         this.WorkspacePath = (SettingsFile ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CDir", "Settings.json")) + ".workspace.json";
         this.SessionStore = new SessionWorkspaceStore(this.WorkspacePath);
-        this.SharedStateBaselines[this.WorkspacePath] = this.ReadSharedState(this.WorkspacePath);
+        // Keep the opening snapshots for exit conflict checks. Canonicalize only when comparing.
+        this.SharedStateBaselines[this.WorkspacePath] = ReadSharedStateSnapshot(this.WorkspacePath);
         this.RestoringWorkspace = true;
         if (!AppMain.SmokeTest && AppMain.StartupPath is not null) return null;
         var Saved = InitialWorkspace ?? (SettingsFile is null ? AppMain.StartupWorkspace : null)
@@ -285,6 +294,8 @@ public partial class MainWindow
         }
         finally
         {
+            // A durable save can wait on disk. Give the restored layout and input a turn first.
+            if (!this.WorkspaceClosed) await Dispatcher.Yield(DispatcherPriority.Background);
             this.RestoringWorkspace = false;
             if (this.WorkspacePath is not null && !this.WorkspaceClosed)
             {
@@ -311,11 +322,12 @@ public partial class MainWindow
             var State = this.CaptureWorkspace();
             if (State is null) return false;
             var Json = JsonSerializer.Serialize(State);
-            if (Json != this.LastWorkspaceJson || this.SaveOnExit == true && this.ReadSharedState(this.WorkspacePath) != NormalizeSharedState(Json, Workspace: true))
+            var Hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(Json)));
+            if (Hash != this.LastWorkspaceHash || this.SaveOnExit == true && this.NormalizeSharedStateSnapshot(this.WorkspacePath, ReadSharedStateSnapshot(this.WorkspacePath)) != NormalizeSharedState(Json, Workspace: true))
             {
                 DurableJsonStore.Write(this.WorkspacePath, Json);
                 this.WorkspaceWriteCount++;
-                this.LastWorkspaceJson = Json;
+                this.LastWorkspaceHash = Hash;
                 this.RecordSharedWrite(this.WorkspacePath, Json);
             }
             return true;

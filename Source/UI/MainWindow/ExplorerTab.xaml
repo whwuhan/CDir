@@ -1,4 +1,4 @@
-<UserControl x:Class="CDir.UI.ExplorerTab" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:models="clr-namespace:CDir.Models" xmlns:controls="clr-namespace:CDir.Controls" xmlns:services="clr-namespace:CDir.Services" FontWeight="{DynamicResource UIFontWeight}" Loaded="WindowLoaded">
+<UserControl x:Class="CDir.UI.ExplorerTab" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:CDir.UI" xmlns:models="clr-namespace:CDir.Models" xmlns:controls="clr-namespace:CDir.Controls" xmlns:services="clr-namespace:CDir.Services" FontWeight="{DynamicResource UIFontWeight}" Loaded="WindowLoaded">
   <UserControl.Resources>
     <ResourceDictionary>
     <ResourceDictionary.MergedDictionaries>
@@ -364,6 +364,35 @@
       <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="DataGridCell"><Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}"><ContentPresenter VerticalAlignment="Center" /></Border></ControlTemplate></Setter.Value></Setter>
       <Style.Triggers><Trigger Property="IsSelected" Value="True"><Setter Property="Background" Value="Transparent" /><Setter Property="Foreground" Value="{StaticResource HighlightText}" /></Trigger></Style.Triggers>
     </Style>
+    <Style x:Key="FilePinButton" TargetType="Button">
+      <Setter Property="Width" Value="{x:Static local:ExplorerTab.FilePinButtonWidth}" />
+      <Setter Property="Height" Value="20" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="Focusable" Value="False" />
+      <Setter Property="FontFamily" Value="Segoe MDL2 Assets" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="FontWeight" Value="Normal" />
+      <Setter Property="Foreground" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=DataGridRow}}" />
+      <Setter Property="Content" Value="&#xE718;" />
+      <Setter Property="ToolTip" Value="{DynamicResource TextPinItem}" />
+      <Setter Property="AutomationProperties.Name" Value="{DynamicResource TextPinItem}" />
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+        <Border x:Name="Surface" Background="Transparent"><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" /></Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="Background" Value="{StaticResource SurfaceHover}" /></Trigger>
+          <Trigger Property="IsPressed" Value="True"><Setter TargetName="Surface" Property="Background" Value="{StaticResource SurfacePressed}" /></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value></Setter>
+      <Style.Triggers>
+        <DataTrigger Binding="{Binding IsPinned}" Value="True">
+          <Setter Property="Content" Value="&#xE77A;" />
+          <Setter Property="ToolTip" Value="{DynamicResource TextUnpinItem}" />
+          <Setter Property="AutomationProperties.Name" Value="{DynamicResource TextUnpinItem}" />
+        </DataTrigger>
+        <DataTrigger Binding="{Binding CanPin}" Value="False"><Setter Property="Visibility" Value="Collapsed" /></DataTrigger>
+        <DataTrigger Binding="{Binding IsRenaming}" Value="True"><Setter Property="Visibility" Value="Collapsed" /></DataTrigger>
+      </Style.Triggers>
+    </Style>
 
     <Style x:Key="TileMetadataText" TargetType="TextBlock">
       <Setter Property="Foreground" Value="{StaticResource Muted}" />
@@ -569,7 +598,11 @@
                   <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="19" MaxWidth="19" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                   <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
                   <controls:TreeBranchLines x:Name="FavoriteBranch" Grid.RowSpan="2" IsBookmarkRoot="True" HeaderHeight="{Binding ActualHeight, ElementName=FavoriteFolderHeader}" IsExpanded="{Binding Node.IsExpanded}" ChildCount="{Binding Node.Children.Count}" IsHitTestVisible="False" />
-                  <ToggleButton x:Name="FavoriteExpander" Style="{StaticResource DirectoryTreeExpander}" IsChecked="{Binding Node.IsExpanded, Mode=TwoWay}" Click="SidebarFolderToggleClick" />
+                  <ToggleButton x:Name="FavoriteExpander" IsChecked="{Binding Node.IsExpanded, Mode=TwoWay}" Click="SidebarFolderToggleClick">
+                    <ToggleButton.Style><Style TargetType="ToggleButton" BasedOn="{StaticResource DirectoryTreeExpander}"><Style.Triggers>
+                      <DataTrigger Binding="{Binding Node.Children.Count}" Value="0"><Setter Property="Visibility" Value="Hidden" /></DataTrigger>
+                    </Style.Triggers></Style></ToggleButton.Style>
+                  </ToggleButton>
                   <Button x:Name="FavoriteFolderHeader" Style="{StaticResource SidebarFolderHeader}" Grid.Column="1" HorizontalContentAlignment="Stretch" Padding="0,2" Margin="0" FontSize="{DynamicResource UISidebarFavoriteFontSize}" Click="FavoriteClick" Tag="{Binding FullPath}" ToolTip="{Binding FullPath}">
                     <Grid>
                       <ContentPresenter x:Name="FavoriteContent" Content="{Binding Node}" ContentTemplate="{StaticResource BookmarkFolderContent}" />
@@ -757,7 +790,13 @@
               <DataGrid.ContextMenu><ContextMenu /></DataGrid.ContextMenu>
               <DataGrid.Columns>
                 <DataGridTemplateColumn Header="{DynamicResource TextNameColumn}" Width="*" MinWidth="230" SortMemberPath="Name" SortDirection="Ascending">
-                  <DataGridTemplateColumn.CellTemplate><DataTemplate><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="26" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions><controls:ShellIcon Path="{Binding FullPath}" VersionStatus="{Binding VersionStatus}" IsDirectory="{Binding IsDirectory}" Width="16" Height="16" HorizontalAlignment="Left" VerticalAlignment="Center" /><TextBlock Grid.Column="1" Text="{Binding Name}" Style="{StaticResource RenameLabel}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding FullPath}" /><TextBox Grid.Column="1" Style="{StaticResource RenameEditor}" FontSize="{DynamicResource UIFontFileList}" IsVisibleChanged="InlineRenameVisibleChanged" LostKeyboardFocus="InlineRenameLostFocus" /></Grid></DataTemplate></DataGridTemplateColumn.CellTemplate>
+                  <DataGridTemplateColumn.CellTemplate><DataTemplate><Grid>
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="26" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                    <controls:ShellIcon Path="{Binding FullPath}" VersionStatus="{Binding VersionStatus}" IsDirectory="{Binding IsDirectory}" Width="16" Height="16" HorizontalAlignment="Left" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" Text="{Binding Name}" Style="{StaticResource RenameLabel}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding FullPath}" />
+                    <TextBox Grid.Column="1" Style="{StaticResource RenameEditor}" FontSize="{DynamicResource UIFontFileList}" IsVisibleChanged="InlineRenameVisibleChanged" LostKeyboardFocus="InlineRenameLostFocus" />
+                    <Button x:Name="RowPinButton" Grid.Column="2" Style="{StaticResource FilePinButton}" Click="FilePinClick" />
+                  </Grid></DataTemplate></DataGridTemplateColumn.CellTemplate>
                 </DataGridTemplateColumn>
                 <DataGridTextColumn Header="{DynamicResource TextModifiedColumn}" Binding="{Binding DisplayModified}" Width="200" SortMemberPath="Modified" ElementStyle="{StaticResource FileMetadataText}" />
                 <DataGridTextColumn Header="{DynamicResource TextTypeColumn}" Binding="{Binding TypeName}" Width="120" SortMemberPath="TypeName" ElementStyle="{StaticResource FileMetadataText}" />

@@ -103,6 +103,7 @@ internal sealed partial class RegressionRunner
     {
         this.RunHistoryBackupChecks();
         this.RunFolderSizeChecks();
+        this.RunUserEnvironmentChecks();
         this.Test("Normalize quoted Unicode path", () =>
         {
             var Directory = this.MakeDirectory("路径 带空格");

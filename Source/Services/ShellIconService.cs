@@ -15,6 +15,7 @@ namespace CDir.Services;
 public static class ShellIconService
 {
     internal const int CacheCapacity = 1024;
+    internal const long CacheByteBudget = 96 * 1024 * 1024;
     internal const int ThumbnailWorkerCount = 2;
     internal const int PendingCapacity = 128 + 1 + ThumbnailWorkerCount;
     private const int QueueCapacity = 128;
@@ -29,6 +30,7 @@ public static class ShellIconService
     private static readonly Dictionary<IconKey, IconRequest> Pending = new();
     private static readonly Dictionary<IconKey, LinkedListNode<CacheEntry>> Cache = new();
     private static readonly LinkedList<CacheEntry> Recent = new();
+    private static long CacheBytes;
     // Four stock kinds and 249 allowed pixel sizes bound this separate, never-evicted fallback cache.
     private static readonly Dictionary<StockKey, BitmapSource> StockCache = new();
     private static bool Stopping;
@@ -166,6 +168,7 @@ public static class ShellIconService
             Volatile.Write(ref Generation, Generation + 1);
             Cache.Clear();
             Recent.Clear();
+            CacheBytes = 0;
             foreach (var Request in Pending.Values)
                 Request.Completion.TrySetResult(new ShellIconLoadResult(GetCachedStock(Request.Kind, Request.Key.Size), Retryable: true));
             Pending.Clear();
@@ -184,7 +187,11 @@ public static class ShellIconService
         lock (Sync)
         {
             foreach (var Key in Cache.Keys.Where(Entry => string.Equals(Entry.Path, Normalized, StringComparison.OrdinalIgnoreCase)).ToArray())
-                if (Cache.Remove(Key, out var Node)) Recent.Remove(Node);
+                if (Cache.Remove(Key, out var Node))
+                {
+                    CacheBytes = Math.Max(0, CacheBytes - Node.Value.Bytes);
+                    Recent.Remove(Node);
+                }
             foreach (var Key in Pending.Keys.Where(Entry => string.Equals(Entry.Path, Normalized, StringComparison.OrdinalIgnoreCase)).ToArray())
             {
                 if (!Pending.Remove(Key, out var Request)) continue;
@@ -205,7 +212,7 @@ public static class ShellIconService
 
     internal static ShellIconDiagnostics GetDiagnostics()
     {
-        lock (Sync) return new(Cache.Count, Pending.Count, Queue.Count + ThumbnailQueue.Count, Interlocked.Read(ref NativeRequestCount), StockCache.Count);
+        lock (Sync) return new(Cache.Count, Pending.Count, Queue.Count + ThumbnailQueue.Count, Interlocked.Read(ref NativeRequestCount), StockCache.Count, CacheBytes);
     }
 
     private static async Task<ShellIconLoadResult> WaitForResultAsync(IconRequest Request)
@@ -397,11 +404,22 @@ public static class ShellIconService
                 using var Preferences = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced");
                 Thumbnails = Preferences?.GetValue("IconsOnly") is not int IconsOnly || IconsOnly == 0;
             }
-            // Let WPF downsample the original high-resolution bitmap rather than
-            // asking the Shell to resize it with a lower-quality GDI stretch.
+            // Let WPF downsample reasonably sized artwork rather than asking the Shell
+            // for a low-quality GDI stretch, but cap oversized bitmaps (>256px) so
+            // full-resolution thumbnails never pin megabytes each in the icon cache.
             var Flags = 1u | (Thumbnails ? CacheOnly ? 0x18u : 0u : 4u);
             if (Factory.GetImage(new NativeIconSize { Width = Key.Size, Height = Key.Size }, Flags, out Bitmap) < 0 || Bitmap == IntPtr.Zero) return null;
-            var Image = Imaging.CreateBitmapSourceFromHBitmap(Bitmap, IntPtr.Zero, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+            BitmapSource Image = Imaging.CreateBitmapSourceFromHBitmap(Bitmap, IntPtr.Zero, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+            var MaxSide = Math.Max(Image.PixelWidth, Image.PixelHeight);
+            var Limit = Math.Max(Key.Size, 256);
+            if (MaxSide > Limit)
+            {
+                var Scale = (double)Limit / MaxSide;
+                var Scaled = new TransformedBitmap(Image, new ScaleTransform(Scale, Scale));
+                var Materialized = new WriteableBitmap(Scaled);
+                Materialized.Freeze();
+                return Materialized;
+            }
             Image.Freeze();
             return Image;
         }
@@ -487,6 +505,7 @@ public static class ShellIconService
         if (!Cache.TryGetValue(Key, out var Node)) return false;
         if (Node.Value.ExpiresAt < Environment.TickCount64)
         {
+            CacheBytes = Math.Max(0, CacheBytes - Node.Value.Bytes);
             Recent.Remove(Node);
             Cache.Remove(Key);
             return false;
@@ -497,15 +516,32 @@ public static class ShellIconService
         return true;
     }
 
+    private static long EstimateBytes(BitmapSource? Icon) => Icon is null ? 0 : (long)Icon.PixelWidth * Icon.PixelHeight * 4L;
+
     private static void AddCached(IconKey Key, BitmapSource? Icon, long Lifetime)
     {
-        if (Cache.Remove(Key, out var Existing)) Recent.Remove(Existing);
-        var Node = Recent.AddFirst(new CacheEntry(Key, Icon, Environment.TickCount64 + Lifetime));
+        var Now = Environment.TickCount64;
+        if (Cache.Remove(Key, out var Existing))
+        {
+            CacheBytes = Math.Max(0, CacheBytes - Existing.Value.Bytes);
+            Recent.Remove(Existing);
+        }
+        // Purge expired tail entries before admitting new bitmaps.
+        while (Recent.Last is { } Expired && Expired.Value.ExpiresAt < Now)
+        {
+            Recent.RemoveLast();
+            Cache.Remove(Expired.Value.Key);
+            CacheBytes = Math.Max(0, CacheBytes - Expired.Value.Bytes);
+        }
+        var Bytes = EstimateBytes(Icon);
+        var Node = Recent.AddFirst(new CacheEntry(Key, Icon, Now + Lifetime, Bytes));
         Cache[Key] = Node;
-        while (Cache.Count > CacheCapacity && Recent.Last is { } Oldest)
+        CacheBytes += Bytes;
+        while ((Cache.Count > CacheCapacity || CacheBytes > CacheByteBudget) && Cache.Count > 1 && Recent.Last is { } Oldest)
         {
             Recent.RemoveLast();
             Cache.Remove(Oldest.Value.Key);
+            CacheBytes = Math.Max(0, CacheBytes - Oldest.Value.Bytes);
         }
     }
 
@@ -530,7 +566,7 @@ public static class ShellIconService
 
     private sealed record IconKey(string Path, bool IsDirectory, int Size, bool OpenFolder, bool Thumbnail, long ThumbnailStamp);
     private sealed record StockKey(StockIconId Kind, int Size);
-    private sealed record CacheEntry(IconKey Key, BitmapSource? Icon, long ExpiresAt);
+    private sealed record CacheEntry(IconKey Key, BitmapSource? Icon, long ExpiresAt, long Bytes);
     private sealed class IconRequest(IconKey Key, StockIconId Kind, long Generation)
     {
         public IconKey Key { get; } = Key;
@@ -545,7 +581,7 @@ public static class ShellIconService
     }
 
     internal readonly record struct ShellIconLoadResult(ImageSource? Image, bool Retryable);
-    internal sealed record ShellIconDiagnostics(int CacheCount, int PendingCount, int QueuedCount, long NativeRequestCount, int StockCacheCount);
+    internal sealed record ShellIconDiagnostics(int CacheCount, int PendingCount, int QueuedCount, long NativeRequestCount, int StockCacheCount, long CacheBytes = 0);
 
     [Flags]
     private enum FileInfoFlags : uint { SmallIcon = 0x1, OpenIcon = 0x2, Icon = 0x100, LinkOverlay = 0x8000 }

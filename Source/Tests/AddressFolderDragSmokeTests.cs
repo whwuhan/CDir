@@ -78,8 +78,8 @@ public partial class ExplorerTab
                 && !this.PrepareAddressFolderDrag(this.AddressIcon, 2, new Point()),
                 "Address actions text editing and double-click editing do not prepare folder drags");
             this.OperationBusy = true;
-            try { Check(!this.PrepareAddressFolderDrag(this.AddressIcon, 1, new Point()), "Busy file operations block address folder drags"); }
-            finally { this.OperationBusy = false; }
+            try { Check(this.PrepareAddressFolderDrag(this.AddressIcon, 1, new Point()), "Address folder drags remain available while a file operation runs"); }
+            finally { this.OperationBusy = false; this.AddressFolderDragCandidate = null; }
             this.BeginAddressEdit();
             Check(!this.PrepareAddressFolderDrag(this.AddressIcon, 1, new Point()), "Editing the path prevents accidental address folder drags");
             this.EndAddressEdit();

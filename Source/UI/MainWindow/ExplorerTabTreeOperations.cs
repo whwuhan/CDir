@@ -31,7 +31,7 @@ public partial class ExplorerTab
 
     private async Task NewTreeFolderAsync(FolderNode? Node)
     {
-        if (Node is null || Node.IsPlaceholder || this.WindowClosed || this.OperationBusy || this.Loading) return;
+        if (Node is null || Node.IsPlaceholder || this.WindowClosed || this.Loading) return;
         var Parent = Node.FullPath;
         this.CancelInlineRename();
         string? NewPath = null;
@@ -44,7 +44,7 @@ public partial class ExplorerTab
         // main panel shows the Recycle Bin), or its pending read may predate creation.
         if (Node.IsLoaded && !Node.Children.Any(Child => SamePath(Child.FullPath, NewPath)))
         {
-            var Child = new FolderNode(Path.GetFileName(NewPath), NewPath);
+            var Child = new FolderNode(Path.GetFileName(NewPath), NewPath, HasChildren: false);
             var Index = 0;
             while (Index < Node.Children.Count && StringComparer.CurrentCultureIgnoreCase.Compare(Node.Children[Index].Name, Child.Name) < 0) Index++;
             Node.Children.Insert(Index, Child);

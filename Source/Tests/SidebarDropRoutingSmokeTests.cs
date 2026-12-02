@@ -224,12 +224,14 @@ public partial class ExplorerTab
                 this.ActiveSidebarFolderAddDrag = null;
                 await Settle();
             }
-            var CountBeforeBusy = Archive.Folders.Count;
+            var BusySource = Directory.CreateDirectory(Path.Combine(Source, "Added during operation")).FullName;
+            var BusyData = new DataObject(DataFormats.FileDrop, new[] { BusySource });
             this.OperationBusy = true;
             try
             {
-                Check(Route(Header(Archive), DragDrop.PreviewDropEvent, MoveOnlyData).Effects == DragDropEffects.None
-                    && Archive.Folders.Count == CountBeforeBusy, "Busy windows reject external shortcut drops");
+                Check(Route(Header(Archive), DragDrop.PreviewDropEvent, BusyData, DragDropEffects.Copy).Effects == DragDropEffects.Copy
+                    && Archive.Folders.Any(Folder => SamePath(Folder.FullPath, BusySource)) && Directory.Exists(BusySource),
+                    "External shortcut drops are accepted while a file operation runs");
             }
             finally { this.OperationBusy = false; }
         }

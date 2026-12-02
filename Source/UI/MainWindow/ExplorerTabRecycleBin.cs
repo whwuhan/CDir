@@ -52,7 +52,7 @@ public partial class ExplorerTab
 
     private async Task<bool> NavigateRecycleBinAsync(int? HistoryIndex, bool RecordHistory)
     {
-        if (this.WindowClosed || this.OperationBusy) return false;
+        if (this.WindowClosed) return false;
         if (this.IsRecycleBin && this.Loading) return false;
         if (this.IsRecycleBin && this.RecycleBinLoaded) { await this.RefreshRecycleBinAsync(); return true; }
         var Version = ++this.NavigationVersion;
@@ -201,7 +201,7 @@ public partial class ExplorerTab
 
     private async Task ExecuteRecycleSelectionAsync(string Verb)
     {
-        if (!this.IsRecycleBin || this.OperationBusy || this.Loading) return;
+        if (!this.IsRecycleBin || this.Loading) return;
         var Entries = this.SelectedEntries();
         if (Entries.Length == 0) return;
         var Location = this.RecycleBinViewTarget;

@@ -6,11 +6,13 @@ namespace CDir.Models;
 
 public sealed class FileEntry : INotifyPropertyChanged
 {
-    private readonly Dictionary<string, (string Text, object? Value)> ShellDetails = [];
-    public string this[string Key] => this.ShellDetails.TryGetValue(Key, out var Detail) ? Detail.Text : "";
-    internal object? ShellSortValue(string Key) => this.ShellDetails.TryGetValue(Key, out var Detail) ? Detail.Value : null;
+    private Dictionary<string, (string Text, object? Value)>? ShellDetails;
+    public string this[string Key] => this.ShellDetails is not null && this.ShellDetails.TryGetValue(Key, out var Detail) ? Detail.Text : "";
+    internal object? ShellSortValue(string Key) => this.ShellDetails is not null && this.ShellDetails.TryGetValue(Key, out var Detail) ? Detail.Value : null;
     internal void SetShellDetails(IReadOnlyDictionary<string, (string Text, object? Value)> Values)
     {
+        if (Values.Count == 0) return;
+        this.ShellDetails ??= new(Values.Count, StringComparer.Ordinal);
         foreach (var Pair in Values) this.ShellDetails[Pair.Key] = Pair.Value;
         PropertyChanged?.Invoke(this, new("Item[]"));
     }
@@ -36,6 +38,34 @@ public sealed class FileEntry : INotifyPropertyChanged
     private string? CachedTypeLanguage;
     private string? CachedTypeName;
     public string ViewGroup { get; set; } = "";
+    public object DetailsViewGroup => this.IsPinned ? PinnedGroup.Instance : this.ViewGroup;
+    private sealed class PinnedGroup
+    {
+        internal static readonly PinnedGroup Instance = new();
+        public override string ToString() => LanguageService.Text("PinnedItems");
+    }
+    private bool CurrentCanPin;
+    public bool CanPin
+    {
+        get => this.CurrentCanPin;
+        internal set
+        {
+            if (this.CurrentCanPin == value) return;
+            this.CurrentCanPin = value;
+            PropertyChanged?.Invoke(this, new(nameof(CanPin)));
+        }
+    }
+    private bool CurrentIsPinned;
+    public bool IsPinned
+    {
+        get => this.CurrentIsPinned;
+        internal set
+        {
+            if (this.CurrentIsPinned == value) return;
+            this.CurrentIsPinned = value;
+            PropertyChanged?.Invoke(this, new(nameof(IsPinned)));
+        }
+    }
     internal long ViewGroupOrder { get; set; }
     public string Name { get; init; } = string.Empty;
     public string FullPath { get; init; } = string.Empty;
@@ -202,4 +232,4 @@ public sealed record DriveEntry
         this.OriginalDescription = Description;
     }
 }
-public sealed record DirectoryEntry(string Name, string FullPath);
+public sealed record DirectoryEntry(string Name, string FullPath, bool HasSubdirectories = true, bool Probed = false);

@@ -152,24 +152,22 @@ public partial class ExplorerTab
             CategoryData.SetData(CategoryFolderDragFormat, CategoryPayload);
             this.ActiveCategoryFolderDrag = CategoryPayload;
             await Settle();
+            // A running file operation must not block category moves.
             this.OperationBusy = true;
             try
             {
-                Check(this.UpdateSidebarDragFeedback(CategoryData, Target(Other)) == DragDropEffects.None
-                    && !this.CompleteSidebarDrop(CategoryData, Target(Other)) && Work.Folders.Count == 2 && Other.Folders.Count == 1,
-                    "Busy operations reject a category move without removing either membership");
+                Check(this.UpdateSidebarDragFeedback(CategoryData, Target(Other)) == DragDropEffects.Move
+                    && this.CompleteSidebarDrop(CategoryData, Target(Other)) && Work.Folders.Count == 1
+                    && ReferenceEquals(Other.Folders.Single(), SourceFolder) && SamePath(this.CurrentPath, InitialPath)
+                    && this.History.SequenceEqual(History) && Directory.Exists(Alpha) && Directory.Exists(Beta),
+                    "Moving onto an existing destination shortcut removes the source without duplicates navigation or filesystem changes");
             }
             finally { this.OperationBusy = false; }
-            Check(this.UpdateSidebarDragFeedback(CategoryData, Target(Other)) == DragDropEffects.Move
-                && this.CompleteSidebarDrop(CategoryData, Target(Other)) && Work.Folders.Count == 1
-                && ReferenceEquals(Other.Folders.Single(), SourceFolder) && SamePath(this.CurrentPath, InitialPath)
-                && this.History.SequenceEqual(History) && Directory.Exists(Alpha) && Directory.Exists(Beta),
-                "Moving onto an existing destination shortcut removes the source without duplicates navigation or filesystem changes");
             this.ActiveCategoryFolderDrag = null;
             this.ActiveSidebarFolderAddDrag = TreePayload;
             this.OperationBusy = true;
-            try { Check(this.SidebarFolderAddFromSource(AlphaHeader, 1) is null && this.SidebarFolderAddition(TreeData) is null,
-                "Busy operations block new sidebar folder-add drags"); }
+            try { Check(this.SidebarFolderAddFromSource(AlphaHeader, 1) is not null && this.SidebarFolderAddition(TreeData) is not null,
+                "Sidebar folder-add drags remain available while a file operation runs"); }
             finally { this.OperationBusy = false; }
             this.ActiveSidebarFolderAddDrag = null;
 

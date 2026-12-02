@@ -91,7 +91,7 @@ public partial class ExplorerTab
         foreach (var Column in this.FileGrid.Columns.Where(Item => Item.Visibility == Visibility.Visible).ToArray())
         {
             var Header = Convert.ToString(Column.Header, Culture) ?? "";
-            var Padding = Column.SortMemberPath == nameof(FileEntry.Name) ? 43 : 21;
+            var Padding = this.ColumnTextPadding(Column.SortMemberPath);
             var Texts = new HashSet<string>(StringComparer.Ordinal);
             foreach (var Entry in Entries)
             {
@@ -125,6 +125,9 @@ public partial class ExplorerTab
         if (Current()) this.CompleteColumnFit();
     }
 
+    private double ColumnTextPadding(string Key) => Key == nameof(FileEntry.Name)
+        ? 43 + (this.IsVirtualLocation ? 0 : FilePinButtonWidth) : 21;
+
     private static string ColumnText(FileEntry Entry, string Key) => Key switch
     {
         nameof(FileEntry.Name) => Entry.Name,
@@ -151,7 +154,7 @@ public partial class ExplorerTab
         {
             var Text = ColumnText(Entry, Column.SortMemberPath);
             if (!Measured.TryGetValue(Text, out var TextWidth)) Measured[Text] = TextWidth = Measure(Text, this.FileGrid.FontSize);
-            Width = Math.Max(Width, TextWidth + (Column.SortMemberPath == nameof(FileEntry.Name) ? 43 : 21));
+            Width = Math.Max(Width, TextWidth + this.ColumnTextPadding(Column.SortMemberPath));
         }
         // Measure model values so virtualized, off-screen rows also participate.
         // A fitted short name must be able to shrink below the initial 230px minimum.

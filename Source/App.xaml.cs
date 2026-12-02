@@ -30,6 +30,7 @@ public partial class AppMain : Application
                     throw new InvalidOperationException("Run UI checks through Source/Scripts/Test.ps1 -UIGroup navigation.");
                 EnterSmokeBackgroundMode();
             }
+            else UserEnvironmentService.Apply();
             TaskbarService.InitializeIdentity();
             base.OnStartup(E);
             var GroupSpecified = false;

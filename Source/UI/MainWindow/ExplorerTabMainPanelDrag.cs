@@ -19,7 +19,7 @@ public partial class ExplorerTab
     {
         this.MainPanelDragCandidate = null;
         this.MainPanelDeferredSelection = null;
-        if (this.OperationBusy || this.Loading || ClickCount != 1
+        if (this.Loading || ClickCount != 1
             || this.FileItemContainer(Source) is not { DataContext: FileEntry Entry }) return false;
         this.MainPanelDragCandidate = Entry;
         this.MainPanelDragOrigin = Origin;
@@ -34,7 +34,7 @@ public partial class ExplorerTab
 
     private MainPanelFolderDragPayload? CreateMainPanelFolderDrag()
     {
-        if (this.IsVirtualLocation || this.MainPanelDragCandidate is not { } Candidate || this.OperationBusy || this.Loading
+        if (this.IsVirtualLocation || this.MainPanelDragCandidate is not { } Candidate || this.Loading
             || !this.FileGrid.SelectedItems.Contains(Candidate)) return null;
         var Selection = this.SelectedEntries();
         return Selection.Length > 0 && Selection.All(Entry => Entry.IsDirectory) ? new(this, Selection) : null;
@@ -42,7 +42,8 @@ public partial class ExplorerTab
 
     private void FileGridDragMouseDown(object Sender, MouseButtonEventArgs E)
     {
-        if (FindAncestor<System.Windows.Controls.Primitives.TextBoxBase>(E.OriginalSource as DependencyObject) is not null) return;
+        if (FindAncestor<System.Windows.Controls.Primitives.TextBoxBase>(E.OriginalSource as DependencyObject) is not null
+            || FindAncestor<System.Windows.Controls.Primitives.ButtonBase>(E.OriginalSource as DependencyObject) is not null) return;
         if (this.PrepareMarqueeSelection(E.OriginalSource as DependencyObject, E.GetPosition(this.ActiveFileControl), Keyboard.Modifiers, E.ClickCount))
         {
             if (!AppMain.SmokeTest) this.ActiveFileControl.Focus();
@@ -104,7 +105,7 @@ public partial class ExplorerTab
         var Payload = this.CreateMainPanelFolderDrag();
         var Candidate = this.MainPanelDragCandidate;
         this.MainPanelDragCandidate = null;
-        if (!this.FileGrid.SelectedItems.Contains(Candidate) || this.OperationBusy || this.Loading) return;
+        if (!this.FileGrid.SelectedItems.Contains(Candidate) || this.Loading) return;
         this.MainPanelDeferredSelection = null;
         E.Handled = true;
         if (Mouse.Captured is UIElement Captured && this.IsFileInput(Captured)) Captured.ReleaseMouseCapture();
@@ -143,7 +144,7 @@ public partial class ExplorerTab
         if (this.ActiveMainPanelFolderDrag is null || !Data.GetDataPresent(MainPanelFolderDragFormat, false)
             || Data.GetData(MainPanelFolderDragFormat, false) is not MainPanelFolderDragPayload Payload) return null;
         return ReferenceEquals(Payload, this.ActiveMainPanelFolderDrag) && ReferenceEquals(Payload.Owner, this)
-            && !this.OperationBusy && !this.Loading && Payload.Folders.Length > 0 && Payload.Folders.All(Entry => Entry.IsDirectory) ? Payload : null;
+            && !this.Loading && Payload.Folders.Length > 0 && Payload.Folders.All(Entry => Entry.IsDirectory) ? Payload : null;
     }
 
     private SidebarCategory? MainPanelDropCategory(Point Position)

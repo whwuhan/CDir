@@ -85,7 +85,7 @@ public partial class ExplorerTab
 
     private bool CanStartMarqueeSelection(DependencyObject? Source, Point Origin, ModifierKeys Modifiers, int ClickCount)
     {
-        if (this.Loading || this.OperationBusy || ClickCount != 1 || (Modifiers & (ModifierKeys.Alt | ModifierKeys.Windows)) != 0
+        if (this.Loading || ClickCount != 1 || (Modifiers & (ModifierKeys.Alt | ModifierKeys.Windows)) != 0
             || !this.IsFileInput(Source) || FindAncestor<ScrollBar>(Source) is not null
             || FindAncestor<DataGridColumnHeader>(Source) is not null || this.MarqueeViewport() is not { } Viewport
             || !Viewport.Bounds.Contains(Origin)) return false;

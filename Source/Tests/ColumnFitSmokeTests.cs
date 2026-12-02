@@ -91,9 +91,10 @@ public partial class ExplorerTab
                 "The fit menu keeps readable menu fonts and compact item spacing");
             Capture("ColumnFitMenu", Menu, Menu.ActualWidth, Menu.ActualHeight);
             Menu.IsOpen = false; Fit.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); await Settle();
-            var ContentWidth = TextWidth(A, LongName, A.FileGrid.FontSize) + 42;
+            var NameCellAllowance = 42 + FilePinButtonWidth;
+            var ContentWidth = TextWidth(A, LongName, A.FileGrid.FontSize) + NameCellAllowance;
             Check(Name.Width.IsAbsolute && Name.ActualWidth >= ContentWidth && Name.ActualWidth <= ContentWidth + 5,
-                "Fitting measures the longest off-screen Unicode filename including its icon and cell padding");
+                "Fitting measures the longest off-screen Unicode filename including its icon, pin button and cell padding");
             Check(A.FileGrid.Columns.Where(Item => Item.Visibility == Visibility.Visible).All(Item => Item.Width.IsAbsolute)
                 && (Other.Width.UnitType, Other.Width.Value) == OtherWidth, "Fitting all columns affects only its own tab");
             foreach (var Metadata in A.FileGrid.Columns.OfType<DataGridTextColumn>().Where(Item => Item.Visibility == Visibility.Visible))
@@ -167,13 +168,13 @@ public partial class ExplorerTab
                 Hidden.SearchBox.Clear(); await Hidden.WaitForSearchSmokeAsync();
                 Dialog.AutoFitColumnsOnNavigationCheck.IsChecked = true;
                 await A.AutoFitColumnsPreferenceUpdate; await Settle();
-                Check(Name.ActualWidth < 230 && HiddenName.Width.Value >= TextWidth(Hidden, LongName, Hidden.FileGrid.FontSize) + 42,
+                Check(Name.ActualWidth < 230 && HiddenName.Width.Value >= TextWidth(Hidden, LongName, Hidden.FileGrid.FontSize) + NameCellAllowance,
                     "Re-enabling automatic fitting immediately expands the hidden tab for its longest off-screen filename");
             });
             Check(A.Settings.AutoFitColumnsOnNavigation && Probe.Tabs.All(Page => Page.Settings.AutoFitColumnsOnNavigation),
                 "Enabling automatic fitting in Preferences synchronizes existing tabs");
             await A.NavigateAsync(Folder, RecordHistory: false); await Settle();
-            Check(Name.ActualWidth >= TextWidth(A, LongName, A.FileGrid.FontSize) + 42
+            Check(Name.ActualWidth >= TextWidth(A, LongName, A.FileGrid.FontSize) + NameCellAllowance
                 && A.FileGrid.Columns.Where(Item => Item.Visibility == Visibility.Visible).All(Item => Item.Width.IsAbsolute),
                 "Opening a populated folder automatically fits every visible column including off-screen names");
             Name.Width = 444;
@@ -188,7 +189,7 @@ public partial class ExplorerTab
                 "F5 dispatches the manual refresh command");
             await Settle();
             Check(A.Entries.Any(Entry => Entry.Name == RefreshedName)
-                && Name.ActualWidth >= TextWidth(A, RefreshedName, A.FileGrid.FontSize) + 42
+                && Name.ActualWidth >= TextWidth(A, RefreshedName, A.FileGrid.FontSize) + NameCellAllowance
                 && A.SelectedEntries().Select(Entry => Entry.FullPath).SequenceEqual(RefreshSelection)
                 && HiddenName.Width.Value == 555,
                 "F5 fits newly refreshed off-screen filenames and preserves selection and other tabs' widths");

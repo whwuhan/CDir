@@ -12,13 +12,20 @@ public partial class ExplorerTab
     {
         if (!this.CustomCategories.Contains(Category)) return false;
         var Changed = false;
+        var Added = new List<FolderNode>();
         foreach (var Entry in Selection.Where(Entry => Entry.IsDirectory))
         {
             if (Category.Folders.Any(Folder => SamePath(Folder.FullPath, Entry.FullPath))) continue;
-            Category.Folders.Add(new CategoryFolder { FullPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Entry.FullPath)) });
+            var Folder = new CategoryFolder { FullPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Entry.FullPath)) };
+            Category.Folders.Add(Folder);
+            Added.Add(Folder.Node);
             Changed = true;
         }
-        if (Changed) this.SaveSidebarCategories();
+        if (Changed)
+        {
+            this.QueueSubdirectoryProbe(Added);
+            this.SaveSidebarCategories();
+        }
         return Changed;
     }
 
@@ -78,7 +85,7 @@ public partial class ExplorerTab
 
     private bool TryTransferCategoryFolder(SidebarCategory Source, CategoryFolder Folder, SidebarCategory Destination)
     {
-        if (this.WindowClosed || this.OperationBusy || this.Loading || ReferenceEquals(Source, Destination)
+        if (this.WindowClosed || this.Loading || ReferenceEquals(Source, Destination)
             || !this.CustomCategories.Contains(Source) || !this.CustomCategories.Contains(Destination)
             || !Source.Folders.Contains(Folder)) return false;
         this.ChangeSidebarLayout(() =>

@@ -62,7 +62,9 @@ public partial class ExplorerTab
                     && this.FileTiles.IsVisible == (Mode != FileViewMode.Details)
                     && this.SelectedEntries().Length == 1 && this.SelectedEntries()[0].FullPath == Folder,
                     Mode + " switches the main panel and preserves the selection with exactly one menu check"
-                    + $" (selection={string.Join(',', this.SelectedEntries().Select(Entry => Entry.Name))})");
+                    + $" (selection={string.Join(',', this.SelectedEntries().Select(Entry => Entry.Name))}"
+                    + $", tiles={string.Join(',', this.FileTiles.SelectedItems.Cast<FileEntry>().Select(Entry => Entry.Name))}"
+                    + $", items={this.FileGrid.Items.Count}, current={(this.FileGrid.CurrentItem as FileEntry)?.Name})");
                 Check(this.CaptureWorkspaceTab().Settings.FileView == Mode && this.SaveSettings(SettingsFile)
                     && ReadSettings(SettingsFile).FileView == Mode, Mode + " survives settings and workspace snapshot capture");
                 if (Mode == FileViewMode.Details) continue;
