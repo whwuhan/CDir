@@ -18,6 +18,7 @@ public sealed class VersionControlService
     private readonly string? DiscoveryBoundary;
     private readonly SemaphoreSlim Slots = new(2);
     private readonly bool CacheResults;
+    internal SvnRecursiveQueries? SharedSvnQueries { get; init; }
     private readonly object CacheSync = new();
     private readonly Dictionary<Repository, VersionSnapshot> Snapshots = new();
     private readonly Dictionary<string, Repository> Discoveries = new(StringComparer.OrdinalIgnoreCase);
@@ -46,7 +47,8 @@ public sealed class VersionControlService
 
     public void Invalidate(string? Path = null)
     {
-        Path = Path is null ? null : System.IO.Path.GetFullPath(Path);
+        Path = Path is null ? null : System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(Path));
+        this.SharedSvnQueries?.Invalidate(Path);
         lock (this.CacheSync)
         {
             this.CacheGeneration++;
@@ -222,19 +224,34 @@ public sealed class VersionControlService
             RepositoryLocated?.Invoke(Repository.Root);
             var Snapshot = Repository.Provider == "Git"
                 ? await this.ReadGitAsync(Repository, Cancellation).ConfigureAwait(false)
-                : await this.ReadSvnAsync(Repository, Cancellation, SvnScopes).ConfigureAwait(false);
+                : Repository.ChangesOnly && this.SharedSvnQueries is { } Queries
+                    ? await Queries.ReadAsync(Repository.Root, Repository.Scope, ReadSharedChangesAsync, Cancellation).ConfigureAwait(false)
+                    : await this.ReadSvnAsync(Repository, Cancellation, SvnScopes).ConfigureAwait(false);
             lock (this.CacheSync)
                 if (this.CacheResults && Generation == this.CacheGeneration) this.Snapshots[Repository] = Snapshot;
             return Snapshot;
         }
         catch (OperationCanceledException) when (Cancellation.IsCancellationRequested) { throw; }
-        catch (Exception Error) when (Error is IOException or UnauthorizedAccessException or Win32Exception or InvalidOperationException or XmlException or ArgumentException or OperationCanceledException or System.Security.SecurityException)
+        catch (Exception Error) when (IsQueryError(Error))
         {
             var Failed = VersionSnapshot.Unavailable(Repository.Root, Repository.Provider, Error is OperationCanceledException ? "Query timed out" : Error.Message);
             lock (this.CacheSync) if (this.CacheResults && Generation == this.CacheGeneration) this.Snapshots[Repository] = Failed;
             return Failed;
         }
         finally { this.Slots.Release(); }
+
+        static bool IsQueryError(Exception Error) => Error is IOException or UnauthorizedAccessException or Win32Exception
+            or InvalidOperationException or XmlException or ArgumentException or OperationCanceledException or System.Security.SecurityException;
+
+        async Task<VersionSnapshot> ReadSharedChangesAsync(CancellationToken SharedCancellation)
+        {
+            try { return await this.ReadSvnAsync(Repository, SharedCancellation).ConfigureAwait(false); }
+            catch (Exception Error) when (IsQueryError(Error))
+            {
+                return VersionSnapshot.Unavailable(Repository.Root, Repository.Provider,
+                    Error is OperationCanceledException ? "Query timed out" : Error.Message);
+            }
+        }
     }
 
     private async Task<VersionSnapshot> ReadGitAsync(Repository Repository, CancellationToken Cancellation)
@@ -363,6 +380,7 @@ public sealed class VersionControlService
 
     private async Task<string> RunAsync(string Tool, string DirectoryPath, string[] Arguments, CancellationToken Cancellation)
     {
+        Cancellation.ThrowIfCancellationRequested();
         Interlocked.Increment(ref this.CommandCount);
         using var Deadline = CancellationTokenSource.CreateLinkedTokenSource(Cancellation);
         Deadline.CancelAfter(this.Timeout);

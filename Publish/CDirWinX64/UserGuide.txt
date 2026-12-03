@@ -207,7 +207,7 @@ Navigation buttons highlight only while hovered or pressed. Moving the pointer a
 File Operation History, Undo And Redo
 After copying a file within the same folder, Ctrl+Z undoes the copy and Ctrl+Y redoes it. The original file and the copy name chosen by Windows are preserved.
 The File menu provides Undo (Ctrl+Z) and Redo (Ctrl+Y). These fixed shortcuts use the shared Windows file operation history for supported new-folder, rename, copy, move, and recycle operations. Windows determines availability and conflict handling. Permanent deletion cannot be undone. Text fields retain text-editing undo and redo.
-Esc returns focus to the main file panel after dismissing editing, tips, menus or dialogs, including when pressed in the terminal. Existing cut cancellation, marquee cancellation and file-selection clearing remain available.
+Press Esc while browsing to hide CDir to the notification area, even when Exit CDir On Close is enabled. Double-click the CDir icon to restore the window. Esc first handles an open menu or dialog, editing, search or terminal focus, a pending cut, a marquee, or the current file-list selection.
 Metadata records are stored under %LOCALAPPDATA%\CDir\OperationHistory. CDir does not scan or back up file contents before native operations. Windows manages the undo history, Recycle Bin, restoration, permanent deletion, and Empty Recycle Bin.
 Single-click address breadcrumb navigation waits at most 180 milliseconds. A quick double-click still opens full-path editing.
 

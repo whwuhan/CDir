@@ -106,7 +106,8 @@ public partial class ExplorerTab
             await this.RunPreferencesSmokeChecksAsync(Passed, FontSizes: Choices);
             await Settle();
             Row = (DataGridRow)this.FileGrid.ItemContainerGenerator.ContainerFromIndex(0);
-            Check(Children<TextBlock>(Row).Count() >= 4 && Children<TextBlock>(Row).All(Text => Text.FontSize == 24),
+            var CellText = Children<TextBlock>(Row).Where(Text => FindAncestor<ButtonBase>(Text) is null).ToArray();
+            Check(CellText.Length >= 4 && CellText.All(Text => Text.FontSize == 24),
                 "File names and all metadata cells immediately use the selected font size");
             Check(Children<DataGridColumnHeader>(this.FileGrid).Where(Header => Header.Column is not null).All(Header => Header.FontSize == 24),
                 "All visible column headers use the separate header font setting");
@@ -177,7 +178,7 @@ public partial class ExplorerTab
                     && this.HostWindow.PreferencesMenuItem.FontWeight == FontWeights.Bold,
                     $"Live weights: grid={this.FileGrid.FontWeight}, address={this.AddressBox.FontWeight}, search={this.SearchBox.FontWeight}, status={this.StatusText.FontWeight}, brand={this.HostWindow.TitleBrand.FontWeight}, version={this.HostWindow.TitleVersion.FontWeight}, tab={TabCaption().FontWeight}, menu={this.HostWindow.PreferencesMenuItem.FontWeight}");
                 Check(Children<TextBlock>(Dialog).Where(Text => Text.IsVisible && Text.Text.Length > 0).All(Text => Text.FontWeight == FontWeights.Bold)
-                    && Children<TextBlock>(this.FileGrid).Where(Text => Text.IsVisible && Text.Text.Length > 0).All(Text => Text.FontWeight == FontWeights.Bold),
+                    && Children<TextBlock>(this.FileGrid).Where(Text => Text.IsVisible && Text.Text.Length > 0 && FindAncestor<ButtonBase>(Text) is null).All(Text => Text.FontWeight == FontWeights.Bold),
                     "Preferences headings labels dropdowns and file cells all render in bold");
                 Check(this.SaveSettings(SettingsFile) && ReadSettings(SettingsFile).BoldAllFonts,
                     "Bold fonts survives settings serialization and loading");

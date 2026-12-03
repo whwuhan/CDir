@@ -66,8 +66,12 @@ public partial class ExplorerTab
                 && SamePath(this.CurrentPath, Fixture) && this.Entries.Count == 3
                 && this.SelectionStatusText.Visibility == Visibility.Collapsed && this.SelectionStatusText.Text.Length == 0,
                 "Canceling selection restores folder and file counts without changing the directory or its contents");
-            Check(PressEscape(this.FileGrid).Handled && this.FileGrid.SelectedItems.Count == 0,
-                "Escape with no selection is harmless");
+            Check(PressEscape(this.FileGrid).Handled && !this.HostWindow.IsVisible && this.HostWindow.TrayIcon?.IsVisible == true,
+                "Escape with no file selection hides the window to the notification area");
+            this.HostWindow.RestoreFromTray();
+            await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
+            Check(this.HostWindow.IsVisible && SamePath(this.CurrentPath, Fixture) && this.FileGrid.SelectedItems.Count == 0,
+                "Restoring after Escape preserves the folder and the cleared file selection");
             this.FileGrid.SelectAll();
             Check(this.StatusText.Text.Contains(LanguageService.Text("FolderFileCount", 2, 1), StringComparison.Ordinal)
                 && this.SelectionStatusText.Text == LanguageService.Text("SelectedCount", 3),

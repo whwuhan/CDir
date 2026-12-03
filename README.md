@@ -10,7 +10,7 @@ Built with C#, WPF, and .NET 10, CDir supports English, 简体中文, 日本語,
 
 Select files in the main panel and press Space to open them with their Windows default apps. If no app is associated, Windows shows its app picker. Customize, clear, or reset Open With Default App under Preferences > Keyboard Shortcuts. The built-in text editor has been removed. F5 keeps the selected sidebar tree when a folder and its parent are both bookmarked, and scrolls the exact selected folder header into view below pinned category and ancestor headers. Shortcut preferences remain grouped by function and searchable by action, key, or group.
 
-![CDir v3.5.35 interface preview](Docs/Images/CDirPreview.png)
+![CDir v3.5.41 interface preview](Docs/Images/CDirPreview.png)
 
 ### Opening CDir
 
@@ -74,7 +74,7 @@ The target platforms are **Windows 10 / Windows 11, 64-bit**. Builds and automat
 - Drag files and folders from Windows Explorer, other file managers, or other CDir windows onto empty main-panel space or a target folder. Recycle Bin drags retain Shell identities and original names. Windows Recycle Bin offers Move only, so it moves items out even when copying is configured; ordinary sources still follow the copy preference. Dropping back into the source directory does nothing in either copy or move mode. Copy On Drop in General is on by default, so drops copy items and preserve the sources; disable it to move. Existing saved choices are retained. Selected main-panel files and folders can also be dragged out.
 - Drop files and folders onto a directory name in the address bar when it highlights to move them there. With Copy On Drop enabled, they are copied instead. The current browsing location stays open.
 - Maximization respects the current monitor's work area so the bottom status bar remains visible. Configured shortcuts, including the terminal toggle, are forwarded by the main window.
-- A Windows notification-area icon remains visible until CDir exits. By default, closing the window or its last tab (including Ctrl+W) hides it; double-click the icon to restore the same window and tabs. Right-click it to open or exit. Enable Exit CDir On Close in Preferences > General to make Close exit instead; the choice saves immediately.
+- A Windows notification-area icon remains visible until CDir exits. Press Esc during normal browsing to hide the window, and double-click the icon to restore the same window and tabs. Esc first handles interactions such as menus, editing, and file selection. By default, closing the window or its last tab (including Ctrl+W) also hides it. Right-click the icon to open or exit. Enable Exit CDir On Close in Preferences > General to make Close exit instead; the choice saves immediately.
 - Windows sign-in startup is off by default. Enable Start CDir When I Sign In To Windows in Preferences > General to register the current executable for your Windows user; unchecking or restoring defaults removes this copy’s entry. Cut (Ctrl+X) and terminal wheel zoom (Ctrl+wheel) are fixed and omitted from shortcut customization.
 - Normal windows use the native Windows compositor shadow with neutral thin edges. Maximizing keeps the workspace flush with the monitor work area; no blue activation border or software blur is applied to the main content.
 - With a single instance, the current workspace is saved automatically about once per second. Multiple instances keep changes private. On exit, confirmation is needed only if another instance saved a different layout or configuration; otherwise the current state is saved automatically. Ctrl+N clones the current window’s full workspace and tree expansion; launching another instance from its icon clones the most recently active window. Preferences and workspace snapshots use flushed atomic writes with a previous-version backup. Startup restores tabs, active folder, tab names, navigation history, search, sorting, selection, column widths, sidebar layout, window bounds, and terminal panel state. After a crash or sudden power loss, recovery uses the latest completed save; terminal panels open fresh PowerShell sessions.
@@ -268,7 +268,7 @@ CDir 使用 C#、WPF 和 .NET 10 构建，支持 English、简体中文、日本
 
 在主面板选中文件后按空格，使用 Windows 默认程序打开；没有关联程序时显示系统的打开方式选择器。可在“偏好设置 → 快捷键 → 使用默认程序打开”中自定义、清除或恢复快捷键。内置文本编辑器已移除。同一分类同时收藏父目录和子目录时，F5 保持之前点击的目录树，不再展开其他同路径入口，并滚动到具体选中节点，避免被固定的分类和祖先标题遮挡。快捷键页继续按功能分组，支持按动作、组合键或分组名称搜索。
 
-![CDir v3.5.35 界面预览](Docs/Images/CDirPreview.png)
+![CDir v3.5.41 界面预览](Docs/Images/CDirPreview.png)
 
 ### 打开 CDir
 
@@ -340,7 +340,7 @@ CDir 使用 C#、WPF 和 .NET 10 构建，支持 English、简体中文、日本
 - 支持从 Windows 回收站或 CDir 回收站视图拖出文件/文件夹并保留原名；Windows 自带回收站只允许移出，复制选项开启时也按移动处理，普通来源仍遵守复制选项。支持从资源管理器、其他文件管理器或其他 CDir 窗口拖入文件、文件夹，放到主面板空白处存入当前目录，放到文件夹行存入该文件夹；同目录拖放不执行复制或移动，也不生成副本。General 中的拖放复制默认开启，拖放时复制并保留源文件，取消勾选后执行移动。已保存的个人选择会保留。支持拖出主面板选中的文件和文件夹。
 - 可将文件和文件夹拖到地址栏中的某一级目录名称上，目标目录高亮后松开即可移入；勾选拖放复制时则复制到该目录，当前浏览位置保持不变。
 - 窗口最大化使用当前显示器工作区，保证底部状态栏可见；统一转发已配置快捷键，包括 Alt + X 显示/隐藏终端。
-- CDir 启动后持续显示 Windows 通知区域图标，直到退出进程；默认点击窗口关闭按钮或关闭最后一个标签（包括 Ctrl+W）时隐藏，双击 CDir 图标恢复原窗口和标签页；右键图标可打开或退出。在 Preferences → General 勾选 Exit CDir On Close 后，关闭窗口或最后一个标签改为直接退出，设置立即保存。
+- CDir 启动后持续显示 Windows 通知区域图标，直到退出进程。浏览时按 Esc 收起窗口，双击托盘图标可恢复原窗口和标签页。Esc 优先处理当前菜单、编辑或文件选择等操作。默认点击窗口关闭按钮或关闭最后一个标签（包括 Ctrl+W）也会隐藏窗口，右键图标可打开或退出。在 Preferences → General 勾选 Exit CDir On Close 后，关闭窗口或最后一个标签改为直接退出，设置立即保存。
 - 横向和纵向滚动条统一为 12 DIP。目录树滚动时显示滚动条，持续滚动、悬停或拖动时保持显示，停止约一秒后在未悬停时隐藏。固定的 Shift + 滚轮用于鼠标所在区域的横向滚动，不支持自定义；普通滚轮保持纵向滚动。
 - 快捷访问、我的电脑和每个自定义类别均支持独立横向滚动。通过 Shift + 滚轮、横向滚轮或拖动横向滚动条可查看完整名称、路径和容量信息；每个类别的根文件夹与展开后代一起移动，类别标题保持固定，普通滚轮继续纵向滚动。
 - “偏好设置 → General → 开机自动启动 CDir”默认关闭，仅为当前 Windows 用户注册此位置的程序；取消勾选或恢复默认设置会移除此副本的启动项。剪切 Ctrl+X 与终端 Ctrl+滚轮均为固定快捷键，不列入自定义列表。

@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -39,6 +40,18 @@ public partial class ExplorerTab
         static void ClickClose(MainWindow Window) => Window.CloseWindowButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         static void TrayMessage(TrayIconService Tray, int Message) => SendTraySmokeMessage(Tray.WindowHandle,
             TrayIconService.CallbackMessage, new IntPtr(1), new IntPtr(Message));
+        KeyEventArgs PressEscape(UIElement Source, ModifierKeys Modifiers = ModifierKeys.None)
+        {
+            var Input = new KeyEventArgs(new SmokeKeyboardDevice(Modifiers), PresentationSource.FromVisual(Source), 0, Key.Escape)
+                { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+            Source.RaiseEvent(Input);
+            if (!Input.Handled)
+            {
+                Input.RoutedEvent = Keyboard.KeyDownEvent;
+                Source.RaiseEvent(Input);
+            }
+            return Input;
+        }
         async Task CheckCaptionButtons(string Stage)
         {
             var Buttons = Probe!.TitleBar.Children.OfType<StackPanel>()
@@ -81,6 +94,16 @@ public partial class ExplorerTab
             await Extra.WaitUntilReadyAsync();
             Probe.SelectTab(Page);
             var BeforePath = Page.CurrentPath;
+            PressEscape(Probe.TitleBrand, ModifierKeys.Control);
+            Check(Probe.IsVisible, "Modified Escape leaves the window visible");
+            Probe.FileMenuButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(Probe.FileMenu.IsOpen && PressEscape(Probe.FileMenuButton).Handled && !Probe.FileMenu.IsOpen && Probe.IsVisible,
+                "Escape dismisses an open menu before it can hide the window");
+            Check(PressEscape(Probe.TitleBrand).Handled && !Probe.IsVisible && Tray.IsVisible,
+                "Unmodified Escape hides the browsing window to its existing tray icon by default");
+            TrayMessage(Tray, 0x203);
+            Check(Probe.IsVisible && Probe.Tabs.Count == 2 && ReferenceEquals(Probe.ActiveTab, Page) && Page.CurrentPath == BeforePath,
+                "Restoring after Escape keeps the active tab and its directory");
             Page.OperationBusy = true;
             Probe.FileMenuButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Probe.ExitMenuItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
@@ -133,7 +156,8 @@ public partial class ExplorerTab
             await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
             Check(Probe.IsVisible && Probe.WindowState == WindowState.Maximized && Tray.IsVisible,
                 "Double-clicking the persistent icon preserves an already maximized window");
-            ClickClose(Probe);
+            Check(PressEscape(Probe.TitleBrand).Handled && !Probe.IsVisible && Tray.IsVisible,
+                "Escape hides the maximized window without removing the tray icon");
             TrayMessage(Tray, 0x203);
             await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
             Check(Probe.IsVisible && Probe.WindowState == WindowState.Maximized && Tray.IsVisible && ReferenceEquals(Tray, Probe.TrayIcon),
@@ -157,6 +181,9 @@ public partial class ExplorerTab
             Check(NewTab.Settings.ExitOnClose, "New tabs inherit exit-on-close");
             Probe.SelectTab(Page);
             Page.OperationBusy = true;
+            Check(PressEscape(Probe.TitleBrand).Handled && !Probe.IsVisible && Tray.IsVisible && Page.OperationBusy,
+                "Escape still hides a busy window when closing is configured to exit");
+            TrayMessage(Tray, 0x203);
             ClickClose(Probe);
             Check(Probe.IsVisible && !Page.WindowClosed && Tray.IsVisible, "Direct exit keeps the busy-operation close protection and tray icon");
             Page.OperationBusy = false;

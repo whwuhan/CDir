@@ -670,8 +670,25 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
     private int VisibleFileCount;
     private int VisibleDirectoryCount;
 
-    private void FileCountsChanged(object? Sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs E)
-        => this.FileCountsDirty = true;
+    private void FileCountsChanged(object? Sender, NotifyCollectionChangedEventArgs E)
+    {
+        if (this.FileCountsDirty) return;
+        switch (E.Action)
+        {
+            case NotifyCollectionChangedAction.Add:
+                foreach (FileEntry Entry in E.NewItems!)
+                {
+                    this.VisibleFileCount++;
+                    if (Entry.IsDirectory) this.VisibleDirectoryCount++;
+                }
+                break;
+            case NotifyCollectionChangedAction.Move:
+                break;
+            default:
+                this.FileCountsDirty = true;
+                break;
+        }
+    }
 
     private void UpdateCounts()
     {
@@ -755,6 +772,7 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
     }
     private void SelectPath(string Path, bool Append = false, bool Reveal = true)
     {
+        Path = System.IO.Path.TrimEndingDirectorySeparator(Path);
         var Entry = this.Entries.FirstOrDefault(X => SamePath(X.FullPath, Path));
         if (!Append) this.PendingSearchSelection.Clear();
         if (Entry is null || this.View?.Contains(Entry) != true)
@@ -1005,18 +1023,23 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
     {
         if (this.HandleInlineRenameKey(E)) return;
         System.Windows.Input.Key Key = E.Key == System.Windows.Input.Key.System ? E.SystemKey : E.Key;
+        var InputSource = E.OriginalSource as DependencyObject;
+        var InTerminal = InputSource is null ? this.TerminalSurface?.IsKeyboardFocusWithin == true
+            : FindAncestor<CDir.Controls.EmbeddedTerminalControl>(InputSource) is { } Terminal && ReferenceEquals(Terminal, this.TerminalSurface);
         if (Key == Key.Escape)
         {
             this.DismissFileDragFeedback();
-            var InFiles = E.OriginalSource is DependencyObject Origin
-                ? this.IsFileInput(Origin) : this.ActiveFileControl.IsKeyboardFocusWithin;
             var Editing = this.AddressEditing;
-            var Tips = this.SearchTips.Visibility == Visibility.Visible;
+            var Search = this.SearchTips.Visibility == Visibility.Visible || ReferenceEquals(FindAncestor<TextBox>(InputSource), this.SearchBox)
+                || InputSource is null && this.SearchBox.IsKeyboardFocusWithin;
             if (Editing) this.CancelAddressEdit();
             this.DismissSearchTips();
             var CancelledCut = !this.OperationBusy && this.CancelCutClipboard();
             if (this.MarqueeOrigin is not null) this.EndMarqueeSelection(Cancel: true);
-            else if (InFiles && !Editing && !Tips && !CancelledCut) this.ClearFileSelection();
+            else if (this.IsFileInput(InputSource) && !Editing && !Search && !CancelledCut
+                && (this.FileGrid.SelectedItems.Count > 0 || this.MainPanelDragCandidate is not null
+                    || this.MainPanelDeferredSelection is not null || this.PendingSearchSelection.Count > 0)) this.ClearFileSelection();
+            else if (!Editing && !Search && !CancelledCut && !InTerminal) return;
             this.FocusMainFilePanel();
             E.Handled = true;
             return;
@@ -1033,9 +1056,6 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
             E.Handled = this.HandleTerminalFontGesture(KeyboardShortcut.Format(Key, Modifiers));
             return;
         }
-        var InputSource = E.OriginalSource as DependencyObject;
-        var InTerminal = InputSource is null ? this.TerminalSurface?.IsKeyboardFocusWithin == true
-            : FindAncestor<CDir.Controls.EmbeddedTerminalControl>(InputSource) is { } Terminal && ReferenceEquals(Terminal, this.TerminalSurface);
         if (InTerminal && Shortcut?.Id is not ("ToggleTerminal" or "ToggleSidebar" or "Search" or "NewWindow" or "SelectAll" or "Preferences")) return;
         var InText = InputSource is null ? Keyboard.FocusedElement is TextBoxBase : FindAncestor<TextBoxBase>(InputSource) is not null;
         var InFileList = this.IsFileInput(InputSource);

@@ -214,7 +214,7 @@ public sealed class FileSystemService
                         var IsDirectory = Entry.IsDirectory;
                         // Display links if they match, but never follow them into loops or outside the search root.
                         if (IsDirectory && (Attributes & FileAttributes.ReparsePoint) == 0) Pending.Push(Entry.ToFullPath());
-                        return Query.Matches(Entry.FileName.ToString(), IsDirectory);
+                        return Query.Matches(Entry.FileName, IsDirectory);
                     }
                 };
                 foreach (var Entry in Enumerator)

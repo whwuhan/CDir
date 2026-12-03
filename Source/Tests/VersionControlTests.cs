@@ -322,6 +322,54 @@ internal sealed partial class RegressionRunner
             Cached.ReadAsync(Scopes.AsEnumerable().Reverse(), ShallowSvn: true).GetAwaiter().GetResult();
             Check(Cached.NativeCommandCount == Count, "Reordering visible rows must not launch additional SVN commands.");
         });
+        this.Test("Separate tabs share a recursive SVN scan and refresh it after an invalidation", () =>
+        {
+            var Path = NewSvn("SvnShared");
+            var Queries = new SvnRecursiveQueries();
+            var Tabs = Enumerable.Range(0, 3).Select(_ =>
+                new VersionControlService(DiscoveryBoundary: this.Root, CacheResults: true) { SharedSvnQueries = Queries }).ToArray();
+            VersionSnapshot[] Query() => Task.WhenAll(Tabs.Select(Tab => Tab.ReadAsync([Path], ShallowSvn: true))).GetAwaiter().GetResult()
+                .Select(Snapshots => Snapshots.Single()).ToArray();
+            var Initially = Query();
+            foreach (var Snapshot in Initially) State(Snapshot, "Clean.txt", VersionState.Clean);
+            Check(Tabs.Sum(Tab => Tab.NativeCommandCount) == 7,
+                "Three tabs each verify the root and read a shallow inventory, then share one recursive command.");
+
+            var Changed = System.IO.Path.Combine(Path, "Child", "Tracked.txt");
+            File.AppendAllText(Changed, "shared invalidation\n");
+            foreach (var Tab in Tabs) Tab.Invalidate(Changed);
+            foreach (var Snapshot in Query()) State(Snapshot, "Child/Tracked.txt", VersionState.Modified);
+            Check(Tabs.Sum(Tab => Tab.NativeCommandCount) == 11,
+                "One change across three tabs launches three shallow reads and exactly one recursive refresh.");
+        });
+        this.Test("Closing one SVN consumer preserves the shared scan and app shutdown cancels it", () =>
+        {
+            var Root = this.MakeDirectory("SvnScanShutdown");
+            var Queries = new SvnRecursiveQueries();
+            var Started = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var Pending = new TaskCompletionSource<VersionSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Task<VersionSnapshot> Read(CancellationToken Token)
+            {
+                Check(Started.TrySetResult(Token), "Only one native scan should start.");
+                return Pending.Task.WaitAsync(Token);
+            }
+            static bool WasCanceled(Task Work)
+            {
+                try { Work.WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult(); return false; }
+                catch (OperationCanceledException) { return true; }
+            }
+
+            using var FirstTab = new CancellationTokenSource();
+            var First = Queries.ReadAsync(Root, null, Read, FirstTab.Token);
+            var SharedToken = Started.Task.WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+            var Second = Queries.ReadAsync(Root, null, Read, CancellationToken.None);
+            FirstTab.Cancel();
+            Check(WasCanceled(First) && !SharedToken.IsCancellationRequested && !Second.IsCompleted,
+                "Closing one tab cancels only its wait on the shared process.");
+            Queries.Stop();
+            Check(SharedToken.IsCancellationRequested && WasCanceled(Second),
+                "Application shutdown cancels the native scan and releases its remaining consumer.");
+        });
         this.Test("Automatic discovery separates nested Git SVN and ordinary directories", () =>
         {
             var SvnPath = NewSvn("MixedSvn");
