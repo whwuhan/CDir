@@ -393,6 +393,29 @@ public partial class ExplorerTab
             await this.WaitForSearchSmokeAsync();
             Check(Results().Length == 1 && Results()[0].Name == "ordinary.txt" && this.SearchBox.Text == "",
                 "Switching folders during search cancels the old root and never mixes its results into the new folder");
+
+            var ManyFolders = Directory.CreateDirectory(Path.Combine(Fixture, "many folders")).FullName;
+            var Descendants = Directory.CreateDirectory(Path.Combine(ManyFolders, "parent")).FullName;
+            for (var Index = 299; Index >= 0; Index--) Directory.CreateDirectory(Path.Combine(Descendants, $"folder-{Index:000}"));
+            File.WriteAllText(Path.Combine(Descendants, "folder-file.txt"), "Not a directory");
+            Check(await this.NavigateAsync(ManyFolders), "Search opens a directory fixture spanning multiple result batches");
+            this.SearchBox.Text = "/d";
+            var DeepSelection = Path.Combine(Descendants, "folder-299");
+            this.SelectPath(DeepSelection + Path.DirectorySeparatorChar, Reveal: false);
+            await this.WaitForSearchSmokeAsync();
+            var Folders = Results();
+            Check(Folders.Length == 301 && Folders.All(Entry => Entry.IsDirectory)
+                && Folders.Select(Entry => Entry.FullPath).Distinct(StringComparer.OrdinalIgnoreCase).Count() == Folders.Length
+                && this.VisibleDirectoryCount == Folders.Length && this.VisibleFileCount == Folders.Length,
+                "Directory-only search streams all batches without duplicates and maintains exact visible counts");
+            Check(this.SelectedEntries() is { Length: 1 } StreamedSelection && SamePath(StreamedSelection[0].FullPath, DeepSelection),
+                "A pending selection with a trailing separator is restored when its directory result arrives");
+            await Query("folder-299 /d");
+            Check(Results().Single().Name == "folder-299" && this.VisibleDirectoryCount == 1 && this.VisibleFileCount == 1,
+                "Refining a directory-only search resets the counts to the new results");
+            await Query("");
+            Check(Results().Single().FullPath == Descendants && this.VisibleDirectoryCount == 1 && this.VisibleFileCount == 1,
+                "Clearing a multi-batch directory search restores the current directory and its counts");
         }
         finally
         {

@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -204,29 +205,35 @@ public partial class ExplorerTab
         bool IsCurrent() => !Token.IsCancellationRequested && !this.WindowClosed && Version == this.SearchVersion;
         void Append(IReadOnlyList<FileEntry> Batch)
         {
-            if (Token.IsCancellationRequested || Dispatcher.HasShutdownStarted) return;
-            Dispatcher.Invoke(() =>
+            var Index = 0;
+            while (Index < Batch.Count && !Token.IsCancellationRequested && !Dispatcher.HasShutdownStarted)
             {
-                if (!IsCurrent()) return;
-                var Today = DateTime.Today;
-                foreach (var Entry in Batch)
+                Dispatcher.Invoke(() =>
                 {
-                    if (!Known.Add(Entry.FullPath)) continue;
-                    Entry.Use12HourClock = this.Settings.Use12HourClock;
-                    Entry.VersionStatus = this.CachedVersionStatus(Entry.FullPath);
-                    this.AssignFileGroup(Entry, Today);
-                    Items.Add(Entry);
-                }
-                foreach (var Path in this.PendingSearchSelection.ToArray()) this.SelectPath(Path, Append: true, Reveal: RevealSelection);
-                this.UpdateCounts();
-                this.ScheduleVersionRefresh();
-            }, DispatcherPriority.Background, Token);
+                    if (!IsCurrent()) { Index = Batch.Count; return; }
+                    var Today = DateTime.Today;
+                    var Started = Stopwatch.GetTimestamp();
+                    // Sorted and grouped WPF views process each insertion synchronously.
+                    // Let pending input and rendering run before continuing a costly batch.
+                    do
+                    {
+                        var Entry = Batch[Index++];
+                        if (!Known.Add(Entry.FullPath)) continue;
+                        Entry.Use12HourClock = this.Settings.Use12HourClock;
+                        Entry.VersionStatus = this.CachedVersionStatus(Entry.FullPath);
+                        this.AssignFileGroup(Entry, Today);
+                        Items.Add(Entry);
+                        if (this.PendingSearchSelection.Contains(Entry.FullPath))
+                            this.SelectPath(Entry.FullPath, Append: true, Reveal: RevealSelection);
+                    } while (Index < Batch.Count && Stopwatch.GetElapsedTime(Started) < TimeSpan.FromMilliseconds(8));
+                    this.UpdateCounts();
+                }, DispatcherPriority.Background, Token);
+            }
         }
         try
         {
             if (Debounce) await Task.Delay(250, Token);
             await Task.Run(() => this.Files.SearchEntries(Root, Query, ShowHidden, Token, Append), Token);
-            if (IsCurrent()) this.ScheduleVersionRefresh();
         }
         catch (OperationCanceledException) { }
         catch (Exception Error) when (Error is IOException or UnauthorizedAccessException or System.Security.SecurityException)
@@ -240,6 +247,7 @@ public partial class ExplorerTab
                 this.Searching = false;
                 this.PendingSearchSelection.Clear();
                 if (Query.ErrorKey is not null) this.ShowEntries([]);
+                this.ScheduleVersionRefresh();
                 this.QueueShellColumnValues();
                 this.UpdateActions();
                 this.UpdateCounts();

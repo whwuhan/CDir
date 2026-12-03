@@ -50,7 +50,9 @@ public sealed record SearchQuery(string Name, bool FilesOnly, bool DirectoriesOn
         };
     }
 
-    public bool Matches(string Name, bool IsDirectory)
+    public bool Matches(string Name, bool IsDirectory) => this.Matches(Name.AsSpan(), IsDirectory);
+
+    internal bool Matches(ReadOnlySpan<char> Name, bool IsDirectory)
     {
         if (this.ErrorKey is not null || (this.FilesOnly && IsDirectory) || (this.DirectoriesOnly && !IsDirectory)) return false;
         if (this.Pattern is null) return Name.Contains(this.Name, StringComparison.OrdinalIgnoreCase);

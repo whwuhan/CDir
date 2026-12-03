@@ -19,6 +19,14 @@ public partial class AppMain : Application
     public static string SmokeGroup { get; private set; } = "navigation";
     public static string? SmokeRoot { get; private set; }
 
+    internal static readonly SvnRecursiveQueries SharedSvnQueries = new();
+
+    protected override void OnExit(ExitEventArgs E)
+    {
+        SharedSvnQueries.Stop();
+        base.OnExit(E);
+    }
+
     protected override void OnStartup(StartupEventArgs E)
     {
         try

@@ -13,7 +13,10 @@ namespace CDir.UI;
 
 public partial class ExplorerTab
 {
-    private readonly VersionControlService VersionControl = new(DiscoveryBoundary: AppMain.SmokeTest ? AppMain.SmokeRoot : null, CacheResults: true);
+    private readonly VersionControlService VersionControl = new(DiscoveryBoundary: AppMain.SmokeTest ? AppMain.SmokeRoot : null, CacheResults: true)
+    {
+        SharedSvnQueries = AppMain.SharedSvnQueries
+    };
     private readonly DispatcherTimer VersionDebounce = new() { Interval = TimeSpan.FromMilliseconds(100) };
     private readonly Dictionary<string, FileSystemWatcher> VersionWatchers = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, string> VersionMetadataStamps = new(StringComparer.OrdinalIgnoreCase);
@@ -310,6 +313,13 @@ public partial class ExplorerTab
         catch (Exception Error) when (Error is IOException or UnauthorizedAccessException) { return null; }
     }
 
+    private bool IsUnversionedSvnFile(string Path)
+    {
+        var Snapshot = Volatile.Read(ref this.VersionSnapshots).FirstOrDefault(Item => Item.Covers(Path));
+        return Snapshot is { Provider: "SVN", IsComplete: true, Error: null }
+            && Snapshot.GetStatus(Path).State is VersionState.Ignored or VersionState.Untracked;
+    }
+
     private bool HasVersionStatusChange(string Path)
     {
         if (!IsVersionStatusChange(Path)) return false;
@@ -355,7 +365,10 @@ public partial class ExplorerTab
                 };
                 FileSystemEventHandler Changed = (_, E) =>
                 {
-                    if (E.ChangeType == WatcherChangeTypes.Changed && Directory.Exists(E.FullPath)) return;
+                    // A write to an already ignored or untracked file cannot change its badge.
+                    // Creation, deletion, rename and SVN metadata changes still invalidate.
+                    if (E.ChangeType == WatcherChangeTypes.Changed
+                        && (Directory.Exists(E.FullPath) || this.IsUnversionedSvnFile(E.FullPath))) return;
                     if (this.HasVersionStatusChange(E.FullPath)) this.InvalidateVersionStatuses(E.FullPath);
                 };
                 Watcher.Changed += Changed;
@@ -377,7 +390,11 @@ public partial class ExplorerTab
     {
         this.VersionDebounce.Stop();
         this.VersionCancellation?.Cancel();
-        foreach (var Watcher in this.VersionWatchers.Values) Watcher.Dispose();
+        foreach (var (Path, Watcher) in this.VersionWatchers)
+        {
+            Watcher.Dispose();
+            AppMain.SharedSvnQueries.Invalidate(Path);
+        }
         this.VersionWatchers.Clear();
         this.VersionMetadataStamps.Clear();
         this.VersionPrimedRoots.Clear();

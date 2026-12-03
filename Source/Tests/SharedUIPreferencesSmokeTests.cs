@@ -45,6 +45,30 @@ public partial class ExplorerTab
                 await Tab.WaitUntilReadyAsync();
                 foreach (var Column in Tab.FileGrid.Columns.Where(Column => Column.Visibility == Visibility.Visible)) Column.Width = 700;
             }
+            await Probe.SynchronizePreferencesAsync(Source);
+            var OtherTabs = Probe.Tabs.Where(Tab => !ReferenceEquals(Tab, Source)).ToArray();
+            var Orders = OtherTabs.Select(Tab => Tab.Settings.ColumnOrder).ToArray();
+            var Fonts = OtherTabs.Select(Tab => Tab.Settings.FontSizes).ToArray();
+            var ResetCount = 0;
+            System.Collections.Specialized.NotifyCollectionChangedEventHandler OnViewChanged = (_, E) =>
+            {
+                if (E.Action == System.Collections.Specialized.NotifyCollectionChangedAction.Reset) ResetCount++;
+            };
+            foreach (var Tab in OtherTabs) Tab.View!.CollectionChanged += OnViewChanged;
+            try
+            {
+                // Preferences close calls this method even when the user only viewed the dialog.
+                await Probe.SynchronizePreferencesAsync(Source);
+                Check(ResetCount == 0 && OtherTabs.Select((Tab, Index) =>
+                    ReferenceEquals(Tab.Settings.ColumnOrder, Orders[Index]) && ReferenceEquals(Tab.Settings.FontSizes, Fonts[Index])).All(Same => Same),
+                    "Unchanged preferences keep the existing column layout and fonts without resetting any other file view");
+                Source.ChangeTimeFormat(!Source.Settings.Use12HourClock);
+                await Probe.SynchronizePreferencesAsync(Source);
+                Check(ResetCount == 0 && OtherTabs.All(Tab => Tab.Settings.Use12HourClock == Source.Settings.Use12HourClock
+                    && Tab.Entries.All(Entry => Entry.Use12HourClock == Source.Settings.Use12HourClock)),
+                    "Changing only the time format updates file timestamps without resetting other file views");
+            }
+            finally { foreach (var Tab in OtherTabs) Tab.View!.CollectionChanged -= OnViewChanged; }
             await Source.RunPreferencesSmokeChecksAsync(Passed, InspectShortcuts: async Dialog =>
             {
                 Dialog.Categories.SelectedItem = Dialog.UICategory;

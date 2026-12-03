@@ -278,6 +278,23 @@ public partial class ExplorerTab
             }
             finally { SvnObserved.PropertyChanged -= SvnBadgeChanged; }
 
+            var UntrackedLog = System.IO.Path.Combine(SvnPath, "Active.log");
+            File.WriteAllText(UntrackedLog, "initial");
+            await WaitUntil(() => this.Entries.Any(Item => Item.Name == "Active.log" && Item.VersionStatus.State == VersionState.Untracked));
+            await Task.Delay(350);
+            var BeforeLogWrites = this.VersionControl.NativeCommandCount;
+            for (var Index = 0; Index < 3; Index++)
+            {
+                File.AppendAllText(UntrackedLog, "more output");
+                await Task.Delay(180);
+            }
+            Check(this.VersionControl.NativeCommandCount == BeforeLogWrites
+                && Entry("Active.log").VersionStatus.State == VersionState.Untracked,
+                "Appending to an already untracked SVN log leaves cached version badges and launches no status scan.");
+            File.Delete(UntrackedLog);
+            await WaitUntil(() => this.Entries.All(Item => Item.Name != "Active.log")
+                && TreeNode(SvnPath).VersionStatus.State == VersionState.Clean);
+
             var OldQuery = this.RefreshVersionStatusesAsync();
             if (!await this.NavigateAsync(GitPath)) throw new InvalidOperationException("Cannot switch back to Git fixture");
             await OldQuery;

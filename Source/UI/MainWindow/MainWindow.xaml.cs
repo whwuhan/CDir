@@ -397,8 +397,21 @@ public partial class MainWindow : Window
     private async void WindowPreviewKeyDown(object Sender, KeyEventArgs E)
     {
         if (this.ActiveTab is null) return;
-        if (this.ActiveTab.HandleInlineRenameKey(E)) return;
         var Key = E.Key == System.Windows.Input.Key.System ? E.SystemKey : E.Key;
+        if (Key == System.Windows.Input.Key.Escape && E.KeyboardDevice.Modifiers == ModifierKeys.None)
+        {
+            // Holding Escape must not hide the window after dismissing an editor or menu.
+            if (E.IsRepeat) { E.Handled = true; return; }
+            if (this.FileMenu.IsOpen || this.HelpMenu.IsOpen)
+            {
+                this.FileMenu.IsOpen = false;
+                this.HelpMenu.IsOpen = false;
+                this.ActiveTab.FocusMainFilePanel();
+                E.Handled = true;
+                return;
+            }
+        }
+        if (this.ActiveTab.HandleInlineRenameKey(E)) return;
         if (Key == System.Windows.Input.Key.A && E.KeyboardDevice.Modifiers == ModifierKeys.Control)
         {
             E.Handled = true;
@@ -420,6 +433,15 @@ public partial class MainWindow : Window
         }
         E.Handled = true;
         await this.ExecuteTabCommandAsync(Command);
+    }
+
+    protected override void OnKeyDown(KeyEventArgs E)
+    {
+        base.OnKeyDown(E);
+        // Give focused controls a chance to cancel their own interaction first.
+        if (E.Handled || E.Key != Key.Escape || E.KeyboardDevice.Modifiers != ModifierKeys.None || !this.IsVisible) return;
+        E.Handled = true;
+        if (!E.IsRepeat) this.HideToTray();
     }
 
     internal Task ExecuteTabCommandAsync(string Command)
@@ -558,6 +580,14 @@ public partial class MainWindow : Window
         return false;
     }
 
+    private void HideToTray()
+    {
+        if (!this.EnsureTrayIcon()) return;
+        this.ActiveTab?.PersistPageSettings();
+        this.StateBeforeTray = this.WindowState;
+        this.Hide();
+    }
+
     // Operations from closed tabs still run on background threads that end with
     // the process, so the last window waits for every operation in the process.
     internal bool OperationsBlockExit => this.Tabs.Any(Page => Page.IsOperationBusy)
@@ -570,10 +600,7 @@ public partial class MainWindow : Window
         if (!this.ExitRequested && this.ActiveTab?.PageSettings.ExitOnClose != true)
         {
             E.Cancel = true;
-            if (!this.EnsureTrayIcon()) return;
-            this.ActiveTab?.PersistPageSettings();
-            this.StateBeforeTray = this.WindowState;
-            this.Hide();
+            this.HideToTray();
             return;
         }
         if (this.OperationsBlockExit)

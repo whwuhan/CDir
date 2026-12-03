@@ -92,7 +92,7 @@ public partial class ExplorerTab
                     && Menu.Items.OfType<MenuItem>().All(Item => Item.Header?.ToString() == LanguageService.Text((string)Item.Tag)),
                     Language.Code + " displays Rename, separator, Close Right, Close Left, Close Others, separator and Close in order: "
                     + string.Join(" | ", Menu.Items.OfType<MenuItem>().Select(Item => Item.Tag + "=" + Item.Header)));
-                CheckCompact(Menu, 13);
+                CheckCompact(Menu, InitialFonts["Menus"]);
                 if (Language.Code == "en-US" && AppMain.ScreenshotPath is { } Preview)
                 {
                     var Bitmap = new RenderTargetBitmap((int)Math.Ceiling(Menu.ActualWidth), (int)Math.Ceiling(Menu.ActualHeight), 96, 96, PixelFormats.Pbgra32);
@@ -108,7 +108,7 @@ public partial class ExplorerTab
             Check(E.ChangeUIFontSize("Menus", 20), "The tab menu retains the normal menu font setting");
             CheckCompact(await Open(C), 20);
             OpenedMenu!.IsOpen = false;
-            E.ChangeUIFontSize("Menus", 13);
+            E.ChangeUIFontSize("Menus", InitialFonts["Menus"]);
             await Invoke(C, "CloseRightTabs");
             Check(Probe.Tabs.SequenceEqual(new[] { A, B, C }) && ReferenceEquals(Probe.ActiveTab, C)
                 && D.WindowClosed && E.WindowClosed && !D.RefreshTimer.IsEnabled && !E.DriveUsageTimer.IsEnabled,

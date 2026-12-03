@@ -126,43 +126,83 @@ public partial class ExplorerTab
     internal void ApplySharedUIPreferences(AppSettings Source)
     {
         if (this.WindowClosed) return;
-        this.Settings.ShowGridLines = Source.ShowGridLines;
-        this.Settings.ShowBookmarkPaths = Source.ShowBookmarkPaths;
-        this.ShowBookmarkPaths = Source.ShowBookmarkPaths;
-        this.Settings.ShowSidebarDriveUsage = Source.ShowSidebarDriveUsage;
-        this.ShowSidebarDriveUsage = Source.ShowSidebarDriveUsage;
+        if (this.Settings.ShowGridLines != Source.ShowGridLines)
+        {
+            this.Settings.ShowGridLines = Source.ShowGridLines;
+            this.ApplyGridLines();
+        }
+        if (this.Settings.ShowBookmarkPaths != Source.ShowBookmarkPaths)
+        {
+            this.Settings.ShowBookmarkPaths = Source.ShowBookmarkPaths;
+            this.ShowBookmarkPaths = Source.ShowBookmarkPaths;
+        }
+        if (this.Settings.ShowSidebarDriveUsage != Source.ShowSidebarDriveUsage)
+        {
+            this.Settings.ShowSidebarDriveUsage = Source.ShowSidebarDriveUsage;
+            this.ShowSidebarDriveUsage = Source.ShowSidebarDriveUsage;
+            if (Source.ShowSidebarDriveUsage) this.QueueSidebarDriveUsageRefresh();
+        }
         this.Settings.AutoFitColumnsOnNavigation = Source.AutoFitColumnsOnNavigation;
         this.Settings.SeparatePinnedTabs = Source.SeparatePinnedTabs;
-        this.Settings.BoldAllFonts = Source.BoldAllFonts;
-        this.Settings.FontSizes = Source.FontSizes is null ? null : new(Source.FontSizes, StringComparer.Ordinal);
-        this.ApplyUIFonts();
-        this.ApplyGridLines();
-        this.RestoreColumnLayout(Source.ColumnOrder?.ToArray(), Source.HiddenColumns?.ToArray(), Source.EnabledColumns?.ToArray());
-        if (Source.ShowSidebarDriveUsage) this.QueueSidebarDriveUsageRefresh();
+        if (this.Settings.BoldAllFonts != Source.BoldAllFonts || !SamePreferenceMap(this.Settings.FontSizes, Source.FontSizes))
+        {
+            this.Settings.BoldAllFonts = Source.BoldAllFonts;
+            this.Settings.FontSizes = Source.FontSizes is null ? null : new(Source.FontSizes, StringComparer.Ordinal);
+            this.ApplyUIFonts();
+        }
+        if (!SamePreferenceList(this.Settings.ColumnOrder, Source.ColumnOrder) || !SamePreferenceList(this.Settings.HiddenColumns, Source.HiddenColumns)
+            || !SamePreferenceList(this.Settings.EnabledColumns, Source.EnabledColumns))
+            this.RestoreColumnLayout(Source.ColumnOrder, Source.HiddenColumns, Source.EnabledColumns);
     }
+
+    private static bool SamePreferenceList(List<string>? Left, List<string>? Right) =>
+        ReferenceEquals(Left, Right) || (Left is not null && Right is not null && Left.SequenceEqual(Right, StringComparer.Ordinal));
+
+    private static bool SamePreferenceMap<T>(Dictionary<string, T>? Left, Dictionary<string, T>? Right) =>
+        ReferenceEquals(Left, Right) || (Left is not null && Right is not null && Left.Count == Right.Count
+            && Left.All(Pair => Right.TryGetValue(Pair.Key, out var Value) && EqualityComparer<T>.Default.Equals(Pair.Value, Value)));
 
     internal async Task ApplySharedPreferencesAsync(AppSettings Source)
     {
         if (this.WindowClosed) return;
         var RefreshHidden = this.Settings.ShowHidden != Source.ShowHidden;
-        var Shared = JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(Source))!;
-        this.Settings.ShowHidden = Shared.ShowHidden;
-        this.Settings.Use12HourClock = Shared.Use12HourClock;
-        this.Settings.ExitOnClose = Shared.ExitOnClose;
-        this.Settings.CopyOnDrop = Shared.CopyOnDrop;
-        this.Settings.CalculateFolderSizes = Shared.CalculateFolderSizes;
-        this.ApplySharedUIPreferences(Shared);
-        this.HostWindow.UpdatePinnedTabLayout(Shared.SeparatePinnedTabs);
-        this.UpdateHiddenItemsMenu();
-        this.Settings.Shortcuts = Shared.Shortcuts;
-        this.Settings.TerminalFontSize = Shared.TerminalFontSize;
-        this.Settings.TerminalBackgroundColor = Shared.TerminalBackgroundColor;
-        this.Settings.TerminalForegroundColor = Shared.TerminalForegroundColor;
+        var RefreshFolderSizes = this.Settings.CalculateFolderSizes != Source.CalculateFolderSizes;
+        var RefreshPinnedTabs = this.Settings.SeparatePinnedTabs != Source.SeparatePinnedTabs;
+        var RefreshShortcuts = !SamePreferenceMap(this.Settings.Shortcuts, Source.Shortcuts);
+        var RefreshTerminal = this.Settings.TerminalFontSize != Source.TerminalFontSize
+            || this.Settings.TerminalBackgroundColor != Source.TerminalBackgroundColor
+            || this.Settings.TerminalForegroundColor != Source.TerminalForegroundColor;
+        this.Settings.ShowHidden = Source.ShowHidden;
+        this.Settings.ExitOnClose = Source.ExitOnClose;
+        this.Settings.CopyOnDrop = Source.CopyOnDrop;
+        this.Settings.CalculateFolderSizes = Source.CalculateFolderSizes;
+        this.ApplySharedUIPreferences(Source);
+        if (RefreshPinnedTabs) this.HostWindow.UpdatePinnedTabLayout(Source.SeparatePinnedTabs);
+        if (RefreshHidden) this.UpdateHiddenItemsMenu();
+        if (RefreshFolderSizes && !RefreshHidden) this.QueueFolderSizes();
+        if (this.Settings.Use12HourClock != Source.Use12HourClock)
+        {
+            this.Settings.Use12HourClock = Source.Use12HourClock;
+            foreach (var Entry in this.Entries) Entry.Use12HourClock = Source.Use12HourClock;
+        }
         this.Settings.ShortcutDefaultsRevision = Source.ShortcutDefaultsRevision;
-        this.ShortcutBindings = KeyboardShortcut.Resolve(this.Settings.Shortcuts);
-        this.ApplyTerminalTheme();
-        foreach (var Entry in this.Entries) Entry.Use12HourClock = Shared.Use12HourClock;
-        this.ChangeLanguage(Shared.Language ?? LanguageService.CurrentLanguage, Persist: false);
+        if (RefreshShortcuts)
+        {
+            this.Settings.Shortcuts = Source.Shortcuts is null ? null : new(Source.Shortcuts, StringComparer.Ordinal);
+            this.ShortcutBindings = KeyboardShortcut.Resolve(this.Settings.Shortcuts);
+            this.ApplyShortcutHints();
+        }
+        if (RefreshTerminal)
+        {
+            this.Settings.TerminalFontSize = Source.TerminalFontSize;
+            this.Settings.TerminalBackgroundColor = Source.TerminalBackgroundColor;
+            this.Settings.TerminalForegroundColor = Source.TerminalForegroundColor;
+            this.ApplyTerminalTheme();
+        }
+        else if (RefreshShortcuts) this.UpdateTerminalStatus();
+        var Language = Source.Language ?? LanguageService.CurrentLanguage;
+        if (this.Settings.Language != Language || LanguageService.CurrentLanguage != Language)
+            this.ChangeLanguage(Language, Persist: false);
         if (RefreshHidden && this.CurrentPath.Length > 0) await this.RefreshAsync(true);
     }
 }
