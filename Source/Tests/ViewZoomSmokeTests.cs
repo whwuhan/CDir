@@ -79,9 +79,12 @@ public partial class ExplorerTab
         }
         static double ScreenHeight(FrameworkElement Element) =>
             Element.PointToScreen(new Point(0, Element.ActualHeight)).Y - Element.PointToScreen(new Point()).Y;
+        static Point ScreenCenter(FrameworkElement Element) =>
+            Element.PointToScreen(new Point(Element.ActualWidth / 2, Element.ActualHeight / 2));
         try
         {
             await Open(); var Page = Probe!.ActiveTab!;
+            Probe.Left += 40;
             var Selected = Page.Entries.First(Entry => !Entry.IsDirectory);
             Page.SelectPath(Selected.FullPath);
             FocusManager.SetFocusedElement(Probe, Page.SearchBox);
@@ -93,18 +96,34 @@ public partial class ExplorerTab
             Check(Probe.UiZoomPercent == 100
                 && Press(Page.SearchBox, Key.OemPlus, ModifierKeys.Control | ModifierKeys.Shift)
                 && Probe.UiZoomPercent == 110, "Ctrl plus works from a text field with Shift for the plus symbol");
-            Check(Probe.UiZoomPopup is { IsOpen: true, Child: Border { Child: TextBlock { Text: "110%" } } }
+            Check(Probe.UiZoomFeedback is { IsVisible: true, IsHitTestVisible: false, Child: TextBlock { Text: "110%" } }
                 && ReferenceEquals(FocusManager.GetFocusedElement(Probe), Page.SearchBox),
-                "The zoom popup reports the current percentage without taking input focus");
+                "The zoom indicator reports the current percentage without taking input focus");
             await Settle();
-            var Bubble = (FrameworkElement)Probe.UiZoomPopup!.Child;
-            var WindowCenter = Probe.PointToScreen(new Point(Probe.ActualWidth / 2, Probe.ActualHeight / 2));
-            var BubbleCenter = Bubble.PointToScreen(new Point(Bubble.ActualWidth / 2, Bubble.ActualHeight / 2));
-            Check((BubbleCenter - WindowCenter).Length < 3,
-                $"The zoom popup is centered in the window (expected {WindowCenter}, actual {BubbleCenter})");
+            var Bubble = Probe.UiZoomFeedback!;
+            var WindowCenter = ScreenCenter(Probe);
+            var BubbleCenter = ScreenCenter(Bubble);
+            Check((BubbleCenter - WindowCenter).Length < 3
+                && ReferenceEquals(VisualTreeHelper.GetParent(Bubble), Probe.WindowSurface),
+                $"The indicator is centered in the unscaled window layout (expected {WindowCenter}, actual {BubbleCenter})");
             Check(ScreenHeight(Probe.TitleBar) > Title && ScreenHeight(Page.SearchBox) > Search && Probe.ActualWidth == Frame
                 && Math.Abs(System.Windows.Shell.WindowChrome.GetWindowChrome(Probe).CaptionHeight
                     - Probe.TitleBar.ActualHeight * 1.1) < .01, "Zoom scales rendered controls and the title bar without resizing the window");
+            Probe.WindowState = WindowState.Maximized;
+            await Settle();
+            var MaximizedCenter = ScreenCenter(Probe.WindowSurface);
+            Check(Probe.WindowSurface.ActualWidth > Frame && (MaximizedCenter - WindowCenter).Length > 3
+                && Bubble.IsVisible && (ScreenCenter(Bubble) - MaximizedCenter).Length < 3,
+                "Visible zoom feedback follows the new window center when maximizing");
+            Check(Press(Page.SearchBox, Key.Add) && Probe.UiZoomPercent == 120, "The maximized window accepts another zoom key");
+            await Settle();
+            Check((ScreenCenter(Bubble) - MaximizedCenter).Length < 3 && Bubble.Child is TextBlock { Text: "120%" },
+                "Zooming again in the maximized window keeps the updated indicator centered");
+            Probe.WindowState = WindowState.Normal;
+            Check(Press(Page.SearchBox, Key.Subtract), "The restoring window accepts another zoom key");
+            await Settle();
+            Check(Bubble.IsVisible && (ScreenCenter(Bubble) - ScreenCenter(Probe.WindowSurface)).Length < 3
+                && Bubble.Child is TextBlock { Text: "110%" }, "Zooming during restore keeps the indicator at the restored center");
             Check(Press(Page.SearchBox, Key.Add) && Probe.UiZoomPercent == 120
                 && Press(Page.SearchBox, Key.Subtract) && Probe.UiZoomPercent == 110
                 && Press(Page.SearchBox, Key.OemMinus) && Probe.UiZoomPercent == 100,
@@ -137,6 +156,8 @@ public partial class ExplorerTab
                 Check(ReferenceEquals(Content.LayoutTransform, Probe.UiZoomTransform)
                     && Press(Content, Key.Subtract) && Probe.UiZoomPercent == 100,
                     "Owned CDir dialogs inherit zoom and route fixed keys to their window");
+                Check(!Bubble.IsVisible && Probe.UiZoomDialogPopup is { IsOpen: true, Child: Border { Child: TextBlock { Text: "100%" } } } DialogPopup
+                    && ReferenceEquals(DialogPopup.PlacementTarget, Dialog), "Dialog zoom shows feedback on the dialog that received the key");
             }
             finally { Dialog.Close(); }
             await Settle();
@@ -144,11 +165,11 @@ public partial class ExplorerTab
             await Task.Delay(1700);
             Press(Page.SearchBox, Key.Subtract);
             await Task.Delay(1500);
-            Check(Probe.UiZoomPopup is { IsOpen: true, Child: Border { Child: TextBlock { Text: "100%" } } },
-                "Another zoom key updates the popup and restarts its three-second timer");
+            Check(Probe.UiZoomFeedback is { IsVisible: true, Child: TextBlock { Text: "100%" } },
+                "Another zoom key updates the indicator and restarts its three-second timer");
             await Task.Delay(1700);
             await Settle();
-            Check(Probe.UiZoomPopup?.IsOpen == false, "Zoom feedback closes without input after three seconds");
+            Check(Probe.UiZoomFeedback?.IsVisible == false, "Zoom feedback disappears after three seconds without input");
             FocusManager.SetFocusedElement(Probe, Page.SearchBox);
             Check(Wheel(Page, 120) && Page.Settings.FileView == FileViewMode.List && Probe.UiZoomPercent == 100,
                 "Ctrl+wheel over Details still switches to List without changing UI zoom");

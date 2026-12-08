@@ -346,16 +346,17 @@ public partial class ExplorerTab
                     Dialog.TimeFormatPicker.SelectedIndex = 1;
                     Dialog.ShowHiddenCheck.IsChecked = true;
                     Dialog.ExitOnCloseCheck.IsChecked = true;
-                    Dialog.CopyOnDropCheck.IsChecked = false;
+                    var Defaults = Models.DefaultSettings.Current;
+                    Dialog.CopyOnDropCheck.IsChecked = !Defaults.CopyOnDrop;
                     Dialog.CalculateFolderSizesCheck.IsChecked = true;
                     Dialog.ShowBookmarkPathsCheck.IsChecked = true;
-                    Dialog.ShowSidebarDriveUsageCheck.IsChecked = true;
+                    Dialog.ShowSidebarDriveUsageCheck.IsChecked = !Defaults.ShowSidebarDriveUsage;
                     Dialog.AutoFitColumnsOnNavigationCheck.IsChecked = true;
-                    Dialog.StartOnLoginCheck.IsChecked = true;
+                    Dialog.StartOnLoginCheck.IsChecked = !Defaults.StartOnLogin;
                     while (!Dialog.ShowHiddenCheck.IsEnabled && Failure is null) await Task.Delay(20);
                     Check(Dialog.ShowHiddenCheck.IsEnabled && this.Settings.ShowHidden, "Reset fixture enables hidden items through Preferences");
                     Dialog.Categories.SelectedItem = Dialog.UICategory;
-                    Dialog.GridLinesCheck.IsChecked = true;
+                    Dialog.GridLinesCheck.IsChecked = !Defaults.ShowGridLines;
                     foreach (var Picker in Dialog.FontSizePickers.Values) Picker.SelectedItem = 18.0;
                     Dialog.TerminalFontSizePicker.SelectedItem = 21.0;
                     Dialog.TerminalBackgroundEditor.Text = "#FFFFFF";
@@ -371,24 +372,26 @@ public partial class ExplorerTab
                             && Dialog.TimeFormatPicker.SelectedIndex == 0 && !this.Settings.Use12HourClock
                             && Dialog.ShowHiddenCheck.IsChecked == false && !this.Settings.ShowHidden
                             && Dialog.ExitOnCloseCheck.IsChecked == false && !this.Settings.ExitOnClose
-                            && Dialog.CopyOnDropCheck.IsChecked == true && this.Settings.CopyOnDrop
+                            && Dialog.CopyOnDropCheck.IsChecked == Defaults.CopyOnDrop && this.Settings.CopyOnDrop == Defaults.CopyOnDrop
                             && Dialog.CalculateFolderSizesCheck.IsChecked == false && !this.Settings.CalculateFolderSizes
                             && Dialog.ShowBookmarkPathsCheck.IsChecked == false && !this.Settings.ShowBookmarkPaths && !this.ShowBookmarkPaths
-                            && Dialog.ShowSidebarDriveUsageCheck.IsChecked == false && !this.Settings.ShowSidebarDriveUsage && !this.ShowSidebarDriveUsage
+                            && Dialog.ShowSidebarDriveUsageCheck.IsChecked == Defaults.ShowSidebarDriveUsage
+                            && this.Settings.ShowSidebarDriveUsage == Defaults.ShowSidebarDriveUsage && this.ShowSidebarDriveUsage == Defaults.ShowSidebarDriveUsage
                             && Dialog.AutoFitColumnsOnNavigationCheck.IsChecked == false && !this.Settings.AutoFitColumnsOnNavigation
-                            && Dialog.StartOnLoginCheck.IsChecked == false && !this.ReadStartOnLogin()
-                            && Dialog.GridLinesCheck.IsChecked == false && !this.Settings.ShowGridLines
+                            && Dialog.StartOnLoginCheck.IsChecked == Defaults.StartOnLogin && this.ReadStartOnLogin() == Defaults.StartOnLogin
+                            && Dialog.GridLinesCheck.IsChecked == Defaults.ShowGridLines && this.Settings.ShowGridLines == Defaults.ShowGridLines
                             && this.Settings.TerminalFontSize == Models.DefaultSettings.Current.TerminalFontSize
                             && this.Settings.TerminalBackgroundColor == Models.DefaultSettings.Current.TerminalBackgroundColor
                             && Equals(Dialog.TerminalFontSizePicker.SelectedItem, Models.DefaultSettings.Current.TerminalFontSize)
                             && Dialog.TerminalBackgroundEditor.Text == Models.DefaultSettings.Current.TerminalBackgroundColor
-                            && this.FileGridLines.Visibility == Visibility.Collapsed
-                            && this.HostWindow.PreferencesMenuItem.FontSize == 13 && this.HostWindow.FileMenu.FontSize == 13
+                            && this.FileGridLines.Visibility == (Defaults.ShowGridLines && this.IsDetailsView ? Visibility.Visible : Visibility.Collapsed)
+                            && this.HostWindow.PreferencesMenuItem.FontSize == Defaults.FontSizes["Menus"] && this.HostWindow.FileMenu.FontSize == Defaults.FontSizes["Menus"]
                             && this.GetFontOptions().All(Option => Option.Size == Option.DefaultSize
                                 && Dialog.FontSizePickers[Option.Key].SelectedItem is double Size && Size == Option.DefaultSize)
                             && this.GetColumnPreferences().All(Option => Dialog.ColumnChecks[Option.Key].IsChecked == Option.Enabled)
                             && this.Settings.HiddenColumns!.All(Key => !BasicColumnKeys.Contains(Key))
-                            && this.FileGrid.Columns.OrderBy(Column => Column.DisplayIndex).Select(Column => Column.SortMemberPath).SequenceEqual(ColumnKeys)
+                            && this.FileGrid.Columns.OrderBy(Column => Column.DisplayIndex).Select(Column => Column.SortMemberPath)
+                                .SequenceEqual(Defaults.ColumnOrder.Concat(ColumnKeys).Where(AllColumnKeySet.Value.Contains).Distinct())
                             && this.Entries.All(Entry => !Entry.Use12HourClock),
                             "Restore Defaults immediately resets all Preferences and remains safe to repeat: " + Attempt);
                         Check(this.CurrentPath == CurrentPath && this.HostWindow.Width == CurrentWidth && this.HostWindow.Height == CurrentHeight

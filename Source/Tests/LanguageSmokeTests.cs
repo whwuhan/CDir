@@ -46,13 +46,16 @@ public partial class ExplorerTab
                 .EnumerateObject().ToDictionary(Property => Property.Name, Property => Property.Value.GetRawText());
             var FreshProperties = System.Text.Json.JsonSerializer.SerializeToElement(new AppSettings())
                 .EnumerateObject().ToDictionary(Property => Property.Name, Property => Property.Value.GetRawText());
-            Check(DefaultProperties.All(Property => FreshProperties.TryGetValue(Property.Key, out var Value) && Value == Property.Value),
+            Check(DefaultProperties.Where(Property => Property.Key is not (nameof(AppSettings.EnabledColumns) or nameof(DefaultSettings.StartOnLogin)))
+                .All(Property => FreshProperties.TryGetValue(Property.Key, out var Value) && Value == Property.Value),
                 "Every default preference initializes the matching user setting");
+            Check(this.Settings.EnabledColumns!.SequenceEqual(DefaultSettings.Current.EnabledColumns.Where(AllColumnKeySet.Value.Contains)),
+                "Fresh layout applies the bundled enabled columns");
             using (var DefaultStream = typeof(DefaultSettings).Assembly.GetManifestResourceStream("CDir.Config.DefaultSettings.json")!)
             using (var DefaultDocument = System.Text.Json.JsonDocument.Parse(DefaultStream))
             {
                 var Root = DefaultDocument.RootElement;
-                Check(new[] { "CustomCategories", "LastPath", "NavigationTreeKey", "SidebarTreeLayouts", "SidebarScrollOffset" }
+                Check(new[] { "CustomCategories", "RepositoryPairs", "Tabs", "LastPath", "NavigationTreeKey", "SidebarTreeLayouts", "SidebarScrollOffset" }
                     .All(Key => !Root.TryGetProperty(Key, out _)),
                     "Bundled defaults exclude user categories, paths, and navigation state");
             }
@@ -77,8 +80,9 @@ public partial class ExplorerTab
             IndependentSettings.HiddenColumns!.Add(nameof(FileEntry.Size));
             IndependentSettings.ColumnOrder!.Reverse();
             var FreshSettings = new AppSettings();
-            Check(FreshSettings.FontSizes!["Menus"] == 13 && FreshSettings.HiddenColumns!.Count == 0
-                && FreshSettings.ColumnOrder!.SequenceEqual(BasicColumnKeys),
+            Check(FreshSettings.FontSizes!["Menus"] == DefaultSettings.Current.FontSizes["Menus"]
+                && FreshSettings.HiddenColumns!.SequenceEqual(DefaultSettings.Current.HiddenColumns)
+                && FreshSettings.ColumnOrder!.SequenceEqual(DefaultSettings.Current.ColumnOrder),
                 "Changing user settings cannot mutate the shared JSON default configuration");
             Check(InitialLanguage == "en-US" && this.Settings.Language == "en-US"
                 && this.HostWindow.Title == LanguageService.Text("WindowTitle") && this.HostWindow.FileMenuButton.Content?.ToString() == "File",
@@ -300,11 +304,11 @@ public partial class ExplorerTab
             var DefaultsFile = System.IO.Path.Combine(Fixture, "Settings", "RestoredDefaults.json");
             Check(this.SaveSettings(DefaultsFile), "Restored defaults save to an owned settings file");
             var Defaults = ReadSettings(DefaultsFile);
-            Check(Defaults.Language == "en-US" && !Defaults.ShowGridLines && !Defaults.ShowHidden && !Defaults.Use12HourClock
-                && Defaults.HiddenColumns!.All(Key => !BasicColumnKeys.Contains(Key)) && Defaults.ColumnOrder!.SequenceEqual(ColumnKeys)
-                && FontPanels.All(Panel => Defaults.FontSizes![Panel.Key] == Panel.DefaultSize)
-                && Defaults.FontSizes!["Headers"] == 13 && Defaults.FontSizes["StatusBar"] == 13
-                && Defaults.FontSizes["Sidebar"] == 13 && Defaults.FontSizes["Menus"] == 13,
+            Check(Defaults.Language == "en-US" && Defaults.ShowGridLines == DefaultSettings.Current.ShowGridLines
+                && !Defaults.ShowHidden && !Defaults.Use12HourClock
+                && Defaults.EnabledColumns!.SequenceEqual(DefaultSettings.Current.EnabledColumns.Where(AllColumnKeySet.Value.Contains))
+                && Defaults.ColumnOrder!.SequenceEqual(DefaultSettings.Current.ColumnOrder.Concat(ColumnKeys).Where(AllColumnKeySet.Value.Contains).Distinct())
+                && FontPanels.All(Panel => Defaults.FontSizes![Panel.Key] == Panel.DefaultSize),
                 "Restored defaults survive serialization with the current preferences as their baseline");
         }
         finally

@@ -145,6 +145,11 @@ public partial class ExplorerTab
             foreach (var Selected in PreviousSelection) this.FileGrid.SelectedItems.Add(Selected);
             var Original = this.FileGrid.Columns.Single(Column => Column.SortMemberPath == nameof(FileEntry.OriginalLocation));
             var Deleted = this.FileGrid.Columns.Single(Column => Column.SortMemberPath == nameof(FileEntry.DateDeleted));
+            Check(new[] { Original, Deleted }.All(Column => (Column.Visibility == Visibility.Visible)
+                == (this.IsColumnEnabled(Column.SortMemberPath) && InitialHidden?.Contains(Column.SortMemberPath) != true)),
+                "Recycle Bin detail columns initially follow the saved visibility settings");
+            this.ChangeColumnVisibility(nameof(FileEntry.OriginalLocation), true);
+            this.ChangeColumnVisibility(nameof(FileEntry.DateDeleted), true);
             Check(Original.Visibility == Visibility.Visible && Deleted.Visibility == Visibility.Visible
                 && this.FileGrid.Columns.Count(Column => Column.Visibility == Visibility.Visible) == 6
                 && this.FileGrid.RowHeight == (double)this.FindResource("UIFileRowHeight"),
@@ -165,8 +170,6 @@ public partial class ExplorerTab
                     "Recycle Bin column can shrink to one pixel: " + Column.SortMemberPath);
                 Column.Width = Width;
             }
-            this.Settings.HiddenColumns = InitialHidden?.ToList();
-            this.ApplyColumnVisibility();
             this.ColumnMenuClick(this.ColumnMenuButton, new RoutedEventArgs(Button.ClickEvent));
             await Settle();
             var Menu = this.ColumnMenuButton.ContextMenu!;

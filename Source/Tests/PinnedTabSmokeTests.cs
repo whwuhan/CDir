@@ -91,10 +91,10 @@ public partial class ExplorerTab
         }
         try
         {
-            Check(!new AppSettings().SeparatePinnedTabs
-                && !JsonSerializer.Deserialize<AppSettings>("{}")!.SeparatePinnedTabs,
-                "New and legacy settings keep pinned tabs on the original row by default");
-            File.WriteAllText(SettingsFile, JsonSerializer.Serialize(new AppSettings { LastPath = this.CurrentPath }));
+            Check(new AppSettings().SeparatePinnedTabs == DefaultSettings.Current.SeparatePinnedTabs
+                && JsonSerializer.Deserialize<AppSettings>("{}")!.SeparatePinnedTabs == DefaultSettings.Current.SeparatePinnedTabs,
+                "New and legacy settings use the bundled pinned-tab layout");
+            File.WriteAllText(SettingsFile, JsonSerializer.Serialize(new AppSettings { LastPath = this.CurrentPath, SeparatePinnedTabs = false }));
             Probe = new MainWindow(SettingsFile, RestoreWorkspace: true)
                 { Owner = this.HostWindow, ShowActivated = false, ShowInTaskbar = false };
             Probe.Show();

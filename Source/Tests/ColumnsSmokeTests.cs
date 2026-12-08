@@ -68,9 +68,10 @@ public partial class ExplorerTab
                 && this.ColumnMenuButton.TranslatePoint(new Point(), this).X >= this.SearchContainer.TranslatePoint(new Point(this.SearchContainer.ActualWidth, 0), this).X
                 && Menu.Items.OfType<MenuItem>().Where(Item => Item.Tag is string Key && ColumnKeys.Contains(Key)).All(Item => Item.IsChecked == (Column((string)Item.Tag).Visibility == Visibility.Visible)),
                 "The dropdown sits to the right of search and marks currently displayed column headers");
-            Check(Menu.Items.OfType<MenuItem>().Where(Item => Item.Tag is string Key && ColumnKeys.Contains(Key)).All(Item => this.IsColumnEnabled((string)Item.Tag))
-                && Menu.Items.OfType<MenuItem>().Count(Item => Item.Tag is string Key && ColumnKeys.Contains(Key)) == 4,
-                "The default column menu contains only four enabled browsing columns");
+            Check(Menu.Items.OfType<MenuItem>().Where(Item => Item.Tag is string Key && ColumnKeys.Contains(Key)).Select(Item => (string)Item.Tag)
+                .SequenceEqual(Order().Where(Key => Key != nameof(FileEntry.FullPath) && this.ColumnAvailable(Key)
+                    && DefaultSettings.Current.EnabledColumns.Contains(Key))),
+                "The default column menu contains the configured browsing columns in order");
             Check(Menu.Items[^2] is Separator && Menu.Items[^1] is MenuItem { Tag: "ShowHidden" },
                 "A separator and hidden-files toggle finish the column dropdown");
             var HiddenItem = (MenuItem)Menu.Items[^1];
@@ -134,8 +135,9 @@ public partial class ExplorerTab
                 "Startup restoration rebuilds saved order and visibility using stable column keys");
             var Legacy = JsonSerializer.Deserialize<AppSettings>("{}")!;
             this.RestoreColumnLayout(Legacy.ColumnOrder, Legacy.HiddenColumns);
-            Check(Order().SequenceEqual(ColumnKeys) && this.FileGrid.Columns.Count(Column => Column.Visibility == Visibility.Visible) == 4,
-                "Older settings retain the default four browsing columns and default order");
+            Check(Order().SequenceEqual(DefaultSettings.Current.ColumnOrder.Concat(ColumnKeys).Where(AllColumnKeySet.Value.Contains).Distinct())
+                && this.Settings.EnabledColumns!.SequenceEqual(DefaultSettings.Current.EnabledColumns.Where(AllColumnKeySet.Value.Contains)),
+                "Older settings use the bundled browsing columns and order");
             this.RestoreColumnLayout(["unknown", nameof(FileEntry.Size), nameof(FileEntry.Size)], ColumnKeys);
             Check(Order()[0] == nameof(FileEntry.Size) && Order().Distinct().Count() == ColumnKeys.Length
                 && Column(nameof(FileEntry.Name)).Visibility == Visibility.Visible,

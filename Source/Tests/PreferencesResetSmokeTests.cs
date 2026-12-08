@@ -68,6 +68,7 @@ public partial class ExplorerTab
 
     private async Task RunScopedPreferencesResetSmokeChecksAsync(List<string> Passed)
     {
+        var Defaults = DefaultSettings.Current;
         void Check(bool Condition, string Name)
         {
             if (!Condition) throw new InvalidOperationException("Scoped preferences reset failed: " + Name);
@@ -80,12 +81,12 @@ public partial class ExplorerTab
                 Dialog.LanguagePicker.SelectedValue = "zh-CN";
                 Dialog.TimeFormatPicker.SelectedIndex = 1;
                 Dialog.ExitOnCloseCheck.IsChecked = true;
-                Dialog.CopyOnDropCheck.IsChecked = false;
-                Dialog.StartOnLoginCheck.IsChecked = true;
-                Dialog.GridLinesCheck.IsChecked = true;
+                Dialog.CopyOnDropCheck.IsChecked = !Defaults.CopyOnDrop;
+                Dialog.StartOnLoginCheck.IsChecked = !Defaults.StartOnLogin;
+                Dialog.GridLinesCheck.IsChecked = !Defaults.ShowGridLines;
                 Dialog.ShowBookmarkPathsCheck.IsChecked = true;
-                Dialog.ShowSidebarDriveUsageCheck.IsChecked = true;
-                Dialog.SeparatePinnedTabsCheck.IsChecked = true;
+                Dialog.ShowSidebarDriveUsageCheck.IsChecked = !Defaults.ShowSidebarDriveUsage;
+                Dialog.SeparatePinnedTabsCheck.IsChecked = !Defaults.SeparatePinnedTabs;
                 Dialog.FontSizePickers["Tabs"].SelectedItem = 17d;
                 Dialog.ColumnChecks[nameof(FileEntry.Size)].IsChecked = false;
                 Dialog.TerminalFontSizePicker.SelectedItem = 21d;
@@ -103,26 +104,28 @@ public partial class ExplorerTab
                 var SelectedCategory = Dialog.Categories.SelectedItem;
                 var Before = JsonSerializer.Serialize(this.CaptureSaveSettings());
                 await this.RestorePreferencesSmokeAsync(Dialog, null, Passed: Passed);
-                Check(Before == JsonSerializer.Serialize(this.CaptureSaveSettings()) && this.ReadStartOnLogin(),
+                Check(Before == JsonSerializer.Serialize(this.CaptureSaveSettings()) && this.ReadStartOnLogin() != Defaults.StartOnLogin,
                     "Cancel leaves all preferences and startup registration unchanged: " + Scope);
                 await this.RestorePreferencesSmokeAsync(Dialog, null, Escape: true, Passed: Passed);
-                Check(Before == JsonSerializer.Serialize(this.CaptureSaveSettings()) && this.ReadStartOnLogin(),
+                Check(Before == JsonSerializer.Serialize(this.CaptureSaveSettings()) && this.ReadStartOnLogin() != Defaults.StartOnLogin,
                     "Escape leaves all preferences unchanged: " + Scope);
                 await this.RestorePreferencesSmokeAsync(Dialog, Scope, Passed: Passed);
                 Check(ReferenceEquals(SelectedCategory, Dialog.Categories.SelectedItem), "Scoped reset keeps the selected category: " + Scope);
                 var GeneralReset = Scope == PreferenceResetScope.General;
                 Check(LanguageService.CurrentLanguage == (GeneralReset ? "en-US" : "zh-CN")
                     && this.Settings.Use12HourClock == !GeneralReset && this.Settings.ExitOnClose == !GeneralReset
-                    && this.Settings.CopyOnDrop == GeneralReset && this.ReadStartOnLogin() == !GeneralReset,
+                    && (this.Settings.CopyOnDrop == Defaults.CopyOnDrop) == GeneralReset
+                    && (this.ReadStartOnLogin() == Defaults.StartOnLogin) == GeneralReset,
                     "Only General reset changes language, clock, close behavior, copy-on-drop and startup: " + Scope);
                 var UIReset = Scope == PreferenceResetScope.UI;
-                Check(this.Settings.ShowGridLines == !UIReset && this.Settings.ShowBookmarkPaths == !UIReset
-                    && this.Settings.ShowSidebarDriveUsage == !UIReset && this.Settings.SeparatePinnedTabs == !UIReset
-                    && this.Settings.FontSizes!["Tabs"] == (UIReset ? 13 : 17)
+                Check((this.Settings.ShowGridLines == Defaults.ShowGridLines) == UIReset && this.Settings.ShowBookmarkPaths == !UIReset
+                    && (this.Settings.ShowSidebarDriveUsage == Defaults.ShowSidebarDriveUsage) == UIReset
+                    && (this.Settings.SeparatePinnedTabs == Defaults.SeparatePinnedTabs) == UIReset
+                    && this.Settings.FontSizes!["Tabs"] == (UIReset ? Defaults.FontSizes["Tabs"] : 17)
                     && (this.Settings.HiddenColumns?.Contains(nameof(FileEntry.Size)) == true) == !UIReset,
                     "Only UI reset changes panel fonts, column visibility and display options: " + Scope);
                 var TerminalReset = Scope == PreferenceResetScope.TerminalTheme;
-                Check(this.Settings.TerminalFontSize == (TerminalReset ? 15 : 21)
+                Check(this.Settings.TerminalFontSize == (TerminalReset ? Defaults.TerminalFontSize : 21)
                     && this.Settings.TerminalBackgroundColor == (TerminalReset ? "#1E1E1E" : "#FFFFFF")
                     && this.Settings.TerminalForegroundColor == (TerminalReset ? null : "#66D9EF"),
                     "Only Terminal Theme reset changes terminal fonts and colors: " + Scope);

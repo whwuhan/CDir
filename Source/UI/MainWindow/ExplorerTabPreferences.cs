@@ -102,7 +102,7 @@ public partial class ExplorerTab
             this.Settings.FontSizes = null;
             this.ApplyUIFonts();
             this.ApplyGridLines();
-            this.RestoreColumnLayout(Defaults.ColumnOrder, Defaults.HiddenColumns);
+            this.RestoreColumnLayout(Defaults.ColumnOrder, Defaults.HiddenColumns, Defaults.EnabledColumns);
         }
         if (Scope is PreferenceResetScope.All or PreferenceResetScope.TerminalTheme)
         {

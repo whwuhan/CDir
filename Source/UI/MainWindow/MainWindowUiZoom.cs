@@ -16,10 +16,10 @@ public partial class MainWindow
     private const int DefaultUiZoom = 100;
     private const int UiZoomStep = 10;
     private const double SmallZoomRatio = .9;
-    private TextBlock? UiZoomFeedbackText;
     private DispatcherTimer? UiZoomFeedbackTimer;
 
-    internal Popup? UiZoomPopup { get; private set; }
+    internal Border? UiZoomFeedback { get; private set; }
+    internal Popup? UiZoomDialogPopup { get; private set; }
     internal double UiZoomPercent { get; private set; } = DefaultUiZoom;
     internal ScaleTransform UiZoomTransform { get; } = new();
 
@@ -68,37 +68,66 @@ public partial class MainWindow
 
     private void ShowUiZoomFeedback(Window Owner)
     {
-        if (this.UiZoomPopup is null)
+        var Culture = LanguageService.Culture;
+        var Text = this.UiZoomPercent.ToString(this.UiZoomPercent < .01 ? "G3" : "0.##", Culture)
+            + Culture.NumberFormat.PercentSymbol;
+        if (ReferenceEquals(Owner, this))
         {
-            this.UiZoomFeedbackText = new TextBlock { FontSize = 16, FontWeight = FontWeights.SemiBold };
-            AutomationProperties.SetLiveSetting(this.UiZoomFeedbackText, AutomationLiveSetting.Polite);
-            this.UiZoomPopup = new Popup
+            this.HideUiZoomDialogFeedback();
+            // Keep the feedback in the unscaled host layout so it follows the
+            // client area even while the window is maximizing or restoring.
+            if (this.UiZoomFeedback is null)
+            {
+                this.UiZoomFeedback = this.CreateUiZoomFeedback();
+                this.WindowSurface.Children.Add(this.UiZoomFeedback);
+            }
+            ((TextBlock)this.UiZoomFeedback.Child).Text = Text;
+            this.UiZoomFeedback.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            if (this.UiZoomFeedback is { } Feedback) Feedback.Visibility = Visibility.Collapsed;
+            var Popup = this.UiZoomDialogPopup ??= new Popup
             {
                 AllowsTransparency = true, StaysOpen = true, Focusable = false, IsHitTestVisible = false,
-                Placement = PlacementMode.Center,
-                Child = new Border
-                {
-                    Background = (Brush)this.FindResource("SurfaceInner"), BorderBrush = (Brush)this.FindResource("Line"),
-                    BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6), Padding = new Thickness(14, 8, 14, 8),
-                    IsHitTestVisible = false, Child = this.UiZoomFeedbackText
-                }
+                Placement = PlacementMode.Center, Child = this.CreateUiZoomFeedback()
             };
+            ((TextBlock)((Border)Popup.Child).Child).Text = Text;
+            Popup.PlacementTarget = Owner;
+            Popup.IsOpen = true;
+        }
+        if (this.UiZoomFeedbackTimer is null)
+        {
             this.UiZoomFeedbackTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(3) };
             this.UiZoomFeedbackTimer.Tick += (_, _) => this.HideUiZoomFeedback();
         }
-        var Culture = LanguageService.Culture;
-        this.UiZoomFeedbackText!.Text = this.UiZoomPercent.ToString(this.UiZoomPercent < .01 ? "G3" : "0.##", Culture)
-            + Culture.NumberFormat.PercentSymbol;
-        this.UiZoomPopup.PlacementTarget = Owner;
-        this.UiZoomPopup.IsOpen = true;
-        this.UiZoomFeedbackTimer!.Stop();
+        this.UiZoomFeedbackTimer.Stop();
         this.UiZoomFeedbackTimer.Start();
+    }
+
+    private Border CreateUiZoomFeedback()
+    {
+        var Text = new TextBlock { FontSize = 16, FontWeight = FontWeights.SemiBold };
+        AutomationProperties.SetLiveSetting(Text, AutomationLiveSetting.Polite);
+        return new Border
+        {
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+            Background = (Brush)this.FindResource("SurfaceInner"), BorderBrush = (Brush)this.FindResource("Line"),
+            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6), Padding = new Thickness(14, 8, 14, 8),
+            IsHitTestVisible = false, Child = Text
+        };
     }
 
     private void HideUiZoomFeedback()
     {
         this.UiZoomFeedbackTimer?.Stop();
-        if (this.UiZoomPopup is not { } Popup) return;
+        if (this.UiZoomFeedback is { } Feedback) Feedback.Visibility = Visibility.Collapsed;
+        this.HideUiZoomDialogFeedback();
+    }
+
+    private void HideUiZoomDialogFeedback()
+    {
+        if (this.UiZoomDialogPopup is not { IsOpen: true } Popup) return;
         Popup.IsOpen = false;
         Popup.PlacementTarget = null;
     }

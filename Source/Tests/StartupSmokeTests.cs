@@ -1,4 +1,6 @@
 using CDir.Services;
+using CDir.Models;
+using System.IO;
 using Microsoft.Win32;
 
 namespace CDir.UI;
@@ -12,12 +14,21 @@ public partial class ExplorerTab
             if (!Condition) throw new InvalidOperationException("Startup UI check failed: " + Name);
             Passed.Add(Name);
         }
-        using var RealRun = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");
-        var Original = RealRun?.GetValue(StartupService.ValueName);
         Check(StartupService.RegistryPath.StartsWith(@"Software\CDir\StartupTests\", StringComparison.Ordinal)
             && !StartupService.IsEnabled(), "Windows startup is initially unchecked in an isolated owned registry key");
         try
         {
+            var SettingsFile = Path.Combine(AppMain.SmokeRoot!, "FreshStartupSettings.json");
+            var Existing = Path.Combine(AppMain.SmokeRoot!, "ExistingStartupSettings.json");
+            File.WriteAllText(Existing, "{}");
+            StartupService.ApplyDefaultForNewProfile(Existing);
+            Check(!StartupService.IsEnabled(), "An existing profile keeps its explicit startup choice");
+            StartupService.ApplyDefaultForNewProfile(SettingsFile);
+            Check(StartupService.IsEnabled() == DefaultSettings.Current.StartOnLogin,
+                "A new profile adopts the bundled Windows sign-in preference");
+            StartupService.SetEnabled(false);
+            StartupService.ApplyDefaultForNewProfile(SettingsFile);
+            Check(!StartupService.IsEnabled(), "An explicit opt-out survives another startup before the first settings save");
             await this.RunPreferencesSmokeChecksAsync(Passed, InspectShortcuts: Dialog =>
             {
                 Dialog.Categories.SelectedItem = Dialog.GeneralCategory;
@@ -39,8 +50,9 @@ public partial class ExplorerTab
                     "Unchecking startup immediately removes its registration");
                 return Task.CompletedTask;
             });
-            Check(Equals(Original, RealRun?.GetValue(StartupService.ValueName)),
-                "Startup UI checks leave the user's real Windows startup registration unchanged");
+            using var Owned = Registry.CurrentUser.OpenSubKey(StartupService.RegistryPath);
+            Check(Equals(Owned?.GetValue("TestOwner"), AppMain.SmokeRoot),
+                "Startup UI checks use only the registry key owned by this run");
         }
         finally { StartupService.SetEnabled(false); }
     }

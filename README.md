@@ -10,7 +10,7 @@ Built with C#, WPF, and .NET 10, CDir supports English, 简体中文, 日本語,
 
 Select files in the main panel and press Space to open them with their Windows default apps. If no app is associated, Windows shows its app picker. Customize, clear, or reset Open With Default App under Preferences > Keyboard Shortcuts. The built-in text editor has been removed. F5 keeps the selected sidebar tree when a folder and its parent are both bookmarked, and scrolls the exact selected folder header into view below pinned category and ancestor headers. Shortcut preferences remain grouped by function and searchable by action, key, or group.
 
-![CDir v3.6.59 interface preview](Docs/Images/CDirPreview.png)
+![CDir v3.6.61 interface preview](Docs/Images/CDirPreview.png)
 
 ### Opening CDir
 
@@ -70,13 +70,13 @@ The target platforms are **Windows 10 / Windows 11, 64-bit**. Builds and automat
 - Use `Up` / `Down` in the terminal to browse session command history. Returning to the newest position restores unsubmitted input. Hiding keeps history; restarting clears it.
 - Press Ctrl++ or Ctrl+- to scale the interface and text in 10-point steps. At 10% and below, each decrease scales the current size by another 10%. The percentage appears for three seconds after each change. The workspace remembers the zoom level.
 - Preferences > Terminal Theme controls terminal font size (8–48) and background color, with swatches, custom `#RRGGBB` input, live preview, saving, and updates to existing sessions. Hover over any part of the terminal and use fixed `Ctrl+Wheel` to resize text without changing focus. Optional terminal font keys can be assigned in Preferences. The footer shows the wheel and any assigned keys beside Background Color.
-- Terminal Theme also supports custom text colors or automatic contrast. The terminal footer shows current font size and background color code. `Ctrl+0` restores the default size of 15 and is customizable. Keyboard shortcuts, the native text input, and the context menu share paste behavior.
+- Terminal Theme also supports custom text colors or automatic contrast. The terminal footer shows current font size and background color code. `Ctrl+0` restores the default size of 13 and is customizable. Keyboard shortcuts, the native text input, and the context menu share paste behavior.
 - Ordinary directory changes refresh automatically. Completed search results remain stable until `F5` refreshes them. Search results add a sortable Absolute Path column, hidden when search is cleared. The last location, window size, and hidden-item preference are saved.
-- Drag files and folders from Windows Explorer, other file managers, or other CDir windows onto empty main-panel space or a target folder. Recycle Bin drags retain Shell identities and original names. Windows Recycle Bin offers Move only, so it moves items out even when copying is configured; ordinary sources still follow the copy preference. Dropping back into the source directory does nothing in either copy or move mode. Copy On Drop in General is on by default, so drops copy items and preserve the sources; disable it to move. Existing saved choices are retained. Selected main-panel files and folders can also be dragged out.
+- Drag files and folders from Windows Explorer, other file managers, or other CDir windows onto empty main-panel space or a target folder. Recycle Bin drags retain Shell identities and original names. Windows Recycle Bin offers Move only, so it moves items out even when copying is configured; ordinary sources still follow the copy preference. Dropping back into the source directory does nothing in either copy or move mode. Copy On Drop in General is off by default. Turn it on to copy dropped items. Existing saved choices are retained. Selected main-panel files and folders can also be dragged out.
 - Drop files and folders onto a directory name in the address bar when it highlights to move them there. With Copy On Drop enabled, they are copied instead. The current browsing location stays open.
 - Maximization respects the current monitor's work area so the bottom status bar remains visible. Configured shortcuts, including the terminal toggle, are forwarded by the main window.
 - A Windows notification-area icon remains visible until CDir exits. Press Esc during normal browsing to hide the window, and double-click the icon to restore the same window and tabs. Esc first handles interactions such as menus, editing, and file selection. By default, closing the window or its last tab (including Ctrl+W) also hides it. Right-click the icon to open or exit. Enable Exit CDir On Close in Preferences > General to make Close exit instead; the choice saves immediately.
-- Windows sign-in startup is off by default. Enable Start CDir When I Sign In To Windows in Preferences > General to register the current executable for your Windows user; unchecking or restoring defaults removes this copy’s entry. Cut (Ctrl+X) and terminal wheel zoom (Ctrl+wheel) are fixed and omitted from shortcut customization.
+- For new profiles, Windows sign-in startup is on by default. Manage this copy’s registration under Preferences > General. Cut (Ctrl+X) and terminal wheel zoom (Ctrl+wheel) are fixed and omitted from shortcut customization.
 - Normal windows use the native Windows compositor shadow with neutral thin edges. Maximizing keeps the workspace flush with the monitor work area; no blue activation border or software blur is applied to the main content.
 - With a single instance, the current workspace is saved automatically about once per second. Multiple instances keep changes private. On exit, confirmation is needed only if another instance saved a different layout or configuration; otherwise the current state is saved automatically. Ctrl+N clones the current window’s full workspace and tree expansion; launching another instance from its icon clones the most recently active window. Preferences and workspace snapshots use flushed atomic writes with a previous-version backup. Startup restores tabs, active folder, tab names, navigation history, search, sorting, selection, column widths, sidebar layout, window bounds, and terminal panel state. After a crash or sudden power loss, recovery uses the latest completed save; terminal panels open fresh PowerShell sessions.
 - Horizontal and vertical scrollbars are 12 DIP. Sidebar tree scrollbars appear during scrolling, hover or dragging, then hide about one second after scrolling stops outside their area. Fixed `Shift+Wheel` horizontally scrolls the area beneath the pointer and is not customizable; the ordinary wheel scrolls vertically.
@@ -87,9 +87,9 @@ The target platforms are **Windows 10 / Windows 11, 64-bit**. Builds and automat
 - Preferences > UI > Show Folder Paths is off by default. Enable it for absolute paths beside every directory-tree folder, including expanded descendants and pinned parents; hover shows the full path immediately. Folder paths and drive capacity panels share an aligned right-hand column. Pinned parents are limited to expanded branches and category headers yield at the next section.
 - Drag pinned or ordinary tabs to reorder their own group. With the separate pinned row visible, drag across rows to pin or unpin at the drop position. The insertion marker shows the destination, row edges scroll during a drag, and both group orders are saved.
 - Pin or unpin the current tab with `Alt+W` (customizable in Preferences > Keyboard Shortcuts), or click the pin between its label and Close. Pinned tabs stay on the left in pin order; unpinning moves a tab to the front of the ordinary group. Preferences > UI > Show Pinned Tabs In A Separate Row is off by default and optionally places pinned tabs above the ordinary row. Pin state, order, and the row preference survive restart. Tab Close uses the same red hover and pressed colors as window Close.
-- File-list grid lines are off by default, including after restoring UI or all Preferences. Saved explicit choices are retained.
+- File-list grid lines are on by default. Saved explicit choices are retained.
 - Restore Default Settings opens a scope chooser: reset only the current Preferences category (selected by default), or all Preferences. Cancel and Escape leave settings unchanged. Category resets preserve settings in the other categories.
-- Preferences has General, UI, Terminal Theme, and Keyboard Shortcuts categories. General includes language, 12/24-hour time, hidden items, close behavior, Copy On Drop, background folder-size calculation, and optional Windows sign-in startup (off by default); UI includes panel font sizes, grid lines, folder paths, drive usage, and column visibility; Terminal Theme contains font size, background, and preview controls. English, 简体中文, 日本語, and 한국어 can be switched immediately and are remembered. The path, filter, sorting, and selection are preserved.
+- Preferences has General, UI, Terminal Theme, and Keyboard Shortcuts categories. General includes language, 12/24-hour time, hidden items, close behavior, Copy On Drop, background folder-size calculation, and Windows sign-in startup; UI includes panel font sizes, grid lines, folder paths, drive usage, and column visibility; Terminal Theme contains font size, background, and preview controls. English, 简体中文, 日本語, and 한국어 can be switched immediately and are remembered. The path, filter, sorting, and selection are preserved.
 - The light theme uses three gray-white layers: outer `#F3F3F3`, middle `#FBFBFB`, and inner `#FFFFFF`, with `#F3F3F3` focus hints. The main window, menus, dialogs, and Preferences share the palette; the terminal has its own theme.
 
 ### Keyboard Shortcuts
@@ -202,7 +202,7 @@ Patch is fully automatic and increases only after changed source/configuration i
 .\Source\Scripts\Test.ps1 -ScriptGroup release -UIGroup fonts -PublishConfiguration
 ```
 
-The title-bar icon is 16 pixels, and the title/version default to the sidebar's 13-point font. Upgrading older settings aligns title size with the prior sidebar size; afterwards it can be adjusted independently in Preferences.
+The title-bar icon is 16 pixels, and the title/version default to the sidebar's 12-point font. Upgrading older settings aligns title size with the prior sidebar size; afterwards it can be adjusted independently in Preferences.
 
 For debugging or selected tests:
 
@@ -269,7 +269,7 @@ CDir 使用 C#、WPF 和 .NET 10 构建，支持 English、简体中文、日本
 
 在主面板选中文件后按空格，使用 Windows 默认程序打开；没有关联程序时显示系统的打开方式选择器。可在“偏好设置 → 快捷键 → 使用默认程序打开”中自定义、清除或恢复快捷键。内置文本编辑器已移除。同一分类同时收藏父目录和子目录时，F5 保持之前点击的目录树，不再展开其他同路径入口，并滚动到具体选中节点，避免被固定的分类和祖先标题遮挡。快捷键页继续按功能分组，支持按动作、组合键或分组名称搜索。
 
-![CDir v3.6.59 界面预览](Docs/Images/CDirPreview.png)
+![CDir v3.6.61 界面预览](Docs/Images/CDirPreview.png)
 
 ### 打开 CDir
 
@@ -300,7 +300,7 @@ CDir 使用 C#、WPF 和 .NET 10 构建，支持 English、简体中文、日本
 - 普通窗口支持拖动四边或四角调整大小。Quick Access 加入“我的电脑”，入口固定依次为 Home、Desktop、Documents、Downloads、Pictures、My Computer、Recycle Bin；“我的电脑”在当前标签显示磁盘列表。“关闭其他标签页”保留所有置顶标签，只关闭其他未置顶标签，整批结束后仅保存一次最终工作区。
 
 - 置顶标签和普通标签均可在各自分组中拖拽排序。置顶标签单独一行且已显示时，跨行拖拽可切换置顶状态，并按释放位置插入；拖拽时显示插入标记，行边缘支持自动横向滚动，排序会保存。
-- 文件列表网格线默认关闭，重置 UI 或全部偏好设置后也保持关闭；已保存的明确选择继续保留。
+- 文件列表网格线默认开启。已保存的明确选择继续保留。
 - “恢复默认设置”先弹出范围选择：默认只重置当前 Preferences 分类，也可选择全部偏好设置；取消或按 Escape 不作更改。单独重置分类时保留其他分类的设置。
 - 用 `Alt+W` 置顶或取消置顶当前标签页（可在 Preferences > Keyboard Shortcuts 自定义），或点击名称与关闭按钮之间的图钉。置顶标签按置顶顺序排列在左侧，取消置顶后进入普通标签最左侧。Preferences > UI 的“在单独一行显示置顶标签页”默认不勾选，开启后将置顶标签放在普通标签上方；置顶状态、顺序和布局选项重启后保留。标签关闭按钮的悬停和按下颜色与窗口关闭按钮一致。
 - 列显示下拉菜单末尾的“显示隐藏文件/文件夹”与 Preferences → General 同步；关闭文件列表网格线时，文件条目下方的分割线也会隐藏。
@@ -337,9 +337,9 @@ CDir 使用 C#、WPF 和 .NET 10 构建，支持 English、简体中文、日本
 - 内嵌终端支持用 `↑` / `↓` 浏览当前会话的命令历史，回到最新位置时恢复未提交的输入；隐藏后保留历史，重启后清空。
 - 按 Ctrl++ 放大整体界面和文字，按 Ctrl+- 缩小。每次调整 10 个百分点。降到 10% 后，每次按缩小键再缩小当前比例的 10%。每次调整后，当前百分比会显示 3 秒，缩放比例随工作区保存。
 - “偏好设置 → Terminal Theme”可调整终端字号（8–48）和背景颜色，支持色块、自定义 `#RRGGBB` 和实时预览，自动保存并应用到现有会话。鼠标悬停在终端范围内即可用固定的 `Ctrl` + 滚轮调整字号，无需聚焦。终端字号的增减按键可在偏好设置中自行绑定，滚轮缩放为固定操作。底栏 Background Color 右侧显示快捷键。
-- Terminal Theme 还支持自定义字体颜色或自动配色；终端底栏实时显示字号和背景颜色代码。终端聚焦时用 `Ctrl+0` 恢复默认字号 15，可在快捷键面板修改此绑定；支持键盘、原生文本输入框和右键菜单的统一粘贴。
+- Terminal Theme 还支持自定义字体颜色或自动配色；终端底栏实时显示字号和背景颜色代码。终端聚焦时用 `Ctrl+0` 恢复默认字号 13，可在快捷键面板修改此绑定；支持键盘、原生文本输入框和右键菜单的统一粘贴。
 - 普通浏览时当前目录变动自动刷新；搜索结果完成后保持稳定，按 `F5` 手动刷新。搜索结果额外显示绝对路径列，支持排序，清空搜索后隐藏。记住最后位置、窗口大小与隐藏项目设置。
-- 支持从 Windows 回收站或 CDir 回收站视图拖出文件/文件夹并保留原名；Windows 自带回收站只允许移出，复制选项开启时也按移动处理，普通来源仍遵守复制选项。支持从资源管理器、其他文件管理器或其他 CDir 窗口拖入文件、文件夹，放到主面板空白处存入当前目录，放到文件夹行存入该文件夹；同目录拖放不执行复制或移动，也不生成副本。General 中的拖放复制默认开启，拖放时复制并保留源文件，取消勾选后执行移动。已保存的个人选择会保留。支持拖出主面板选中的文件和文件夹。
+- 支持从 Windows 回收站或 CDir 回收站视图拖出文件/文件夹并保留原名；Windows 自带回收站只允许移出，复制选项开启时也按移动处理，普通来源仍遵守复制选项。支持从资源管理器、其他文件管理器或其他 CDir 窗口拖入文件、文件夹，放到主面板空白处存入当前目录，放到文件夹行存入该文件夹；同目录拖放不执行复制或移动，也不生成副本。General 中的拖放复制默认关闭，拖放时移动文件。勾选后执行复制。已保存的个人选择会保留。支持拖出主面板选中的文件和文件夹。
 - 可将文件和文件夹拖到地址栏中的某一级目录名称上，目标目录高亮后松开即可移入；勾选拖放复制时则复制到该目录，当前浏览位置保持不变。
 - 窗口最大化使用当前显示器工作区，保证底部状态栏可见；统一转发已配置快捷键，包括 Alt + X 显示/隐藏终端。
 - CDir 启动后持续显示 Windows 通知区域图标，直到退出进程。浏览时按 Esc 收起窗口，双击托盘图标可恢复原窗口和标签页。Esc 优先处理当前菜单、编辑或文件选择等操作。默认点击窗口关闭按钮或关闭最后一个标签（包括 Ctrl+W）也会隐藏窗口，右键图标可打开或退出。在 Preferences → General 勾选 Exit CDir On Close 后，关闭窗口或最后一个标签改为直接退出，设置立即保存。
@@ -348,7 +348,7 @@ CDir 使用 C#、WPF 和 .NET 10 构建，支持 English、简体中文、日本
 - “偏好设置 → General → 开机自动启动 CDir”默认关闭，仅为当前 Windows 用户注册此位置的程序；取消勾选或恢复默认设置会移除此副本的启动项。剪切 Ctrl+X 与终端 Ctrl+滚轮均为固定快捷键，不列入自定义列表。
 - 普通窗口使用 Windows 合成器的原生阴影和中性细边线，最大化时工作区仍贴合显示器可用范围；不添加蓝色激活边框，也不对主界面使用软件模糊。
 - 单实例时工作区约每秒自动保存；多实例运行时各自保留更改；退出时仅当其他进程已保存不同的布局或配置才询问是否覆盖，否则自动保存退出。Ctrl+N 复制当前窗口的完整工作区和目录树展开状态，图标新开进程时复制最近活动窗口；配置和工作区使用刷盘后的原子写入，并保留上一版本备份。启动时恢复标签、活动目录、标签名称、前后导航历史、搜索、排序、选择、列宽、侧栏布局、窗口位置与终端面板状态。崩溃或突然断电后恢复最近一次完整保存的状态；终端面板会启动新的 PowerShell 会话。
-- “文件 → 偏好设置”左侧按 General（常规）、UI、Terminal Theme（终端主题）和 Keyboard Shortcuts（快捷键）分类。常规分类包含语言、12/24 小时制、隐藏项目、关闭窗口时退出、拖放时复制、后台计算文件夹大小和开机自动启动选项（默认关闭）；UI 分类包含面板字体大小、网格线、文件夹路径、磁盘用量和列显示开关；终端主题包含终端字号、背景色和预览。语言支持简体中文、日本語、한국어和 English，即时切换并记住选择；当前路径、筛选、排序和选中项目保持不变。
+- “文件 → 偏好设置”左侧按 General（常规）、UI、Terminal Theme（终端主题）和 Keyboard Shortcuts（快捷键）分类。常规分类包含语言、12/24 小时制、隐藏项目、关闭窗口时退出、拖放时复制、后台计算文件夹大小和开机自动启动选项；UI 分类包含面板字体大小、网格线、文件夹路径、磁盘用量和列显示开关；终端主题包含终端字号、背景色和预览。语言支持简体中文、日本語、한국어和 English，即时切换并记住选择；当前路径、筛选、排序和选中项目保持不变。
 - 浅色界面使用三层灰白底色：外层 `#F3F3F3`、中层 `#FBFBFB`、内层 `#FFFFFF`；聚焦提示统一为 `#F3F3F3`。主窗口、菜单、弹窗和偏好设置统一配色，终端保持独立主题。
 
 ### 快捷键
@@ -460,7 +460,7 @@ Artifacts/CDir_WinX64_v<major>.<minor>.<patch>.zip
 .\Source\Scripts\Test.ps1 -ScriptGroup release -UIGroup fonts -PublishConfiguration
 ```
 
-标题栏图标为 16 像素，标题和版本默认使用与侧栏一致的 13 号字体。升级旧设置时会将标题字号调整为原有侧栏字号；此后仍可在偏好设置中独立调整标题栏字号。
+标题栏图标为 16 像素，标题和版本默认使用与侧栏一致的 12 号字体。升级旧设置时会将标题字号调整为原有侧栏字号；此后仍可在偏好设置中独立调整标题栏字号。
 
 调试运行或按需测试：
 

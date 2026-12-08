@@ -130,16 +130,19 @@ public partial class ExplorerTab
     {
         this.InitializeShellColumns();
         var AllSet = AllColumnKeySet.Value;
-        var Known = (Order ?? DefaultSettings.Current.ColumnOrder).ToHashSet(StringComparer.Ordinal);
+        var Defaults = DefaultSettings.Current;
+        var OrderSource = Order ?? Defaults.ColumnOrder;
+        var HiddenSource = Hidden ?? Defaults.HiddenColumns;
+        var Known = OrderSource.ToHashSet(StringComparer.Ordinal);
         var RestoredOrder = new List<string>(ColumnKeys.Length);
         var RestoredOrderSet = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var Key in Order ?? DefaultSettings.Current.ColumnOrder)
+        foreach (var Key in OrderSource)
             if (AllSet.Contains(Key) && RestoredOrderSet.Add(Key)) RestoredOrder.Add(Key);
         foreach (var Key in ColumnKeys)
             if (RestoredOrderSet.Add(Key)) RestoredOrder.Add(Key);
         var RestoredHidden = new List<string>();
         var RestoredHiddenSet = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var Key in Hidden ?? DefaultSettings.Current.HiddenColumns)
+        foreach (var Key in HiddenSource)
             if (AllSet.Contains(Key) && RestoredHiddenSet.Add(Key)) RestoredHidden.Add(Key);
         foreach (var Key in ColumnKeys)
             if (!Known.Contains(Key) && !BasicColumnKeySet.Contains(Key) && !IsRecycleColumn(Key) && RestoredHiddenSet.Add(Key))
@@ -152,7 +155,9 @@ public partial class ExplorerTab
         this.Settings.ColumnOrder = RestoredOrder;
         var RestoredEnabled = new List<string>();
         var RestoredEnabledSet = new HashSet<string>(StringComparer.Ordinal);
-        IEnumerable<string> EnabledSource = Enabled ?? ColumnKeys.Where(Key => BasicColumnKeySet.Contains(Key) || IsRecycleColumn(Key) || !RestoredHiddenSet.Contains(Key));
+        var EnabledSource = Enabled ?? (OrderSource.SequenceEqual(Defaults.ColumnOrder) && HiddenSource.SequenceEqual(Defaults.HiddenColumns)
+            ? Defaults.EnabledColumns
+            : ColumnKeys.Where(Key => BasicColumnKeySet.Contains(Key) || IsRecycleColumn(Key) || !RestoredHiddenSet.Contains(Key)));
         foreach (var Key in EnabledSource)
             if (AllSet.Contains(Key) && RestoredEnabledSet.Add(Key)) RestoredEnabled.Add(Key);
         if (!RestoredEnabled.Any(Key => Key != nameof(FileEntry.FullPath) && this.ColumnAvailable(Key) && !RestoredHiddenSet.Contains(Key)))
