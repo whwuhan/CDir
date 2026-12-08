@@ -11,22 +11,21 @@ public partial class ExplorerTab
     private bool AddFoldersToCategory(SidebarCategory Category, IEnumerable<FileEntry> Selection)
     {
         if (!this.CustomCategories.Contains(Category)) return false;
-        var Changed = false;
         var Added = new List<FolderNode>();
         foreach (var Entry in Selection.Where(Entry => Entry.IsDirectory))
         {
-            if (Category.Folders.Any(Folder => SamePath(Folder.FullPath, Entry.FullPath))) continue;
-            var Folder = new CategoryFolder { FullPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Entry.FullPath)) };
+            var Folder = new CategoryFolder
+            {
+                Id = Guid.NewGuid().ToString("N"),
+                FullPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Entry.FullPath))
+            };
             Category.Folders.Add(Folder);
             Added.Add(Folder.Node);
-            Changed = true;
         }
-        if (Changed)
-        {
-            this.QueueSubdirectoryProbe(Added);
-            this.SaveSidebarCategories();
-        }
-        return Changed;
+        if (Added.Count == 0) return false;
+        this.QueueSubdirectoryProbe(Added);
+        this.SaveSidebarCategories();
+        return true;
     }
 
     private async void CategoryFolderClick(object Sender, RoutedEventArgs E)
@@ -91,8 +90,7 @@ public partial class ExplorerTab
         this.ChangeSidebarLayout(() =>
         {
             Source.Folders.Remove(Folder);
-            if (!Destination.Folders.Any(Existing => SamePath(Existing.FullPath, Folder.FullPath)))
-                Destination.Folders.Add(Folder);
+            Destination.Folders.Add(Folder);
             if (this.SidebarSectionElement(Destination) is { } Section) Section.IsExpanded = true;
         });
         this.SaveSidebarCategories();

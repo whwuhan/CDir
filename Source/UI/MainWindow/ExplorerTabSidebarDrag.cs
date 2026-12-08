@@ -222,7 +222,7 @@ public partial class ExplorerTab
         if (Addition is not null)
         {
             var Effect = FolderAdditionEffect(Allowed);
-            if (Effect == DragDropEffects.None || this.FolderAdditionDropTarget(Addition, Position) is not { } Category) { this.ClearSidebarDropFeedback(); return DragDropEffects.None; }
+            if (Effect == DragDropEffects.None || this.MainPanelDropCategory(Position) is not { } Category) { this.ClearSidebarDropFeedback(); return DragDropEffects.None; }
             this.ShowMainPanelDropHighlight(Category);
             return Effect;
         }

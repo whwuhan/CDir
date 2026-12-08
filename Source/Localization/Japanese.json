@@ -1,4 +1,6 @@
 {
+  "PairConfirmTitle": "ペアへの統合を確認",
+  "PairConfirmDetail": "一覧のファイルとフォルダーを対応するペアに統合しますか？",
   "PairNoFolderChanges": "統合するフォルダーの変更はありません。",
   "PairOpenFolder": "ペアのフォルダーを開く",
   "PairOpenFolderAt": "ペアのフォルダー {0} を開く",

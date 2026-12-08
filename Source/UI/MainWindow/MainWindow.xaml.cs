@@ -151,6 +151,7 @@ public partial class MainWindow : Window
         Closed += (_, _) =>
         {
             this.RememberPairedIntegration(null);
+            this.HidePairedFolderHighlight();
             this.HideUiZoomFeedback();
             // Closing already saved the live controls. RestoreBounds is empty
             // after WmDestroy for maximized/minimized windows and cannot be serialized.

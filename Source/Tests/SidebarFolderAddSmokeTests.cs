@@ -101,9 +101,9 @@ public partial class ExplorerTab
                 && this.SidebarCategoryDropHighlight.IsVisible && this.CompleteSidebarDrop(TreeData, Target(Work))
                 && Work.Folders.Count == 1 && SamePath(Work.Folders[0].FullPath, Alpha),
                 "Dragging a My Computer folder to a category highlights the target and adds a shortcut");
-            Check(this.UpdateSidebarDragFeedback(TreeData, Target(Work)) == DragDropEffects.None
-                && !this.CompleteSidebarDrop(TreeData, Target(Work)) && Work.Folders.Count == 1,
-                "Repeated directory-tree drops do not duplicate category entries");
+            Check(this.UpdateSidebarDragFeedback(TreeData, Target(Work)) == DragDropEffects.Link
+                && this.CompleteSidebarDrop(TreeData, Target(Work)) && Work.Folders.Count == 2,
+                "Repeated directory-tree drops append a second shortcut");
             Check(!this.CompleteSidebarDrop(TreeData, Target(this.FavoritesSection))
                 && !this.CompleteSidebarDrop(TreeData, Target(this.DirectoryTreeSection))
                 && !this.CompleteSidebarDrop(TreeData, new Point(-1, 10)),
@@ -121,7 +121,7 @@ public partial class ExplorerTab
             var QuickData = Data(QuickPayload);
             this.ActiveSidebarFolderAddDrag = QuickPayload;
             Check(this.UpdateSidebarDragFeedback(QuickData, Target(Work)) == DragDropEffects.Link && this.CompleteSidebarDrop(QuickData, Target(Work))
-                && Work.Folders.Select(Folder => Folder.FullPath).SequenceEqual(new[] { Alpha, Beta })
+                && Work.Folders.Select(Folder => Folder.FullPath).SequenceEqual(new[] { Alpha, Alpha, Beta })
                 && this.FavoritesList.Items.Count == 1, "Quick Access folders append to a custom category and retain their original shortcut");
             this.ActiveSidebarFolderAddDrag = null;
             Check(!this.CompleteSidebarDrop(QuickData, Target(Other)) && Other.Folders.Count == 0,
@@ -136,18 +136,18 @@ public partial class ExplorerTab
             CategoryData.SetData(CategoryFolderDragFormat, CategoryPayload);
             this.ActiveCategoryFolderDrag = CategoryPayload;
             Check(this.UpdateSidebarDragFeedback(CategoryData, Target(Other)) == DragDropEffects.Move
-                && this.CompleteSidebarDrop(CategoryData, Target(Other)) && Work.Folders.Count == 1
-                && SamePath(Work.Folders[0].FullPath, Beta) && ReferenceEquals(Other.Folders.Single(), SourceFolder),
+                && this.CompleteSidebarDrop(CategoryData, Target(Other)) && Work.Folders.Count == 2
+                && SamePath(Work.Folders[^1].FullPath, Beta) && ReferenceEquals(Other.Folders.Single(), SourceFolder),
                 "Dragging between custom categories moves the original shortcut out of the source and into the destination");
             await Settle();
             Check(Other.IsExpanded && this.SidebarSectionElement(Other)!.IsExpanded
                 && this.UpdateSidebarDragFeedback(CategoryData, Target(Other)) == DragDropEffects.None
                 && !this.CompleteSidebarDrop(CategoryData, Target(Other)) && Other.Folders.Count == 1,
                 "Cross-category moves expand a collapsed target and invalidate the completed source drag");
-            Check(!this.FinishCategoryFolderDrag(CategoryPayload, true) && Work.Folders.Count == 1
+            Check(!this.FinishCategoryFolderDrag(CategoryPayload, true) && Work.Folders.Count == 2
                 && Other.Folders.Count == 1, "Finishing a completed move cannot remove the destination shortcut");
-            this.AddFoldersToCategory(Work, [new FileEntry { FullPath = Alpha, IsDirectory = true }]);
-            CategoryPayload = new CategoryFolderDragPayload(this, Work, Work.Folders[^1]);
+            var SecondShortcut = Work.Folders[0];
+            CategoryPayload = new CategoryFolderDragPayload(this, Work, SecondShortcut);
             CategoryData = new DataObject();
             CategoryData.SetData(CategoryFolderDragFormat, CategoryPayload);
             this.ActiveCategoryFolderDrag = CategoryPayload;
@@ -158,9 +158,9 @@ public partial class ExplorerTab
             {
                 Check(this.UpdateSidebarDragFeedback(CategoryData, Target(Other)) == DragDropEffects.Move
                     && this.CompleteSidebarDrop(CategoryData, Target(Other)) && Work.Folders.Count == 1
-                    && ReferenceEquals(Other.Folders.Single(), SourceFolder) && SamePath(this.CurrentPath, InitialPath)
+                    && Other.Folders.SequenceEqual([SourceFolder, SecondShortcut]) && SamePath(this.CurrentPath, InitialPath)
                     && this.History.SequenceEqual(History) && Directory.Exists(Alpha) && Directory.Exists(Beta),
-                    "Moving onto an existing destination shortcut removes the source without duplicates navigation or filesystem changes");
+                    "Moving to a category with the same path preserves both shortcuts and the original directory");
             }
             finally { this.OperationBusy = false; }
             this.ActiveCategoryFolderDrag = null;
@@ -180,8 +180,9 @@ public partial class ExplorerTab
             var Saved = ReadSettings(SettingsFile);
             this.RestoreSidebarCategories(Saved.CustomCategories, Saved.SidebarOrder);
             Check(this.CustomCategories[0].Folders.Select(Folder => Folder.FullPath).SequenceEqual(new[] { Beta })
-                && this.CustomCategories[1].Folders.Single().FullPath == Alpha && Directory.Exists(Alpha) && Directory.Exists(Beta),
-                "Restart restoration keeps the moved shortcut only in its destination without moving directories");
+                && this.CustomCategories[1].Folders.Select(Folder => Folder.FullPath).SequenceEqual(new[] { Alpha, Alpha })
+                && Directory.Exists(Alpha) && Directory.Exists(Beta),
+                "Restart restoration keeps both moved shortcuts in their destination");
         }
         finally
         {

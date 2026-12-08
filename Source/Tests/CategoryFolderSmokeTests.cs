@@ -72,8 +72,6 @@ public partial class ExplorerTab
             var SelectedFolders = Paths.Select(Path => this.Entries.Single(Entry => SamePath(Entry.FullPath, Path))).ToArray();
             Check(this.AddFoldersToCategory(Work, SelectedFolders) && Work.Folders.Select(Folder => Folder.FullPath).SequenceEqual(Paths),
                 "Category folder storage preserves the supplied folder order");
-            Check(!this.AddFoldersToCategory(Work, SelectedFolders) && Work.Folders.Count == 3,
-                "The same folder cannot be added twice within one category");
             this.TryAddSidebarCategory("Archive");
             var Archive = this.CustomCategories[^1];
             Check(this.AddFoldersToCategory(Archive, [SelectedFolders[0]]) && Archive.Folders.Count == 1 && Work.Folders.Count == 3,
@@ -135,10 +133,14 @@ public partial class ExplorerTab
                 && this.CompleteSidebarDrop(LongData, RowPoint(Work, Work.Folders[^1], Below: true))
                 && ReferenceEquals(Work.Folders[^1], FirstFolder), "Folder drops resolve correctly after scrolling a long category");
             this.ActiveCategoryFolderDrag = null;
-            var ExpectedPaths = Work.Folders.Select(Folder => Folder.FullPath).ToArray();
             Check(!this.TryMoveCategoryFolder(Work, FirstFolder, -1)
                 && !this.TryMoveCategoryFolder(Archive, FirstFolder, 0)
                 && !this.TryMoveCategoryFolder(Work, FirstFolder, Work.Folders.Count), "Invalid and no-op folder moves preserve order");
+            var DuplicatePath = Work.Folders[0].FullPath;
+            Check(this.AddFoldersToCategory(Work, [new FileEntry { FullPath = DuplicatePath, IsDirectory = true }])
+                && SamePath(Work.Folders[^1].FullPath, DuplicatePath) && Work.Folders[^1].Id != Work.Folders[0].Id,
+                "A folder can be added again as an independent shortcut in the same category");
+            var ExpectedPaths = Work.Folders.Select(Folder => Folder.FullPath).ToArray();
             Work.IsExpanded = false;
             Check(this.SaveSettings(SettingsFile), "Category folders save to an owned settings file");
             var Saved = ReadSettings(SettingsFile);
@@ -165,16 +167,19 @@ public partial class ExplorerTab
             Check(Remove.Header?.ToString() == LanguageService.Text("RemoveFromCategory") && ReferenceEquals(Remove.DataContext, Removed),
                 "A shortcut context menu offers removal from its own category");
             Invoke(Remove);
-            Check(!Work.Folders.Contains(Removed) && Archive.Folders.Count == 1 && Directory.Exists(Removed.FullPath),
-                "Removing a shortcut leaves the directory and other categories untouched");
+            Check(!Work.Folders.Contains(Removed) && Work.Folders.Any(Folder => SamePath(Folder.FullPath, Removed.FullPath))
+                && Archive.Folders.Count == 1 && Directory.Exists(Removed.FullPath),
+                "Removing a shortcut leaves the other shortcut to that directory intact");
 
             var Dirty = new SidebarCategory { Name = "Legacy", Folders = [new CategoryFolder { FullPath = Paths[0] },
                 new CategoryFolder { FullPath = Paths[0].ToUpperInvariant() + Path.DirectorySeparatorChar },
                 new CategoryFolder { FullPath = "relative" }, new CategoryFolder { FullPath = "" },
                 new CategoryFolder { FullPath = Path.Combine(Fixture, "Missing Folder") }] };
             this.RestoreSidebarCategories([Dirty]);
-            Check(this.CustomCategories[0].Folders.Count == 2 && this.CustomCategories[0].Folders[1].Name == "Missing Folder",
-                "Restoration removes duplicate or invalid paths and retains unavailable folder shortcuts");
+            var Restored = this.CustomCategories[0].Folders;
+            Check(Restored.Count == 3 && Restored[2].Name == "Missing Folder"
+                && SamePath(Restored[0].FullPath, Restored[1].FullPath) && Restored[0].Id != Restored[1].Id,
+                "Restoration retains repeated and unavailable folders while skipping invalid paths");
             this.RestoreSidebarCategories([new SidebarCategory { Name = "Older", Folders = null! }]);
             Check(this.CustomCategories[0].Folders.Count == 0, "Older or null folder collections restore as empty categories");
         }

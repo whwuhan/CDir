@@ -7,6 +7,7 @@ internal sealed partial class RegressionRunner
     private static readonly HashSet<string> SentenceCaseKeys =
     [
         "PairUndoing",
+        "PairConfirmDetail",
         "PairNoFolderChanges",
         "PairUndone",
         "PairUndoBlocked",

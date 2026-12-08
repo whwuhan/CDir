@@ -63,12 +63,15 @@ public partial class ExplorerTab
             this.FileTransferDragLeave(this.MainPanelContent, Leave);
             Check(this.FileDropTargetHighlight.Visibility == Visibility.Collapsed && this.FileDropHint.Visibility == Visibility.Collapsed,
                 "Cancelling a drag inside the main panel clears the stale blue target tint and Move To hint");
+            this.SelectPath(Path.Combine(this.CurrentPath, "Same.txt"), Reveal: false);
+            var HadSelection = this.FileGrid.SelectedItems.Count == 1;
             this.ShowFileTransferFeedback(Data, this.FileGrid, false, DragDropEffects.All);
             var Escape = new System.Windows.Input.KeyEventArgs(this.UnmodifiedSmokeKeyboard,
                 PresentationSource.FromVisual(this.FileGrid), 0, System.Windows.Input.Key.Escape)
                 { RoutedEvent = System.Windows.Input.Keyboard.PreviewKeyDownEvent };
             this.FileGrid.RaiseEvent(Escape);
-            Check(Escape.Handled && this.FileDropTargetHighlight.Visibility == Visibility.Collapsed && this.FileDropHint.Visibility == Visibility.Collapsed,
+            Check(HadSelection && Escape.Handled && this.FileGrid.SelectedItems.Count == 0
+                && this.FileDropTargetHighlight.Visibility == Visibility.Collapsed && this.FileDropHint.Visibility == Visibility.Collapsed,
                 "Escape clears stale main-panel drag feedback as well as the ordinary selection");
         }
         finally

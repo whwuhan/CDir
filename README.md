@@ -10,7 +10,7 @@ Built with C#, WPF, and .NET 10, CDir supports English, 简体中文, 日本語,
 
 Select files in the main panel and press Space to open them with their Windows default apps. If no app is associated, Windows shows its app picker. Customize, clear, or reset Open With Default App under Preferences > Keyboard Shortcuts. The built-in text editor has been removed. F5 keeps the selected sidebar tree when a folder and its parent are both bookmarked, and scrolls the exact selected folder header into view below pinned category and ancestor headers. Shortcut preferences remain grouped by function and searchable by action, key, or group.
 
-![CDir v3.6.52 interface preview](Docs/Images/CDirPreview.png)
+![CDir v3.6.59 interface preview](Docs/Images/CDirPreview.png)
 
 ### Opening CDir
 
@@ -55,15 +55,15 @@ The target platforms are **Windows 10 / Windows 11, 64-bit**. Builds and automat
 - Git/SVN badges in the list, tree, and address bar come from actual workspace queries and distinguish unchanged, modified, added, deleted, renamed, conflicted, untracked, and ignored items. Commits and reverts trigger refresh.
 - Context menus and shortcuts support new folders, rename, copy, cut, paste, and recycling, with Windows file-clipboard interoperability.
 - Files, folders, and blank list space use complete native Windows Shell context menus, corresponding to Show More Options in Windows 11. Windows supplies commands, associations, and third-party extensions; CDir supplies the Explorer-style background view controls while retaining native file operations and installed extensions. Blank space requests the current folder's background menu independently of any previous file selection. Right-click blank space and choose New to create a folder or a file type registered with the system. Category shortcuts support opening, reordering within a category, and removal. Their entries and order are saved without moving or deleting original folders.
-- Drag one or more folders from Windows Explorer, the desktop, another CDir window or tab, or the main panel onto a custom-category heading or blank content area to add shortcuts. Existing entries and files in mixed selections are skipped. Dropping files or folders onto a concrete sidebar folder copies them when the drag-copy preference is checked, or moves them when unchecked. Address-bar, My Computer and Quick Access folder drags support both destinations.
+- Drag one or more folders from Windows Explorer, the desktop, another CDir window or tab, or the main panel onto a custom-category heading or blank content area to add shortcuts. A category can contain both a parent folder and its subfolders. Repeating a drop adds separate shortcuts. Files in mixed selections are skipped. Dropping files or folders onto a concrete sidebar folder copies them when the drag-copy preference is checked, or moves them when unchecked. Address-bar, My Computer and Quick Access folder drags support both destinations.
 - Dropping files or folders back into their source directory does nothing in both copy and move modes, including when another pane displays that same directory.
 - Ctrl+X in the main panel fades the selected files and folders until the cut is pasted, replaced, or canceled with Esc. Refreshing or switching tabs preserves the pending cut state.
 - Cut from the native context menu shares the Ctrl+X fading and Esc cancellation behavior. Alt+Q toggles the whole sidebar and can be customized in Keyboard Shortcuts. Ctrl+F focuses search; Esc returns focus to the file list while keeping the query. Quick Access opens the Recycle Bin inside the main panel with its Windows icon and native item operations, including Back, Forward, and Refresh support.
 - The embedded terminal uses a native text editor for system IME composition and candidate confirmation. It retains input focus after clicks and supports Chinese, Japanese, Korean, and other text with font fallback.
 - Terminal completion predictions and their tooltips use muted gray to distinguish them from entered commands.
 - The directory-tree menu places New Folder below Collapse All Subfolders with a separator. Create inside the clicked directory, including category roots and nested folders. The parent expands to show the child while the main-panel location stays unchanged. The new folder appears immediately for inline naming; Enter confirms and Esc keeps its default name. Suggested names skip existing files and folders, and conflicts preserve existing items.
-- Folders from My Computer and Quick Access can also be dragged into custom categories. Dragging a category folder entry to another category moves its shortcut out of the source; if the destination already has the folder, it keeps one entry. Dragging within one category reorders it. Original folders stay on disk.
-- Drag the address bar's folder icon into a category to add the current directory, or drag a path segment to add that ancestor. The current address, main-panel location and browsing history remain unchanged; duplicate entries are skipped.
+- Folders from My Computer and Quick Access can also be dragged into custom categories. Dragging a category folder entry to another category moves the shortcut to the destination alongside any existing entries. Dragging within one category reorders it. Original folders stay on disk.
+- Drag the address bar's folder icon into a category to add the current directory, or drag a path segment to add that ancestor. The current address, main-panel location and browsing history remain unchanged.
 - Drag a category folder outside the sidebar and release, including outside the window, to remove its shortcut. Esc cancels and keeps it. Original folders and entries in other categories remain intact.
 - The main panel is a flat directory listing: a single click selects a folder and a double-click enters it. Double-click files to use their default application. Open a terminal or Windows Explorer at the current location.
 - An embedded PowerShell terminal appears beneath the list. Click Terminal at the lower right or press `Alt+X` to show or hide it. Its first session starts in the displayed directory. Hiding retains the process, working directory, and output. Drag the divider to resize it or restart the session from its title bar. Use the right-side scrollbar to browse output history; dragging, clicking the track, and scrolling the wheel stay synchronized.
@@ -269,7 +269,7 @@ CDir 使用 C#、WPF 和 .NET 10 构建，支持 English、简体中文、日本
 
 在主面板选中文件后按空格，使用 Windows 默认程序打开；没有关联程序时显示系统的打开方式选择器。可在“偏好设置 → 快捷键 → 使用默认程序打开”中自定义、清除或恢复快捷键。内置文本编辑器已移除。同一分类同时收藏父目录和子目录时，F5 保持之前点击的目录树，不再展开其他同路径入口，并滚动到具体选中节点，避免被固定的分类和祖先标题遮挡。快捷键页继续按功能分组，支持按动作、组合键或分组名称搜索。
 
-![CDir v3.6.52 界面预览](Docs/Images/CDirPreview.png)
+![CDir v3.6.59 界面预览](Docs/Images/CDirPreview.png)
 
 ### 打开 CDir
 
@@ -329,8 +329,8 @@ CDir 使用 C#、WPF 和 .NET 10 构建，支持 English、简体中文、日本
 - 终端自动补全建议及其帮助提示使用柔和灰色，便于和已输入命令区分。
 - 目录树右键菜单在收起所有子文件夹下方以分割线隔开“新建文件夹”，可在右键点中的目录下创建子文件夹，类别根目录及子目录同样支持。创建后展开父目录显示新项目，主面板保持当前浏览位置；默认名称避开已有文件或文件夹，取消和重名不会替换原项目。
 - 新建文件夹后直接在项目位置编辑名称，F2 和单项右键重命名也使用行内编辑；Enter 确认、Esc 取消命名并保留原名，新建文件夹保留默认名称。复制和移动显示可取消的 Windows 系统进度窗口，完成前更新目标列表；多选复制与跨标签页拖拽同步更新源、目标面板。
-- “My Computer”和“Quick Access”中的文件夹也支持拖到自定义类别；将类别内的文件夹条目拖到另一类别会移除来源入口，目标已存在该目录时保留一份，同类别内拖动仍用于排序，磁盘上的文件夹保持不变。
-- 将地址栏左侧文件夹图标拖到类别中可添加当前目录，也可拖动路径中的文件夹名添加对应的上级目录。拖放后地址、主面板位置和浏览历史保持不变，同类别内不会重复添加。
+- “My Computer”和“Quick Access”中的文件夹也支持拖到自定义类别；将类别内的文件夹条目拖到另一类别会移除来源入口，目标已有同一路径的入口时，两条入口都会保留。同类别内拖动仍用于排序，磁盘上的文件夹保持不变。
+- 将地址栏左侧文件夹图标拖到类别中可添加当前目录，也可拖动路径中的文件夹名添加对应的上级目录。拖放后地址、主面板位置和浏览历史保持不变。同一类别可以同时收藏父目录和子目录，也可以重复添加同一目录的快捷入口。
 - 将类别内的文件夹拖到左侧栏以外并松开，即可从原类别移除快捷入口，支持在窗口外松开；按 Esc 取消会保留入口，不影响原文件夹或其他类别中的入口。
 - 主面板以平铺列表显示当前目录，单击文件夹仅选中，双击进入文件夹；双击文件使用系统默认程序打开。支持在当前目录打开终端或系统资源管理器。
 - 文件列表下方提供内嵌 PowerShell 终端；点击右下角状态栏的 Terminal 按钮或按 `Alt + X` 显示/隐藏，首次打开使用当前显示的目录。隐藏后保留进程、工作目录和输出，可拖动分隔条调整高度，终端标题栏支持重启会话。右侧滚动条支持浏览历史输出，拖动滑块、点击轨道翻页与鼠标滚轮保持同步。

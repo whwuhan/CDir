@@ -187,8 +187,8 @@ internal sealed partial class ShellContextMenu
     {
         this.CheckAlive();
         var Commands = new Dictionary<uint, (int Index, PairedAction Action)>();
-        Add(Destinations, "PairIntegrate", "PairIntegrateTo", "CDir.IntegratePairedFile", PairedAction.Integrate);
         Add(Folders, "PairOpenFolder", "PairOpenFolderAt", "CDir.OpenPairedFolder", PairedAction.OpenFolder);
+        Add(Destinations, "PairIntegrate", "PairIntegrateTo", "CDir.IntegratePairedFile", PairedAction.Integrate);
         if (CanUndo)
             Commands.Add(this.InsertBrowserCommand(this.MenuHandle, Commands.Count, LanguageService.Text("PairUndo"),
                 "CDir.UndoPairedIntegration"), (0, PairedAction.Undo));

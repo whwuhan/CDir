@@ -163,14 +163,15 @@ public partial class ExplorerTab
                     && Archive.Folders.Count(Folder => SamePath(Folder.FullPath, External)) == 1
                     && Directory.Exists(External) && File.ReadAllText(FilePath) == Mode
                     && this.SidebarSectionElement(Archive)!.IsExpanded && SamePath(this.CurrentPath, Source),
-                    "External mixed drops add unique directory shortcuts, skip files and expand the category without transferring sources (" + Mode + ")");
+                    "External mixed drops add each directory once per drop, skip files and expand the category (" + Mode + ")");
                 await Settle();
-                Check(Route(Header(Archive), DragDrop.PreviewDropEvent, ExternalData).Effects == DragDropEffects.None
-                    && Archive.Folders.Count == Count + 1,
-                    "Repeated external category drops do not duplicate entries (" + Mode + ")");
+                Check(Route(Header(Archive), DragDrop.PreviewDropEvent, ExternalData).Effects == DragDropEffects.Link
+                    && Archive.Folders.Count == Count + 2
+                    && Archive.Folders.Count(Folder => SamePath(Folder.FullPath, External)) == 2,
+                    "Repeating an external folder drop adds another shortcut (" + Mode + ")");
                 var FileData = new DataObject(DataFormats.FileDrop, new[] { FilePath });
                 Check(Route(Header(Archive), DragDrop.PreviewDropEvent, FileData).Effects == DragDropEffects.None
-                    && File.Exists(FilePath) && Archive.Folders.Count == Count + 1,
+                    && File.Exists(FilePath) && Archive.Folders.Count == Count + 2,
                     "Files alone cannot become directory shortcuts (" + Mode + ")");
                 var FileDrop = Route(FolderButton(Work), DragDrop.PreviewDropEvent, FileData);
                 Check(FileDrop.Effects == (Copy ? DragDropEffects.Copy : DragDropEffects.Move)

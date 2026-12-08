@@ -230,6 +230,7 @@ public partial class ExplorerTab
             var TargetFile = System.IO.Path.Combine(PairedTrunk, "Modified.txt");
             var SelectedFile = Entry("Modified.txt");
             Check(this.GetPairedBatches([SelectedFile]).Length == 0, "A file outside any pair has no integration command");
+            Check(this.GetPairedBatches([], UseCurrentDirectory: true).Length == 0, "An unpaired folder background has no paired commands");
             await this.RunPreferencesSmokeChecksAsync(Passed, InspectShortcuts: Dialog =>
             {
                 Dialog.Categories.SelectedItem = Dialog.RepositoryPairsCategory;
@@ -284,34 +285,59 @@ public partial class ExplorerTab
                 using var Menu = new ShellContextMenu(new WindowInteropHelper(this.HostWindow).Handle, GitPath, [SourceFile, OtherSource]);
                 var Commands = Menu.AddPairedFileCommands(Batches.Select(Option => Option.Label).ToArray(), GetPairedFolders(Batches).Select(Folder => Folder.Path).ToArray());
                 var MenuEntries = Menu.ReadEntries();
-                Check(Batch.Select(File => File.Target).SequenceEqual([TargetFile, OtherTarget]) && MenuEntries.Any(Entry =>
-                    Commands.TryGetValue(Entry.Id, out var Command) && Command == (0, ShellContextMenu.PairedAction.Integrate) && Entry.Text == LanguageService.Text("PairIntegrate")),
-                    "The native multi-file menu maps each selected file to the matching relative destination");
-                Check(MenuEntries.Any(Entry => Commands.TryGetValue(Entry.Id, out var Command)
-                    && Command == (0, ShellContextMenu.PairedAction.OpenFolder) && Entry.Text == LanguageService.Text("PairOpenFolder")),
-                    "The native file menu also exposes the paired-folder navigation command");
+                Check(Batch.Select(File => File.Target).SequenceEqual([TargetFile, OtherTarget])
+                    && MenuEntries.Take(2).Select(Entry => Entry.Text).SequenceEqual(
+                        [LanguageService.Text("PairOpenFolder"), LanguageService.Text("PairIntegrate")])
+                    && Commands.GetValueOrDefault(MenuEntries[0].Id) == (0, ShellContextMenu.PairedAction.OpenFolder)
+                    && Commands.GetValueOrDefault(MenuEntries[1].Id) == (0, ShellContextMenu.PairedAction.Integrate),
+                    "The native multi-file menu starts with paired navigation, then integration for the selected files");
                 var NestedFile = new FileEntry { Name = "Deep.txt", FullPath = System.IO.Path.Combine(ChildPath, "Deep.txt") };
                 var Destination = GetPairedFolders(this.GetPairedBatches([NestedFile])).Single();
                 var ExpectedChild = System.IO.Path.Combine(PairedTrunk, "Child");
+                var BackgroundBatches = this.GetPairedBatches([], UseCurrentDirectory: true);
+                var BackgroundFolder = GetPairedFolders(BackgroundBatches).Single();
+                var BackgroundTransfer = BackgroundBatches.Single().Files.Single();
+                using var BackgroundMenu = new ShellContextMenu(new WindowInteropHelper(this.HostWindow).Handle, GitPath, []);
+                var BackgroundCommands = BackgroundMenu.AddPairedFileCommands([BackgroundBatches.Single().Label], [BackgroundFolder.Path]);
+                var BackgroundEntries = BackgroundMenu.ReadEntries();
+                Check(SamePath(BackgroundFolder.Path, PairedTrunk) && SamePath(BackgroundTransfer.Source, GitPath)
+                    && SamePath(BackgroundTransfer.Target, PairedTrunk) && BackgroundTransfer.IsDirectory
+                    && BackgroundEntries.Take(2).Select(Item => Item.Text).SequenceEqual(
+                        [LanguageService.Text("PairOpenFolder"), LanguageService.Text("PairIntegrate")])
+                    && BackgroundCommands.GetValueOrDefault(BackgroundEntries[0].Id).Action == ShellContextMenu.PairedAction.OpenFolder
+                    && BackgroundCommands.GetValueOrDefault(BackgroundEntries[1].Id).Action == ShellContextMenu.PairedAction.Integrate,
+                    "The paired root background menu starts with navigation, then recursive integration");
                 var FolderBatches = this.GetPairedBatches([Entry("Child")]);
                 var FolderDestination = GetPairedFolders(FolderBatches).Single();
-                Check(FolderDestination == Destination && FolderBatches.Single().Files.Single().IsDirectory,
+                Check(FolderDestination == (Destination with { FileToSelect = null }) && FolderBatches.Single().Files.Single().IsDirectory,
                     "A selected folder opens its counterpart directly and offers recursive integration");
+                for (var Index = 0; Index < 120; Index++)
+                    File.WriteAllText(System.IO.Path.Combine(ExpectedChild, $"{Index:D3} Scroll fixture.txt"), "");
                 var TabCount = this.HostWindow.Tabs.Count;
                 ExplorerTab? DestinationTab = null;
                 ExplorerTab? RootTab = null;
                 try
                 {
-                    await this.OpenPairedFolderAsync(FolderDestination);
+                    await this.NavigateAsync(ChildPath);
+                    var NestedBackground = GetPairedFolders(this.GetPairedBatches([], UseCurrentDirectory: true)).Single();
+                    Check(NestedBackground == FolderDestination, "A paired subfolder background maps to the corresponding subfolder");
+                    await this.OpenPairedFolderAsync(Destination);
                     DestinationTab = this.HostWindow.ActiveTab!;
                     await DestinationTab.WaitUntilReadyAsync();
                     Check(this.HostWindow.Tabs.Count == TabCount + 1 && SamePath(DestinationTab.TabPath, ExpectedChild),
                         "The first navigation opens the corresponding relative folder in a new tab");
+                    DestinationTab.UpdateLayout();
+                    Check(DestinationTab.SelectedEntries().SingleOrDefault()?.FullPath == Destination.FileToSelect
+                        && FindVisualChild<ScrollViewer>(DestinationTab.ActiveFileControl)?.VerticalOffset > 0,
+                        "File navigation selects the counterpart and scrolls an off-screen row into view");
+                    var Highlight = DestinationTab.PairedFolderHighlight;
+                    this.CheckPairedFolderHighlight(DestinationTab, Check);
                     Check(await DestinationTab.NavigateAsync(PairedTrunk), "The paired tab can browse within the configured root");
                     this.HostWindow.SelectTab(this);
                     await this.OpenPairedFolderAsync(Destination);
                     Check(this.HostWindow.Tabs.Count == TabCount + 1 && ReferenceEquals(this.HostWindow.ActiveTab, DestinationTab)
                         && SamePath(DestinationTab.TabPath, ExpectedChild), "A tab already at the paired root is reused for navigation into the corresponding child");
+                    Check(Highlight.IsVisible, "Paired navigation also highlights the folder view when it reuses a tab");
                     RootTab = this.HostWindow.AddTab(InitialPath: PairedTrunk);
                     await RootTab.WaitUntilReadyAsync();
                     DestinationTab.SetTabPinned(true);
@@ -343,6 +369,10 @@ public partial class ExplorerTab
                     await this.OpenPairedFolderAsync(new(PairedTrunk, PairedTrunk));
                     Check(ReferenceEquals(Host.ActiveTab, RootTab) && SamePath(RootTab.TabPath, PairedTrunk),
                         "The displayed tab in another pane wins over a background pinned tab");
+                    this.CheckPairedFolderHighlight(RootTab, Check, Capture: true);
+                    Check(this.IsVisible && this.PairedFolderHighlight.Visibility == Visibility.Collapsed
+                        && Highlight.Visibility == Visibility.Collapsed,
+                        "Opening a paired folder in a split view highlights only the destination tab");
 
                     this.HostWindow.CloseTab(RootTab);
                     RootTab = null;
@@ -351,44 +381,73 @@ public partial class ExplorerTab
                     await this.OpenPairedFolderAsync(new(PairedTrunk, PairedTrunk));
                     Check(ReferenceEquals(this.HostWindow.ActiveTab, DestinationTab) && SamePath(DestinationTab.TabPath, PairedTrunk),
                         "A tab already inside the pair is reused when opening the paired root");
+                    var Blink = Stopwatch.StartNew();
+                    Check(Highlight.IsVisible && Highlight.Opacity == 1, "The folder view highlight starts at full opacity");
+                    await WaitUntil(() => Highlight.Opacity == 0);
+                    Check(Blink.ElapsedMilliseconds >= 400, "The first pulse turns off after about half a second");
+                    await WaitUntil(() => Highlight.Opacity == 1);
+                    Check(Blink.ElapsedMilliseconds >= 900, "The second pulse appears after about one second");
+                    await WaitUntil(() => Highlight.Opacity == 0);
+                    Check(Blink.ElapsedMilliseconds >= 1400, "The second pulse turns off after about one and a half seconds");
+                    await WaitUntil(() => Highlight.Visibility == Visibility.Collapsed);
+                    Check(Blink.ElapsedMilliseconds is >= 1900 and < 3000, "The folder view highlight ends after about two seconds");
                     await this.OpenPairedFolderAsync(new(PairedTrunk, System.IO.Path.Combine(PairedTrunk, "Missing")));
-                    Check(this.HostWindow.Tabs.Count == TabCount + 1 && SamePath(DestinationTab.TabPath, PairedTrunk),
-                        "An absent corresponding folder does not open a tab or redirect the existing one");
+                    Check(this.HostWindow.Tabs.Count == TabCount + 1 && SamePath(DestinationTab.TabPath, PairedTrunk) && !Highlight.IsVisible,
+                        "The highlight clears automatically and an absent counterpart does not activate it");
                 }
                 finally
                 {
                     if (RootTab is not null) this.HostWindow.CloseTab(RootTab);
                     if (DestinationTab is not null && !ReferenceEquals(DestinationTab, this)) this.HostWindow.CloseTab(DestinationTab);
                     this.HostWindow.SelectTab(this);
+                    await this.NavigateAsync(GitPath);
                 }
                 File.AppendAllText(SourceFile, "from branch\n");
                 File.AppendAllText(OtherSource, "second file from branch\n");
                 File.AppendAllText(TargetFile, "target edit\n");
                 var OriginalTarget = File.ReadAllText(TargetFile);
 
-                async Task ChooseConflictAsync(bool Force)
+                async Task RunPairedAsync(IReadOnlyList<PairedFileIntegration.Transfer> Files, bool Confirm, bool? Force = null)
                 {
-                    var Operation = this.IntegratePairedFilesAsync(Batch);
-                    await WaitUntil(() => this.HostWindow.OwnedWindows.OfType<PairedFileConflictDialog>().Any() || Operation.IsCompleted);
-                    var Conflict = this.HostWindow.OwnedWindows.OfType<PairedFileConflictDialog>().SingleOrDefault();
-                    Check(Conflict is { IsVisible: true } && Conflict.ForceButton.IsVisible && Conflict.CancelButton.IsVisible,
-                        "An owned conflict dialog offers force copy and cancel");
-                    (Force ? Conflict!.ForceButton : Conflict!.CancelButton).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    var ConfirmedDialog = false;
+                    var Answer = Dispatcher.InvokeAsync(() =>
+                    {
+                        var Dialog = this.HostWindow.OwnedWindows.OfType<PairedIntegrationConfirmDialog>().SingleOrDefault();
+                        if (Dialog is null) return;
+                        ConfirmedDialog = Dialog.IsVisible && Dialog.CancelButton.IsDefault;
+                        (Confirm ? Dialog.ConfirmButton : Dialog.CancelButton).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    }, DispatcherPriority.ContextIdle);
+                    var Operation = this.IntegratePairedFilesAsync(Files);
+                    await Answer.Task;
+                    Check(ConfirmedDialog, "Paired integration asks for confirmation with cancel as the default");
+                    if (Force is { } Choice)
+                    {
+                        await WaitUntil(() => this.HostWindow.OwnedWindows.OfType<PairedFileConflictDialog>().Any() || Operation.IsCompleted);
+                        var Conflict = this.HostWindow.OwnedWindows.OfType<PairedFileConflictDialog>().SingleOrDefault();
+                        Check(Conflict is { IsVisible: true } && Conflict.ForceButton.IsVisible && Conflict.CancelButton.IsVisible,
+                            "An owned conflict dialog offers force copy and cancel");
+                        (Choice ? Conflict!.ForceButton : Conflict!.CancelButton).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    }
                     await Operation;
                 }
-                await ChooseConflictAsync(false);
+                await RunPairedAsync(Batch, Confirm: false);
+                Check(File.ReadAllText(TargetFile) == OriginalTarget && File.ReadAllText(OtherTarget) == OriginalOther
+                    && this.HostWindow.LastPairedIntegration is null, "Cancelling confirmation does not modify either target");
+                await RunPairedAsync(Batch, Confirm: true, Force: false);
                 Check(File.ReadAllText(TargetFile) == OriginalTarget && File.ReadAllText(OtherTarget) == OriginalOther,
                     "Cancelling a conflict leaves the entire selection unchanged");
-                await ChooseConflictAsync(true);
+                await RunPairedAsync(Batch, Confirm: true, Force: true);
                 Check(File.ReadAllBytes(TargetFile).SequenceEqual(File.ReadAllBytes(SourceFile))
                     && File.ReadAllBytes(OtherTarget).SequenceEqual(File.ReadAllBytes(OtherSource)),
                     "The force button applies all selected files, including the conflicting file");
                 Check(this.HostWindow.LastPairedIntegration?.Count == 2, "Both files are recorded as one undoable integration");
                 using var UndoMenu = new ShellContextMenu(new WindowInteropHelper(this.HostWindow).Handle, GitPath, [ChildPath]);
                 var UndoCommands = UndoMenu.AddPairedFileCommands([PairedTrunk], [ExpectedChild], CanUndo: true);
-                Check(UndoMenu.ReadEntries().Any(Entry => UndoCommands.TryGetValue(Entry.Id, out var Command)
-                    && Command.Action == ShellContextMenu.PairedAction.Undo && Entry.Text == LanguageService.Text("PairUndo")),
-                    "A paired folder context menu offers undo after a successful integration");
+                var FolderEntries = UndoMenu.ReadEntries().Take(3).ToArray();
+                Check(FolderEntries.Select(Entry => Entry.Text).SequenceEqual(
+                        [LanguageService.Text("PairOpenFolder"), LanguageService.Text("PairIntegrate"), LanguageService.Text("PairUndo")])
+                    && UndoCommands.GetValueOrDefault(FolderEntries[2].Id).Action == ShellContextMenu.PairedAction.Undo,
+                    "The paired folder context menu starts with navigation, integration, and batch undo in that order");
                 await this.UndoPairedFilesAsync(this.HostWindow.LastPairedIntegration!);
                 Check(File.ReadAllText(TargetFile) == OriginalTarget && File.ReadAllText(OtherTarget) == OriginalOther,
                     "Paired context undo restores both destination files together");
@@ -402,15 +461,20 @@ public partial class ExplorerTab
                 var GitInfo = Directory.CreateDirectory(System.IO.Path.Combine(GitPath, ".git", "info"));
                 File.AppendAllText(System.IO.Path.Combine(GitInfo.FullName, "exclude"), "\n/Child/Excluded.tmp\n");
                 File.WriteAllText(IgnoredFile, "ignored");
+                var IgnoredCounterpart = Directory.CreateDirectory(System.IO.Path.Combine(ExpectedChild, "Excluded.tmp")).FullName;
                 File.WriteAllText(NewSourceFile, "nested addition");
                 File.AppendAllText(DeepTarget, "destination only edit");
                 try
                 {
-                    await this.IntegratePairedFilesAsync(FolderBatches.Single().Files);
+                    await this.NavigateAsync(ChildPath);
+                    var BackgroundSelection = this.GetPairedBatches([], UseCurrentDirectory: true).Single().Files;
+                    await RunPairedAsync(BackgroundSelection, Confirm: false);
+                    Check(!File.Exists(NewTargetFile), "Cancelling background integration confirmation leaves the target untouched");
+                    await RunPairedAsync(BackgroundSelection, Confirm: true);
                     Check(File.ReadAllText(NewTargetFile) == "nested addition"
                         && File.ReadAllText(DeepTarget).Contains("destination only edit")
-                        && !File.Exists(System.IO.Path.Combine(ExpectedChild, "Excluded.tmp")),
-                        "Folder integration copies a nested addition and preserves target-only edits and ignored paths");
+                        && Directory.Exists(IgnoredCounterpart),
+                        "An ignored source with a differently typed counterpart cannot block background integration");
                     await this.UndoPairedFilesAsync(this.HostWindow.LastPairedIntegration!);
                     Check(!File.Exists(NewTargetFile),
                         "Undo removes the nested file added by folder integration");
@@ -631,6 +695,47 @@ public partial class ExplorerTab
                 try { Directory.Delete(Fixture, true); break; }
                 catch (IOException) when (Attempt < 4) { await Task.Delay(125); }
             }
+        }
+    }
+
+    private void CheckPairedFolderHighlight(ExplorerTab Destination, Action<bool, string> Check, bool Capture = false)
+    {
+        this.HostWindow.UpdateLayout();
+        var Surface = (FrameworkElement)this.HostWindow.Content;
+        var Highlight = Destination.PairedFolderHighlight;
+        var Width = (int)Surface.ActualWidth;
+        var Height = (int)Surface.ActualHeight;
+        var Bitmap = new RenderTargetBitmap(Width, Height, 96, 96, PixelFormats.Pbgra32);
+        Bitmap.Render(Surface);
+        var Color = ((SolidColorBrush)this.FindResource("TreeSelected")).Color;
+        byte[] Expected = [Color.B, Color.G, Color.R, Color.A];
+        var Pixel = new byte[4];
+        var Origin = Destination.TranslatePoint(new Point(), Surface);
+        var Left = (int)Math.Round(Origin.X);
+        var Top = (int)Math.Round(Origin.Y);
+        var Right = (int)Math.Round(Origin.X + Destination.ActualWidth);
+        var Bottom = (int)Math.Round(Origin.Y + Destination.ActualHeight);
+        var CenterX = (Left + Right) / 2;
+        var CenterY = (Top + Bottom) / 2;
+        Check(Highlight.IsVisible && !Highlight.IsHitTestVisible
+            && Highlight.TranslatePoint(new Point(), Destination) == new Point()
+            && Highlight.RenderSize == Destination.RenderSize
+            && Matches(Left + 1, CenterY) && Matches(Right - 2, CenterY)
+            && Matches(CenterX, Top + 1) && Matches(CenterX, Bottom - 2)
+            && !Matches(CenterX, Top - 2),
+            "The highlight follows all four edges of the destination folder view and stays below the tab strip");
+        if (Capture && AppMain.ScreenshotPath is { } ScreenshotPath)
+        {
+            var Encoder = new PngBitmapEncoder();
+            Encoder.Frames.Add(BitmapFrame.Create(Bitmap));
+            using var Stream = File.Create(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(ScreenshotPath)!, "PairedFolderHighlight.png"));
+            Encoder.Save(Stream);
+        }
+
+        bool Matches(int X, int Y)
+        {
+            Bitmap.CopyPixels(new Int32Rect(X, Y, 1, 1), Pixel, 4, 0);
+            return Pixel.AsSpan().SequenceEqual(Expected);
         }
     }
 

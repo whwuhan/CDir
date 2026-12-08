@@ -37,11 +37,20 @@ public partial class ExplorerTab
             Check(Mirror()!.Folders.Count == 2 && ReferenceEquals(Mirror()!.Folders[0], Kept) && SamePath(Mirror()!.Folders[1].FullPath, Second),
                 "Later bookmarks sync in order while the other tab keeps its existing bookmark trees");
 
+            this.AddFoldersToCategory(Category, [new FileEntry { FullPath = First, IsDirectory = true }]);
+            var Repeated = Category.Folders[^1];
+            var RepeatedMirror = Mirror()!.Folders[^1];
+            Check(Mirror()!.Folders.Count == 3 && RepeatedMirror.Id == Repeated.Id && !ReferenceEquals(RepeatedMirror.Node, Kept!.Node)
+                && Other.TryMoveCategoryFolder(Mirror()!, RepeatedMirror, 0)
+                && ReferenceEquals(Category.Folders[0], Repeated),
+                "Repeated bookmarks sync as distinct trees and reorder by shortcut identity");
+
             var Removed = Mirror()!.Folders[0];
             Mirror()!.Folders.Remove(Removed);
             Other.SaveSidebarCategories();
-            Check(Category.Folders.Count == 1 && SamePath(Category.Folders[0].FullPath, Second),
-                "Removing a bookmark in the other tab syncs back to the first tab");
+            Check(Category.Folders.Count == 2 && Category.Folders[0].Id == Kept!.Id
+                && SamePath(Category.Folders[1].FullPath, Second) && !Category.Folders.Contains(Repeated),
+                "Removing one repeated bookmark in another tab preserves the other bookmark to the same path");
 
             Check(Other.TryRenameSidebarCategory(Mirror()!, "Renamed Bookmarks") && Category.Name == "Renamed Bookmarks",
                 "Renaming a category syncs to every tab");

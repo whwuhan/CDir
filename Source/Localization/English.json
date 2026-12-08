@@ -1,4 +1,6 @@
 {
+  "PairConfirmTitle": "Confirm Paired Integration",
+  "PairConfirmDetail": "Integrate the listed files and folders into their paired destinations?",
   "PairNoFolderChanges": "There are no folder changes to integrate.",
   "PairOpenFolder": "Open Paired Folder",
   "PairOpenFolderAt": "Open Paired Folder At {0}",
