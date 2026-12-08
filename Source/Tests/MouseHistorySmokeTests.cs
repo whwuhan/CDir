@@ -24,13 +24,18 @@ public partial class ExplorerTab
             if (!Condition) throw new InvalidOperationException("Mouse history check failed: " + Name);
             Passed.Add(Name);
         }
+        static async Task WaitForHistory(ExplorerTab Page)
+        {
+            if (!await Page.BrowseHistoryGate.WaitAsync(TimeSpan.FromSeconds(10)))
+                throw new TimeoutException("The browser history navigation did not finish.");
+            Page.BrowseHistoryGate.Release();
+        }
         async Task Press(UIElement Target, MouseButton Button, string Expected)
         {
             var Input = new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, Button)
                 { RoutedEvent = Mouse.PreviewMouseDownEvent };
             Target.RaiseEvent(Input);
-            var Deadline = Environment.TickCount64 + 10000;
-            while (this.Loading && Environment.TickCount64 < Deadline) await Task.Delay(20);
+            await WaitForHistory(this);
             await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
             Check(Input.Handled && !this.Loading && SamePath(this.CurrentPath, Expected),
                 Button + " navigates the active tab from " + Target.GetType().Name);
@@ -53,8 +58,7 @@ public partial class ExplorerTab
             {
                 var Before = this.HistoryIndex;
                 var Result = SendTraySmokeMessage(NativeHandle, 0x20B, new IntPtr(Button << 16), IntPtr.Zero);
-                var End = Environment.TickCount64 + 10000;
-                while (this.Loading && Environment.TickCount64 < End) await Task.Delay(20);
+                await WaitForHistory(this);
                 var Release = SendTraySmokeMessage(NativeHandle, 0x20C, new IntPtr(Button << 16), IntPtr.Zero);
                 await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
                 Check(Result == (IntPtr)1 && Release == (IntPtr)1 && SamePath(this.CurrentPath, Expected)
@@ -76,13 +80,7 @@ public partial class ExplorerTab
             {
                 var Handle = new System.Windows.Interop.WindowInteropHelper(this.HostWindow).Handle;
                 var Result = SendTraySmokeMessage(Handle, 0x319, Handle, new IntPtr(((long)Command | 0x8000) << 16));
-                var End = Environment.TickCount64 + 10000;
-                while (this.Loading && Environment.TickCount64 < End) await Task.Delay(20);
-                // Loading can clear before the fire-and-forget navigation releases
-                // its gate. Wait for queued browser commands before asserting the path.
-                if (!await this.BrowseHistoryGate.WaitAsync(TimeSpan.FromSeconds(10)))
-                    throw new TimeoutException("The native browser command did not finish.");
-                this.BrowseHistoryGate.Release();
+                await WaitForHistory(this);
                 Check(Result == (IntPtr)1 && SamePath(this.CurrentPath, Expected),
                     "Mouse-driver browser command navigates the active tab: " + Command);
             }
@@ -91,11 +89,7 @@ public partial class ExplorerTab
                 var BrowserInput = new KeyEventArgs(this.UnmodifiedSmokeKeyboard, PresentationSource.FromVisual(this.FileGrid), 0, Key)
                     { RoutedEvent = Keyboard.PreviewKeyDownEvent };
                 this.FileGrid.RaiseEvent(BrowserInput);
-                var End = Environment.TickCount64 + 10000;
-                while (this.Loading && Environment.TickCount64 < End) await Task.Delay(20);
-                if (!await this.BrowseHistoryGate.WaitAsync(TimeSpan.FromSeconds(10)))
-                    throw new TimeoutException("The browser key navigation did not finish.");
-                this.BrowseHistoryGate.Release();
+                await WaitForHistory(this);
                 Check(BrowserInput.Handled && SamePath(this.CurrentPath, Expected),
                     "Dedicated browser key navigates the active tab: " + Key);
             }
@@ -106,8 +100,7 @@ public partial class ExplorerTab
             var Input = new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.XButton1)
                 { RoutedEvent = Mouse.PreviewMouseDownEvent };
             Other.FileGrid.RaiseEvent(Input);
-            var Deadline = Environment.TickCount64 + 10000;
-            while (Other.Loading && Environment.TickCount64 < Deadline) await Task.Delay(20);
+            await WaitForHistory(Other);
             Check(Input.Handled && SamePath(Other.CurrentPath, First) && SamePath(this.CurrentPath, Second),
                 "Mouse Back changes only the active tab's independent history");
             this.HostWindow.CloseTab(Other);

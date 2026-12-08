@@ -116,8 +116,9 @@ public partial class ExplorerTab
             this.Settings.Shortcuts = null;
             this.ShortcutBindings = KeyboardShortcut.Resolve(null);
         }
+        if (Scope is PreferenceResetScope.All or PreferenceResetScope.RepositoryPairs) this.Settings.RepositoryPairs = [];
         if (!this.SaveSettings()) this.ShowNotice(LanguageService.Text("SettingsSaveError"), true);
-        if (Scope is PreferenceResetScope.All or PreferenceResetScope.UI) this.HostWindow.SynchronizeUIPreferences(this);
+        if (Scope is PreferenceResetScope.All or PreferenceResetScope.UI or PreferenceResetScope.RepositoryPairs) this.HostWindow.SynchronizeUIPreferences(this);
         if (RefreshHidden) await this.RefreshAsync(true);
         await this.HostWindow.SynchronizePreferencesAsync(this);
     }

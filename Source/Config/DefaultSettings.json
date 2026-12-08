@@ -71,8 +71,8 @@
     "ToggleSidebar": "Alt+Q",
     "AutoFitColumns": "Alt+E",
     "DistributePanesEvenly": "Alt+R",
-    "TerminalFontIncrease": "Ctrl++",
-    "TerminalFontDecrease": "Ctrl+-",
+    "TerminalFontIncrease": "",
+    "TerminalFontDecrease": "",
     "TerminalFontIncreaseWheel": "Ctrl+WheelUp",
     "TerminalFontDecreaseWheel": "Ctrl+WheelDown",
     "TerminalFontReset": "Ctrl+0"

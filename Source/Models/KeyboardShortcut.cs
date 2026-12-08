@@ -5,6 +5,7 @@ namespace CDir.Models;
 internal sealed record KeyboardShortcut(string Id, string ResourceKey, bool WorksInText = false, bool FileListOnly = false, bool TerminalOnly = false, string? FixedGesture = null)
 {
     internal bool IsFixed => this.FixedGesture is not null;
+    internal bool IsUiZoom => this.Id is "UiZoomIn" or "UiZoomOut";
     internal string DefaultGesture => this.FixedGesture ?? DefaultSettings.Current.Shortcuts[this.Id];
     internal static IReadOnlyList<string> Groups { get; } = Array.AsReadOnly<string>(
         ["ShortcutWindowsAndTabs", "ShortcutNavigation", "ShortcutFileOperations", "ShortcutInterface", "Terminal"]);
@@ -12,7 +13,7 @@ internal sealed record KeyboardShortcut(string Id, string ResourceKey, bool Work
     {
         "NewWindow" or "NewTab" or "ToggleTabPin" or "CloseTab" or "NextTab" or "PreviousTab" => "ShortcutWindowsAndTabs",
         "Back" or "Forward" or "Up" or "Refresh" or "EditPath" or "EditPathAlternate" or "Search" or "CopyCurrentFolderPath" => "ShortcutNavigation",
-        "Preferences" or "ToggleSidebar" or "AutoFitColumns" or "DistributePanesEvenly" => "ShortcutInterface",
+        "Preferences" or "ToggleSidebar" or "AutoFitColumns" or "DistributePanesEvenly" or "UiZoomIn" or "UiZoomOut" => "ShortcutInterface",
         _ when this.TerminalOnly || this.Id == "ToggleTerminal" => "Terminal",
         _ => "ShortcutFileOperations"
     };
@@ -49,6 +50,8 @@ internal sealed record KeyboardShortcut(string Id, string ResourceKey, bool Work
         new("ToggleSidebar", "ToggleSidebar", true),
         new("AutoFitColumns", "AutoFitColumns", true),
         new("DistributePanesEvenly", "DistributePanesEvenly", true),
+        new("UiZoomIn", "UiZoomIn", FixedGesture: "Ctrl++"),
+        new("UiZoomOut", "UiZoomOut", FixedGesture: "Ctrl+-"),
         new("TerminalFontIncrease", "TerminalFontIncrease", TerminalOnly: true),
         new("TerminalFontDecrease", "TerminalFontDecrease", TerminalOnly: true),
         new("TerminalFontIncreaseWheel", "TerminalFontIncreaseWheel", TerminalOnly: true, FixedGesture: "Ctrl+WheelUp"),
@@ -142,7 +145,8 @@ internal sealed record KeyboardShortcut(string Id, string ResourceKey, bool Work
         {
             if (Item.IsFixed || Overrides is null || !Overrides.TryGetValue(Item.Id, out var Value)) continue;
             if (Value == "") Result[Item.Id] = "";
-            else if (TryNormalize(Value, Item.DefaultGesture.Contains("Wheel", StringComparison.Ordinal), out var Gesture)) Result[Item.Id] = Gesture;
+            else if (TryNormalize(Value, Item.DefaultGesture.Contains("Wheel", StringComparison.Ordinal), out var Gesture)
+                && !All.Any(Other => Other.IsUiZoom && Other.FixedGesture == Gesture)) Result[Item.Id] = Gesture;
         }
         // Damaged or manually edited settings must not leave commands competing for a key.
         // A newly introduced default must not take over an existing personal binding.

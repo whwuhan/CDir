@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Text.Json;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Threading;
 using CDir.Models;
 using CDir.Services;
@@ -45,6 +46,23 @@ public partial class ExplorerTab
         SlowPage.Roots.Add(new FolderNode("Slow sidebar", SlowFolder) { LoadTask = SidebarRead.Task });
         try
         {
+            var ReadRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var Reads = 0;
+            IReadOnlyList<DirectoryEntry> ReadChildren()
+            {
+                Interlocked.Increment(ref Reads);
+                ReadRelease.Task.GetAwaiter().GetResult();
+                return [new("Ready", SlowFolder)];
+            }
+            var FirstRead = SlowProbe.ReadStartupTreeChildrenAsync(SlowFolder, false, ReadChildren);
+            var OtherTabRead = SlowProbe.ReadStartupTreeChildrenAsync(SlowFolder, false, ReadChildren);
+            var HiddenRead = SlowProbe.ReadStartupTreeChildrenAsync(SlowFolder, true, ReadChildren);
+            ReadRelease.SetResult();
+            await Task.WhenAll(FirstRead, OtherTabRead, HiddenRead);
+            Check(Reads == 2 && ReferenceEquals(FirstRead.Result, OtherTabRead.Result),
+                "Concurrent workspace tree restores share one read and keep hidden-file policies independent");
+            await SlowProbe.ReadStartupTreeChildrenAsync(SlowFolder, false, ReadChildren);
+            Check(Reads == 3, "A completed startup tree read is not used as a stale directory listing");
             SlowProbe.Show();
             var Deadline = Environment.TickCount64 + 10000;
             while (!SlowPage.IsInitialContentReady && Environment.TickCount64 < Deadline) await Task.Delay(10);
@@ -128,6 +146,9 @@ public partial class ExplorerTab
                 SelectedPaths = [Path.Combine(Folder, "File 00.txt")]
             });
         }
+        State.Tabs[0].Search = "File";
+        State.Tabs[0].Descending = true;
+        State.Tabs[0].ScrollOffset = 4;
         WorkspacePaneState Leaf(int Start) => new() { Tabs = Enumerable.Range(Start, 4).ToList(), ActiveTab = Start + 3 };
         State.Layout = new WorkspacePaneState { Split = "Horizontal", Ratio = .5, First = Leaf(0),
             Second = new WorkspacePaneState { Split = "Vertical", Ratio = .5, First = Leaf(4), Second = Leaf(8) } };
@@ -173,22 +194,43 @@ public partial class ExplorerTab
                     Check(Probe.Tabs.Count == 12 && Probe.Panes.Count == 3 && Probe.ActiveTab == Probe.Tabs[11]
                         && Probe.Tabs.Select(Page => Page.TabAlias).SequenceEqual(State.Tabs.Select(Tab => Tab.Alias)),
                         "Startup restores all twelve tabs in order, three panes and the correct active tab: " + Trial);
-                    Check(Probe.Panes.All(Pane => Pane.Selected!.IsVisible && Pane.Selected.IsInitialLayoutReady)
-                        && Probe.Tabs.All(Page => Page.IsTabPinned == State.Tabs[Probe.Tabs.IndexOf(Page)].IsPinned)
-                        && Probe.Tabs.All(Page => Page.SelectedEntries().Any(Entry => Entry.Name == "File 00.txt")),
-                        "Concurrent startup preserves visible pane selections, pin flags and file selections: " + Trial + " ("
-                        + string.Join("; ", Probe.Tabs.Where(Page => !Page.SelectedEntries().Any(Entry => Entry.Name == "File 00.txt"))
-                            .Select(Page => $"{Page.TabAlias}: selected={Page.FileGrid.SelectedItems.Count}, items={Page.FileGrid.Items.Count}, entries={Page.Entries.Count}"
-                                + $", view={Page.Settings.FileView}, loading={Page.Loading}, ready={Page.IsInitialLayoutReady}, visible={Page.IsVisible}, path={Page.CurrentPath}")) + ")");
+                    var VisiblePages = Probe.Panes.Select(Pane => Pane.Selected!).ToArray();
+                    Check(VisiblePages.All(Page => Page.IsVisible && Page.IsInitialLayoutReady
+                            && Page.SelectedEntries().Any(Entry => Entry.Name == "File 00.txt"))
+                        && Probe.Tabs.All(Page => Page.IsTabPinned == State.Tabs[Probe.Tabs.IndexOf(Page)].IsPinned),
+                        "Startup preserves split-pane and file selections and all tab pin flags: " + Trial);
+                    Check(Probe.Tabs.Except(VisiblePages).All(Page => Page.IsDeferredWorkspaceUnopened && !Page.IsVisible && Page.Entries.Count == 0),
+                        "Only the selected tabs in the three panes load their file lists at startup: " + Trial);
                     Check(Probe.PersistWorkspaceNow() && DurableJsonStore.Read<WorkspaceState>(SettingsFile + ".workspace.json")
-                        is { Tabs.Count: 12, ActiveTab: 11 }, "Only a complete twelve-tab workspace is saved after restoration: " + Trial);
+                        is { Tabs.Count: 12, ActiveTab: 11 } Checkpoint && Checkpoint.Tabs[0].Search == "File"
+                            && Checkpoint.Tabs[0].ScrollOffset == 4 && Checkpoint.Tabs[0].Descending
+                            && Checkpoint.Tabs[0].SelectedPaths.SequenceEqual(State.Tabs[0].SelectedPaths),
+                        "Saving the workspace preserves unopened tabs and their saved search, sort, scroll and selection: " + Trial);
                     Check(Ticks > 0, "The input dispatcher remains serviced during workspace startup: " + Trial);
                     Check(VisibleReady >= 0 && TabsAtVisibleReady < 12,
-                        "All selected panes become visible before the background tabs finish restoring: " + Trial
+                        "All selected panes become visible before the background tab headers finish attaching: " + Trial
                         + $"; visible at {VisibleReady} ms with {TabsAtVisibleReady} tabs");
                     Samples.Add(new { trial = Trial, constructor_ms = Constructor, first_ready_ms = FirstReady,
                         active_ready_ms = ActiveReady, visible_ready_ms = VisibleReady, tabs_at_visible_ready = TabsAtVisibleReady,
                         complete_ms = Complete, input_ticks = Ticks, max_input_gap_ms = MaxGap });
+                    if (Trial == 0)
+                    {
+                        var Deferred = Probe.Tabs[0];
+                        Deferred.SetTabAlias("Renamed before opening");
+                        Probe.SetTabPinned(Deferred, false);
+                        Probe.SelectTab(Deferred);
+                        await Deferred.WaitUntilReadyAsync();
+                        await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
+                        Check(Deferred.IsInitialLayoutReady && !Deferred.HasDeferredWorkspace && Deferred.IsHitTestVisible
+                            && Deferred.SearchBox.Text == "File" && Deferred.SortDirection == System.ComponentModel.ListSortDirection.Descending
+                            && Deferred.SelectedEntries().Single().Name == "File 00.txt"
+                            && Deferred.FileGrid.Columns.Single(Column => Column.SortMemberPath == nameof(FileEntry.Name)).Width.Value == 270
+                            && Deferred.History.Count == 1 && SamePath(Deferred.History[0], State.Tabs[0].Settings.LastPath!),
+                            "Opening a deferred tab restores its file selection, search, history, sort and column width");
+                        Check(FindVisualChild<ScrollViewer>(Deferred.ActiveFileControl) is { VerticalOffset: > 0 }
+                            && Deferred.TabAlias == "Renamed before opening" && !Deferred.IsTabPinned,
+                            "First selection restores the scroll position and preserves header edits made while the tab was unopened");
+                    }
                 }
                 finally { Heartbeat.Stop(); Probe.RequestExit(); Probe = null; }
             }

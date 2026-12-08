@@ -42,9 +42,11 @@ public partial class ExplorerTab
                 "The UI sharing fixture includes a hidden tab and another visible pane");
             foreach (var Tab in Probe.Tabs)
             {
+                if (Tab.IsDeferredWorkspaceUnopened) Probe.SelectTab(Tab);
                 await Tab.WaitUntilReadyAsync();
                 foreach (var Column in Tab.FileGrid.Columns.Where(Column => Column.Visibility == Visibility.Visible)) Column.Width = 700;
             }
+            Probe.SelectTab(Source);
             await Probe.SynchronizePreferencesAsync(Source);
             var OtherTabs = Probe.Tabs.Where(Tab => !ReferenceEquals(Tab, Source)).ToArray();
             var Orders = OtherTabs.Select(Tab => Tab.Settings.ColumnOrder).ToArray();

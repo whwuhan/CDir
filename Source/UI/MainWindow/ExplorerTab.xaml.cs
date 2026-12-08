@@ -62,9 +62,12 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
     private Func<uint> ReadClipboardVersion = GetClipboardSequenceNumber;
     private static (uint Version, string Error)? FailedFileClipboard;
 
-    internal ExplorerTab(MainWindow HostWindow, string? LayoutSettingsFile = null, string? InitialPath = null, AppSettings? InitialSettings = null, bool RunStartupChecks = false, FolderNode[]? InitialRoots = null, bool RefreshInheritedRoots = true)
+    internal ExplorerTab(MainWindow HostWindow, string? LayoutSettingsFile = null, string? InitialPath = null, AppSettings? InitialSettings = null, bool RunStartupChecks = false, FolderNode[]? InitialRoots = null, bool RefreshInheritedRoots = true,
+        WorkspaceTabState? DeferredWorkspace = null)
     {
         this.HostWindow = HostWindow;
+        this.DeferredWorkspace = DeferredWorkspace;
+        if (DeferredWorkspace is not null) this.DeferredWorkspaceReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
         if (ShellLocations.IsRecycleBin(InitialPath) && HostWindow.ActiveTab is { } Previous)
         {
             this.RecycleBinViewTarget = Previous.RecycleBinViewTarget;
@@ -116,6 +119,12 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
     }
 
     private async void WindowLoaded(object Sender, RoutedEventArgs E)
+    {
+        if (this.HasDeferredWorkspace) this.StartDeferredWorkspaceLoad();
+        else await this.LoadInitialPageAsync();
+    }
+
+    private async Task LoadInitialPageAsync()
     {
         if (this.PageLoaded) return;
         this.PageLoaded = true;
@@ -384,7 +393,7 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
         }
     }
 
-    private async Task EnsureChildrenAsync(FolderNode Node)
+    private async Task EnsureChildrenAsync(FolderNode Node, bool RestoringStartupTree = false)
     {
         if (ShellLocations.IsVirtual(Node.FullPath)) return;
         if (Node.IsPlaceholder || Node.IsLoaded) return;
@@ -395,7 +404,9 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
         {
             try
             {
-                var Children = await Task.Run(() => this.Files.GetDirectories(Node.FullPath, ShowHidden, ProbeChildren: true));
+                IReadOnlyList<DirectoryEntry> ReadChildren() => this.Files.GetDirectories(Node.FullPath, ShowHidden, ProbeChildren: true);
+                var Children = await (RestoringStartupTree
+                    ? this.HostWindow.ReadStartupTreeChildrenAsync(Node.FullPath, ShowHidden, ReadChildren) : Task.Run(ReadChildren));
                 if (LoadVersion != Node.LoadVersion || this.WindowClosed) return;
                 Node.Children.Clear();
                 var Slice = Stopwatch.StartNew();
@@ -940,7 +951,7 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
         await this.DeleteShellSelectionAsync(Entries.Select(Entry => Entry.FullPath).ToArray(), Permanently: false);
     }
     private long OperationVersion;
-    private async Task<bool> RunOperationAsync(string Progress, System.Action Action, string Success, bool RequiresSta = false)
+    private async Task<bool> RunOperationAsync(string Progress, System.Action Action, string Success, bool RequiresSta = false, bool RefreshTabs = true)
     {
         var Version = ++this.OperationVersion;
         ++this.FolderRefreshVersion;
@@ -987,6 +998,7 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
         }
         // End progress before any slow folder/tree refresh, including after Cancel.
         ShowResult();
+        if (!RefreshTabs) return Failure is null;
         try
         {
             // The tab may have been closed while the operation ran; other tabs still refresh.
@@ -1122,7 +1134,8 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
             this.Settings.ShowSidebarDriveUsage, Value => this.ChangeSharedUI(() => this.ChangeShowSidebarDriveUsage(Value)),
             this.Settings.AutoFitColumnsOnNavigation, Value => this.AutoFitColumnsPreferenceUpdate = this.ChangeAutoFitColumnsOnNavigationAsync(Value),
             this.Settings.SeparatePinnedTabs, Value => this.ChangeSharedUI(() => this.ChangeSeparatePinnedTabs(Value)),
-            this.ReadStartOnLogin(), this.ChangeStartOnLogin).ShowDialog();
+            this.ReadStartOnLogin(), this.ChangeStartOnLogin,
+            this.Settings.RepositoryPairs ?? [], this.ChangeRepositoryPairs).ShowDialog();
         await this.HostWindow.SynchronizePreferencesAsync(this);
     }
 

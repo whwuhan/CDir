@@ -10,7 +10,7 @@ Built with C#, WPF, and .NET 10, CDir supports English, 简体中文, 日本語,
 
 Select files in the main panel and press Space to open them with their Windows default apps. If no app is associated, Windows shows its app picker. Customize, clear, or reset Open With Default App under Preferences > Keyboard Shortcuts. The built-in text editor has been removed. F5 keeps the selected sidebar tree when a folder and its parent are both bookmarked, and scrolls the exact selected folder header into view below pinned category and ancestor headers. Shortcut preferences remain grouped by function and searchable by action, key, or group.
 
-![CDir v3.5.41 interface preview](Docs/Images/CDirPreview.png)
+![CDir v3.6.52 interface preview](Docs/Images/CDirPreview.png)
 
 ### Opening CDir
 
@@ -68,7 +68,8 @@ The target platforms are **Windows 10 / Windows 11, 64-bit**. Builds and automat
 - The main panel is a flat directory listing: a single click selects a folder and a double-click enters it. Double-click files to use their default application. Open a terminal or Windows Explorer at the current location.
 - An embedded PowerShell terminal appears beneath the list. Click Terminal at the lower right or press `Alt+X` to show or hide it. Its first session starts in the displayed directory. Hiding retains the process, working directory, and output. Drag the divider to resize it or restart the session from its title bar. Use the right-side scrollbar to browse output history; dragging, clicking the track, and scrolling the wheel stay synchronized.
 - Use `Up` / `Down` in the terminal to browse session command history. Returning to the newest position restores unsubmitted input. Hiding keeps history; restarting clears it.
-- Preferences > Terminal Theme controls terminal font size (8–48) and background color, with swatches, custom `#RRGGBB` input, live preview, saving, and updates to existing sessions. Hover over any part of the terminal and use fixed `Ctrl+Wheel` to resize text without changing focus. With terminal focus, use `Ctrl++` or `Ctrl+-`; numeric-keypad plus and minus are supported. Keyboard zoom bindings remain customizable; wheel zoom is fixed. The footer shows these tips beside Background Color.
+- Press Ctrl++ or Ctrl+- to scale the interface and text in 10-point steps. At 10% and below, each decrease scales the current size by another 10%. The percentage appears for three seconds after each change. The workspace remembers the zoom level.
+- Preferences > Terminal Theme controls terminal font size (8–48) and background color, with swatches, custom `#RRGGBB` input, live preview, saving, and updates to existing sessions. Hover over any part of the terminal and use fixed `Ctrl+Wheel` to resize text without changing focus. Optional terminal font keys can be assigned in Preferences. The footer shows the wheel and any assigned keys beside Background Color.
 - Terminal Theme also supports custom text colors or automatic contrast. The terminal footer shows current font size and background color code. `Ctrl+0` restores the default size of 15 and is customizable. Keyboard shortcuts, the native text input, and the context menu share paste behavior.
 - Ordinary directory changes refresh automatically. Completed search results remain stable until `F5` refreshes them. Search results add a sortable Absolute Path column, hidden when search is cleared. The last location, window size, and hidden-item preference are saved.
 - Drag files and folders from Windows Explorer, other file managers, or other CDir windows onto empty main-panel space or a target folder. Recycle Bin drags retain Shell identities and original names. Windows Recycle Bin offers Move only, so it moves items out even when copying is configured; ordinary sources still follow the copy preference. Dropping back into the source directory does nothing in either copy or move mode. Copy On Drop in General is on by default, so drops copy items and preserve the sources; disable it to move. Existing saved choices are retained. Selected main-panel files and folders can also be dragged out.
@@ -268,7 +269,7 @@ CDir 使用 C#、WPF 和 .NET 10 构建，支持 English、简体中文、日本
 
 在主面板选中文件后按空格，使用 Windows 默认程序打开；没有关联程序时显示系统的打开方式选择器。可在“偏好设置 → 快捷键 → 使用默认程序打开”中自定义、清除或恢复快捷键。内置文本编辑器已移除。同一分类同时收藏父目录和子目录时，F5 保持之前点击的目录树，不再展开其他同路径入口，并滚动到具体选中节点，避免被固定的分类和祖先标题遮挡。快捷键页继续按功能分组，支持按动作、组合键或分组名称搜索。
 
-![CDir v3.5.41 界面预览](Docs/Images/CDirPreview.png)
+![CDir v3.6.52 界面预览](Docs/Images/CDirPreview.png)
 
 ### 打开 CDir
 
@@ -334,7 +335,8 @@ CDir 使用 C#、WPF 和 .NET 10 构建，支持 English、简体中文、日本
 - 主面板以平铺列表显示当前目录，单击文件夹仅选中，双击进入文件夹；双击文件使用系统默认程序打开。支持在当前目录打开终端或系统资源管理器。
 - 文件列表下方提供内嵌 PowerShell 终端；点击右下角状态栏的 Terminal 按钮或按 `Alt + X` 显示/隐藏，首次打开使用当前显示的目录。隐藏后保留进程、工作目录和输出，可拖动分隔条调整高度，终端标题栏支持重启会话。右侧滚动条支持浏览历史输出，拖动滑块、点击轨道翻页与鼠标滚轮保持同步。
 - 内嵌终端支持用 `↑` / `↓` 浏览当前会话的命令历史，回到最新位置时恢复未提交的输入；隐藏后保留历史，重启后清空。
-- “偏好设置 → Terminal Theme”可调整终端字号（8–48）和背景颜色，支持色块、自定义 `#RRGGBB` 和实时预览，自动保存并应用到现有会话。鼠标悬停在终端范围内即可用固定的 `Ctrl` + 滚轮调整字号，无需聚焦；聚焦后也可用 `Ctrl++` / `Ctrl+-`，支持数字键盘加减键。键盘缩放绑定仍可自定义，滚轮缩放不可改绑或清除；底栏 Background Color 右侧显示操作提示。
+- 按 Ctrl++ 放大整体界面和文字，按 Ctrl+- 缩小。每次调整 10 个百分点。降到 10% 后，每次按缩小键再缩小当前比例的 10%。每次调整后，当前百分比会显示 3 秒，缩放比例随工作区保存。
+- “偏好设置 → Terminal Theme”可调整终端字号（8–48）和背景颜色，支持色块、自定义 `#RRGGBB` 和实时预览，自动保存并应用到现有会话。鼠标悬停在终端范围内即可用固定的 `Ctrl` + 滚轮调整字号，无需聚焦。终端字号的增减按键可在偏好设置中自行绑定，滚轮缩放为固定操作。底栏 Background Color 右侧显示快捷键。
 - Terminal Theme 还支持自定义字体颜色或自动配色；终端底栏实时显示字号和背景颜色代码。终端聚焦时用 `Ctrl+0` 恢复默认字号 15，可在快捷键面板修改此绑定；支持键盘、原生文本输入框和右键菜单的统一粘贴。
 - 普通浏览时当前目录变动自动刷新；搜索结果完成后保持稳定，按 `F5` 手动刷新。搜索结果额外显示绝对路径列，支持排序，清空搜索后隐藏。记住最后位置、窗口大小与隐藏项目设置。
 - 支持从 Windows 回收站或 CDir 回收站视图拖出文件/文件夹并保留原名；Windows 自带回收站只允许移出，复制选项开启时也按移动处理，普通来源仍遵守复制选项。支持从资源管理器、其他文件管理器或其他 CDir 窗口拖入文件、文件夹，放到主面板空白处存入当前目录，放到文件夹行存入该文件夹；同目录拖放不执行复制或移动，也不生成副本。General 中的拖放复制默认开启，拖放时复制并保留源文件，取消勾选后执行移动。已保存的个人选择会保留。支持拖出主面板选中的文件和文件夹。

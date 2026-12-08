@@ -52,6 +52,7 @@ public partial class ExplorerTab
         this.VersionDebounce.Tick += async (_, _) =>
         {
             this.VersionDebounce.Stop();
+            if (!this.IsTabSelected && this.VersionReadCount == 0) return;
             if (this.Loading) { this.ScheduleVersionRefresh(); return; }
             await this.RefreshVersionStatusesAsync();
         };
@@ -109,7 +110,8 @@ public partial class ExplorerTab
 
     private void ScheduleVersionRefresh()
     {
-        if (this.WindowClosed) return;
+        // A restored tab has no visible badges until one of the panes selects it.
+        if (this.WindowClosed || !this.IsTabSelected && this.VersionReadCount == 0) return;
         if (!this.VersionDebounce.IsEnabled) this.VersionDebounce.Start();
     }
 
@@ -301,12 +303,20 @@ public partial class ExplorerTab
             || Relative.StartsWith("modules\\", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static string? ReadVersionMetadataStamp(string Path)
+    private static string? ReadVersionMetadataStamp(string Path, bool SvnDatabase = false)
     {
         try
         {
-            using var Stream = new FileStream(Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            return Convert.ToHexString(SHA256.HashData(Stream));
+            using var Stream = new FileStream(Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete,
+                SvnDatabase ? 1 : 4096);
+            if (!SvnDatabase) return Convert.ToHexString(SHA256.HashData(Stream));
+            // The rollback-journal SQLite header includes the transaction change
+            // counter. WAL and unrecognized headers always trigger a fresh status.
+            Span<byte> Header = stackalloc byte[100];
+            if (Stream.ReadAtLeast(Header, Header.Length, false) != Header.Length
+                || !Header.StartsWith("SQLite format 3\0"u8) || Header[18] != 1 || Header[19] != 1
+                || !Header.Slice(24, 4).SequenceEqual(Header.Slice(92, 4))) return null;
+            return $"{Stream.Length}:{Convert.ToHexString(Header)}";
         }
         catch (FileNotFoundException) { return "missing"; }
         catch (DirectoryNotFoundException) { return "missing"; }
@@ -320,16 +330,18 @@ public partial class ExplorerTab
             && Snapshot.GetStatus(Path).State is VersionState.Ignored or VersionState.Untracked;
     }
 
-    private bool HasVersionStatusChange(string Path)
+    private bool HasVersionStatusChange(string Path, bool Replaced = false)
     {
         if (!IsVersionStatusChange(Path)) return false;
         var Normalized = Path.Replace('/', '\\');
         if (!Normalized.Contains("\\.git\\", StringComparison.OrdinalIgnoreCase) && !Normalized.Contains("\\.svn\\", StringComparison.OrdinalIgnoreCase)) return true;
-        var Stamp = ReadVersionMetadataStamp(Path);
+        var SvnDatabase = Normalized.EndsWith(@"\.svn\wc.db", StringComparison.OrdinalIgnoreCase);
+        if (Normalized.EndsWith(@"\.svn\wc.db-wal", StringComparison.OrdinalIgnoreCase)) return true;
+        var Stamp = ReadVersionMetadataStamp(Path, SvnDatabase);
         if (Stamp is null) return true;
         var Previous = this.VersionMetadataStamps.GetValueOrDefault(Path);
         this.VersionMetadataStamps[Path] = Stamp;
-        return Previous != Stamp;
+        return Previous != Stamp || SvnDatabase && Replaced;
     }
 
     private void PrimeVersionMetadata(string Root)
@@ -343,10 +355,11 @@ public partial class ExplorerTab
             var Metadata = System.IO.Path.GetFullPath(System.IO.Path.Combine(GitRoot!, Relative));
             if (ReadVersionMetadataStamp(Metadata) is { } Stamp) this.VersionMetadataStamps.TryAdd(Metadata, Stamp);
         }
-        foreach (var Relative in new[] { "wc.db", "wc.db-wal", "entries", "format" })
+        foreach (var Relative in new[] { "wc.db", "entries", "format" })
         {
             var Metadata = System.IO.Path.GetFullPath(System.IO.Path.Combine(Root, ".svn", Relative));
-            if (ReadVersionMetadataStamp(Metadata) is { } Stamp) this.VersionMetadataStamps.TryAdd(Metadata, Stamp);
+            if (ReadVersionMetadataStamp(Metadata, SvnDatabase: Relative == "wc.db") is { } Stamp)
+                this.VersionMetadataStamps.TryAdd(Metadata, Stamp);
         }
     }
 
@@ -369,12 +382,14 @@ public partial class ExplorerTab
                     // Creation, deletion, rename and SVN metadata changes still invalidate.
                     if (E.ChangeType == WatcherChangeTypes.Changed
                         && (Directory.Exists(E.FullPath) || this.IsUnversionedSvnFile(E.FullPath))) return;
-                    if (this.HasVersionStatusChange(E.FullPath)) this.InvalidateVersionStatuses(E.FullPath);
+                    if (this.HasVersionStatusChange(E.FullPath, Replaced: E.ChangeType != WatcherChangeTypes.Changed))
+                        this.InvalidateVersionStatuses(E.FullPath);
                 };
                 Watcher.Changed += Changed;
                 Watcher.Created += Changed;
                 Watcher.Deleted += Changed;
-                Watcher.Renamed += (_, E) => { if (this.HasVersionStatusChange(E.FullPath) | this.HasVersionStatusChange(E.OldFullPath)) this.InvalidateVersionStatuses(); };
+                Watcher.Renamed += (_, E) => { if (this.HasVersionStatusChange(E.FullPath, Replaced: true)
+                    | this.HasVersionStatusChange(E.OldFullPath, Replaced: true)) this.InvalidateVersionStatuses(); };
                 Watcher.Error += (_, _) => this.InvalidateVersionStatuses();
                 Watcher.EnableRaisingEvents = true;
                 this.VersionWatchers[Path] = Watcher;

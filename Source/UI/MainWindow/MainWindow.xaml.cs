@@ -18,9 +18,16 @@ public partial class MainWindow : Window
         EventManager.RegisterClassHandler(typeof(ContextMenu), Keyboard.PreviewKeyDownEvent,
             new KeyEventHandler((Sender, E) =>
             {
-                if (Sender is not ContextMenu Menu) return;
-                var Owner = Menu.PlacementTarget is { } Target ? Window.GetWindow(Target) as MainWindow : null;
+                if (Sender is not ContextMenu { PlacementTarget: { } Target } Menu) return;
+                var TargetWindow = Window.GetWindow(Target);
+                var Owner = GetUiZoomOwner(TargetWindow);
                 if (Owner is null) return;
+                if (Owner.HandleUiZoomKey(E.Key, E.KeyboardDevice.Modifiers, TargetWindow))
+                {
+                    E.Handled = true;
+                    return;
+                }
+                if (TargetWindow is not MainWindow) return;
                 if (E.Key == Key.A && E.KeyboardDevice.Modifiers == ModifierKeys.Control)
                 {
                     Menu.IsOpen = false;
@@ -33,6 +40,14 @@ public partial class MainWindow : Window
                 E.Handled = true;
                 Owner.Dispatcher.BeginInvoke(() => Owner.ActiveTab?.FocusMainFilePanel());
             }), true);
+        EventManager.RegisterClassHandler(typeof(ContextMenu), ContextMenu.OpenedEvent,
+            new RoutedEventHandler((Sender, _) => ApplyPopupZoom((ContextMenu)Sender, ((ContextMenu)Sender).PlacementTarget)));
+        EventManager.RegisterClassHandler(typeof(System.Windows.Controls.ToolTip), System.Windows.Controls.ToolTip.OpenedEvent,
+            new RoutedEventHandler((Sender, _) =>
+            {
+                var Tip = (System.Windows.Controls.ToolTip)Sender;
+                ApplyPopupZoom(Tip, Tip.PlacementTarget);
+            }));
     }
     // Header items must be data objects so the ItemsControl never reparents the workspace controls.
     public sealed record TabHeader(ExplorerTab Page);
@@ -72,6 +87,7 @@ public partial class MainWindow : Window
             Initial.SetTabPinned(InitialState.IsPinned);
         }
         InitializeComponent();
+        this.InitializeUiZoom(Workspace?.UiZoomPercent ?? DefaultUiZoom);
         this.ActivePane = this.CreatePane();
         this.LayoutRoot = new PaneNode { Pane = this.ActivePane };
         this.WorkspaceSurface.Children.Add(this.ActivePane);
@@ -134,6 +150,8 @@ public partial class MainWindow : Window
         };
         Closed += (_, _) =>
         {
+            this.RememberPairedIntegration(null);
+            this.HideUiZoomFeedback();
             // Closing already saved the live controls. RestoreBounds is empty
             // after WmDestroy for maximized/minimized windows and cannot be serialized.
             this.WorkspaceClosed = true;
@@ -155,23 +173,24 @@ public partial class MainWindow : Window
         this.WindowFrame.BorderThickness = WindowState == WindowState.Maximized ? new Thickness(0) : new Thickness(1);
     }
 
-    private void AttachTab(ExplorerTab Page, bool Activate = true, int? InsertAt = null, WorkspacePaneView? Destination = null)
+    private void AttachTab(ExplorerTab Page, bool Activate = true, int? InsertAt = null, WorkspacePaneView? Destination = null, bool UpdateHeaders = true)
     {
         // Keep the previous frame visible while the new workspace loads and lays out.
         Page.Opacity = 0;
         Page.IsHitTestVisible = false;
+        if (Page.HasDeferredWorkspace) Page.Visibility = Visibility.Collapsed;
         var Index = InsertAt ?? this.Tabs.Count;
         this.Tabs.Insert(Index, Page);
         Page.PropertyChanged += (_, _) => this.PersistWorkspaceNow();
         (Destination ?? this.ActivePane).TabPages.Children.Add(Page);
         this.Headers.Insert(Index, new TabHeader(Page));
-        this.RefreshTabHeaders();
+        if (UpdateHeaders) this.RefreshTabHeaders();
         if (Activate) this.SelectTab(Page);
     }
 
-    internal ExplorerTab AddTab()
+    internal ExplorerTab AddTab(string? InitialPath = null)
     {
-        var Page = new ExplorerTab(this, InitialPath: this.ActiveTab?.TabPath,
+        var Page = new ExplorerTab(this, InitialPath: InitialPath ?? this.ActiveTab?.TabPath,
             InitialSettings: this.ActiveTab?.ClonePageSettings(), InitialRoots: this.ActiveTab?.CloneRootNodes());
         this.AttachTab(Page);
         return Page;
@@ -188,11 +207,12 @@ public partial class MainWindow : Window
         foreach (var Tab in this.PaneTabs(this.ActivePane)) Tab.SetTabSelected(ReferenceEquals(Tab, Page));
         // A new window/pane has no previous content to retain. Its address bar,
         // menus and navigation must accept input while the first read is pending.
-        if (Page.IsInitialContentReady || this.PresentedTab is null) this.PresentTab(Page);
+        if (!Page.HasDeferredWorkspace && Page.IsInitialContentReady || this.PresentedTab is null) this.PresentTab(Page);
         else
         {
             Page.Visibility = Visibility.Visible;
             if (this.PresentedTab is { } Previous) Previous.IsHitTestVisible = false;
+            Page.StartDeferredWorkspaceLoad();
         }
         var HeaderControl = this.SeparatePinnedTabs && Page.IsTabPinned ? this.PinnedTabHeaders : this.TabHeaders;
         // The first header is already at the start of its strip. Let WPF lay it out with the first frame.
@@ -212,7 +232,7 @@ public partial class MainWindow : Window
 
     internal void TabReady(ExplorerTab Page)
     {
-        if (!this.Tabs.Contains(Page)) return;
+        if (!this.Tabs.Contains(Page) || Page.HasDeferredWorkspace) return;
         if (ReferenceEquals(this.PaneFor(Page).Selected, Page)) this.PresentTab(Page);
         else Page.Visibility = Visibility.Collapsed;
     }
@@ -222,16 +242,18 @@ public partial class MainWindow : Window
         var Pane = this.PaneFor(Page);
         Page.SetTabSelected(true);
         Page.Visibility = Visibility.Visible;
-        Page.Opacity = 1;
-        Page.IsHitTestVisible = true;
+        Page.Opacity = Page.HasDeferredWorkspace ? 0 : 1;
+        Page.IsHitTestVisible = !Page.HasDeferredWorkspace;
         foreach (var Other in this.PaneTabs(Pane).Where(Other => !ReferenceEquals(Other, Page)))
         {
-            // Pending tabs still need a Loaded event to complete initialization.
-            if (Other.IsInitialContentReady) Other.Visibility = Visibility.Collapsed;
+            // A tab already restoring still needs layout to apply its saved scroll offsets.
+            if (Other.IsDeferredWorkspaceUnopened || Other.IsInitialContentReady && !Other.HasDeferredWorkspace)
+                Other.Visibility = Visibility.Collapsed;
             Other.Opacity = 0;
             Other.IsHitTestVisible = false;
         }
         Pane.Presented = Page;
+        Page.StartDeferredWorkspaceLoad();
     }
 
     internal bool CloseTab(ExplorerTab Page)
@@ -398,6 +420,7 @@ public partial class MainWindow : Window
     {
         if (this.ActiveTab is null) return;
         var Key = E.Key == System.Windows.Input.Key.System ? E.SystemKey : E.Key;
+        if (this.HandleUiZoomKey(Key, E.KeyboardDevice.Modifiers)) { E.Handled = true; return; }
         if (Key == System.Windows.Input.Key.Escape && E.KeyboardDevice.Modifiers == ModifierKeys.None)
         {
             // Holding Escape must not hide the window after dismissing an editor or menu.

@@ -38,7 +38,7 @@ public partial class ExplorerTab
             // stay blocked. File interactions remain available, so Paste reads an empty stub clipboard
             // instead of the user's clipboard. Their operations have separate tests.
             this.ReadClipboardFiles = () => null;
-            foreach (var Definition in KeyboardShortcut.All.Where(Item => !Item.TerminalOnly
+            foreach (var Definition in KeyboardShortcut.All.Where(Item => !Item.TerminalOnly && !Item.IsUiZoom
                 && Item.Id is not ("ToggleTerminal" or "CopyCurrentFolderPath" or "NewWindow")))
             {
                 this.CancelAddressEdit();

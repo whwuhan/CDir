@@ -70,9 +70,23 @@ public partial class ExplorerTab
                 ViewSettings: new(this.Settings.FileView, this.SortProperty, this.SortDirection == ListSortDirection.Descending, this.FileGroupProperty, this.FileGroupDescending, !this.IsComputer, this.CanPasteBackground(),
                     this.ExplorerGroupColumns()));
             if (History is not null) Menu.AddHistoryCommands(await History);
+            var PairedBatches = this.GetPairedBatches(Entries);
+            var PairedFolders = GetPairedFolders(PairedBatches);
+            var UndoBatch = PairedBatches.Length > 0 && !this.HostWindow.OperationsBlockExit ? this.HostWindow.LastPairedIntegration : null;
+            var PairedCommands = Menu.AddPairedFileCommands(PairedBatches.Select(Batch => Batch.Label).ToArray(),
+                PairedFolders.Select(Folder => Folder.Path).ToArray(), CanUndo: UndoBatch is not null);
             var Id = Menu.Show(Source, Position);
             if (Id == 0) this.FocusMainFilePanel();
-            await this.ExecuteShellCommandAsync(Menu, Id);
+            if (PairedCommands.TryGetValue(Id, out var PairedCommand))
+            {
+                switch (PairedCommand.Action)
+                {
+                    case ShellContextMenu.PairedAction.OpenFolder: await this.OpenPairedFolderAsync(PairedFolders[PairedCommand.Index]); break;
+                    case ShellContextMenu.PairedAction.Integrate: await this.IntegratePairedFilesAsync(PairedBatches[PairedCommand.Index].Files); break;
+                    case ShellContextMenu.PairedAction.Undo when UndoBatch is not null: await this.UndoPairedFilesAsync(UndoBatch); break;
+                }
+            }
+            else await this.ExecuteShellCommandAsync(Menu, Id);
         }
         catch (Exception Error) when (Error is COMException or Win32Exception or InvalidOperationException or System.IO.IOException
             or UnauthorizedAccessException or System.Security.SecurityException)

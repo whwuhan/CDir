@@ -37,9 +37,11 @@ public partial class ExplorerTab
         if (this.TerminalFontStatusText is null) return;
         this.TerminalFontStatusText.Text = LanguageService.Text("TerminalFontStatus", this.GetTerminalFontSize());
         this.TerminalBackgroundStatusText.Text = LanguageService.Text("TerminalBackgroundStatus", this.GetTerminalBackgroundColor());
-        this.TerminalFontHint.Text = LanguageService.Text("TerminalFontHint",
-            this.ShortcutBindings["TerminalFontIncrease"] is { Length: > 0 } Increase ? Increase : "—",
-            this.ShortcutBindings["TerminalFontDecrease"] is { Length: > 0 } Decrease ? Decrease : "—");
+        var Increase = this.ShortcutBindings["TerminalFontIncrease"];
+        var Decrease = this.ShortcutBindings["TerminalFontDecrease"];
+        this.TerminalFontHint.Text = Increase.Length == 0 && Decrease.Length == 0
+            ? LanguageService.Text("TerminalFontWheelHint")
+            : LanguageService.Text("TerminalFontHint", Increase.Length > 0 ? Increase : "—", Decrease.Length > 0 ? Decrease : "—");
     }
 
     private void ApplyTerminalFontWeight()

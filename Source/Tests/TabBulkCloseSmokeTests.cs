@@ -93,7 +93,7 @@ public partial class ExplorerTab
             Measurement = await CloseOthers(Anchor);
             Check(ReferenceEquals(Probe.ActiveTab, SelectedPinned) && Probe.Tabs.Count == 3
                 && Measurement.Writes == 1 && Measurement.Captures == 1,
-                "Bulk close preserves a surviving active pinned tab and still saves only once");
+                $"Bulk close preserves a surviving active pinned tab and still saves only once (writes={Measurement.Writes}, captures={Measurement.Captures})");
         }
         finally
         {

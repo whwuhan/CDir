@@ -53,7 +53,8 @@ internal sealed partial class PreferencesWindow : DialogWindow
         bool ShowSidebarDriveUsage, Action<bool> OnShowSidebarDriveUsageChanged,
         bool AutoFitColumnsOnNavigation, Action<bool> OnAutoFitColumnsOnNavigationChanged,
         bool SeparatePinnedTabs, Action<bool> OnSeparatePinnedTabsChanged,
-        bool StartOnLogin, Func<bool, bool> OnStartOnLoginChanged)
+        bool StartOnLogin, Func<bool, bool> OnStartOnLoginChanged,
+        IReadOnlyList<RepositoryPair> RepositoryPairs, Func<IReadOnlyList<RepositoryPair>, bool> OnRepositoryPairsChanged)
     {
         var UpdatingPreferences = false;
         this.RestoreDefaultsButton = new Button
@@ -430,6 +431,7 @@ internal sealed partial class PreferencesWindow : DialogWindow
         this.BuildShortcuts(Shortcuts, OnShortcutChanged);
         this.BuildTerminalTheme(TerminalFontSize, TerminalBackgroundColor, OnTerminalFontSizeChanged, OnTerminalBackgroundChanged,
             () => UpdatingPreferences, TerminalForegroundColor, OnTerminalForegroundChanged);
+        var RepositoryPairPanel = this.BuildRepositoryPairs(RepositoryPairs, OnRepositoryPairsChanged);
 
         this.Categories = new ListBox { BorderThickness = new Thickness(0), Background = Brushes.Transparent, Margin = new Thickness(12, 20, 12, 12) };
         ScrollViewer.SetHorizontalScrollBarVisibility(this.Categories, ScrollBarVisibility.Disabled);
@@ -446,6 +448,7 @@ internal sealed partial class PreferencesWindow : DialogWindow
         this.Categories.Items.Add(this.UICategory);
         this.Categories.Items.Add(this.TerminalThemeCategory);
         this.Categories.Items.Add(this.ShortcutsCategory);
+        this.Categories.Items.Add(this.RepositoryPairsCategory);
         var Sidebar = new Border
         {
             Background = (Brush)this.FindResource("SurfaceMiddle"),
@@ -458,6 +461,7 @@ internal sealed partial class PreferencesWindow : DialogWindow
         ContentPanels.Children.Add(this.UIPanel);
         ContentPanels.Children.Add(this.TerminalThemePanel);
         ContentPanels.Children.Add(this.ShortcutsPanel);
+        ContentPanels.Children.Add(RepositoryPairPanel);
         var Layout = new Grid();
         Layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         Layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -487,6 +491,7 @@ internal sealed partial class PreferencesWindow : DialogWindow
             var CurrentScope = ReferenceEquals(this.Categories.SelectedItem, this.UICategory) ? PreferenceResetScope.UI
                 : ReferenceEquals(this.Categories.SelectedItem, this.TerminalThemeCategory) ? PreferenceResetScope.TerminalTheme
                 : ReferenceEquals(this.Categories.SelectedItem, this.ShortcutsCategory) ? PreferenceResetScope.Shortcuts
+                : ReferenceEquals(this.Categories.SelectedItem, this.RepositoryPairsCategory) ? PreferenceResetScope.RepositoryPairs
                 : PreferenceResetScope.General;
             var CategoryName = ((ListBoxItem)this.Categories.SelectedItem).Content.ToString()!;
             var Choice = new ResetPreferencesDialog(this, CurrentScope, CategoryName);
@@ -534,6 +539,7 @@ internal sealed partial class PreferencesWindow : DialogWindow
                     this.PreferenceShortcuts = KeyboardShortcut.Resolve(null);
                     this.ShowShortcutError(null);
                 }
+                if (Scope is PreferenceResetScope.All or PreferenceResetScope.RepositoryPairs) this.SetRepositoryPairs([]);
                 this.RefreshShortcuts();
             }
             finally { UpdatingPreferences = false; Layout.IsEnabled = true; }
@@ -544,10 +550,12 @@ internal sealed partial class PreferencesWindow : DialogWindow
             var ShowUI = ReferenceEquals(this.Categories.SelectedItem, this.UICategory);
             var ShowShortcuts = ReferenceEquals(this.Categories.SelectedItem, this.ShortcutsCategory);
             var ShowTerminal = ReferenceEquals(this.Categories.SelectedItem, this.TerminalThemeCategory);
-            this.GeneralPanel.Visibility = ShowUI || ShowShortcuts || ShowTerminal ? Visibility.Collapsed : Visibility.Visible;
+            var ShowPairs = ReferenceEquals(this.Categories.SelectedItem, this.RepositoryPairsCategory);
+            this.GeneralPanel.Visibility = ShowUI || ShowShortcuts || ShowTerminal || ShowPairs ? Visibility.Collapsed : Visibility.Visible;
             this.UIPanel.Visibility = ShowUI ? Visibility.Visible : Visibility.Collapsed;
             this.ShortcutsPanel.Visibility = ShowShortcuts ? Visibility.Visible : Visibility.Collapsed;
             this.TerminalThemePanel.Visibility = ShowTerminal ? Visibility.Visible : Visibility.Collapsed;
+            RepositoryPairPanel.Visibility = ShowPairs ? Visibility.Visible : Visibility.Collapsed;
             Scroll.ScrollToTop();
         };
         this.Categories.SelectedItem = this.GeneralCategory;
@@ -576,7 +584,7 @@ internal sealed partial class PreferencesWindow : DialogWindow
         // Reserve the largest label in every supported language so translation never moves the divider.
         var TextWidth = 0d;
         var TextHeight = 0d;
-        string[] Keys = ["GeneralCategory", "UICategory", "TerminalTheme", "ShortcutsCategory"];
+        string[] Keys = ["GeneralCategory", "UICategory", "TerminalTheme", "ShortcutsCategory", "RepositoryPairsCategory"];
         string[] Families = ["Segoe UI", "Microsoft YaHei UI", "Yu Gothic UI", "Malgun Gothic"];
         foreach (var Language in LanguageService.SupportedLanguages)
         {

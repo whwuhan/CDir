@@ -208,7 +208,7 @@ public partial class ExplorerTab
         var Bounds = this.HostWindow.CapturePersistenceBounds();
         return new AppSettings
         {
-            LastPath = string.IsNullOrEmpty(this.CurrentPath) ? this.Settings.LastPath : this.CurrentPath,
+            LastPath = this.HasDeferredWorkspace || string.IsNullOrEmpty(this.CurrentPath) ? this.Settings.LastPath : this.CurrentPath,
             FileView = this.Settings.FileView,
             FileViewIconSize = this.Settings.FileViewIconSize,
             PinnedFilePaths = this.CapturePinnedFilePaths(),
@@ -219,9 +219,9 @@ public partial class ExplorerTab
             ShowHidden = this.Settings.ShowHidden,
             ShowSidebar = this.Settings.ShowSidebar,
             SidebarWidth = this.Settings.ShowSidebar ? this.SidebarColumn.Width.Value : this.ExpandedSidebarWidth.Value,
-            SidebarScrollOffset = this.SidebarScroll.VerticalOffset,
-            NavigationTreeKey = this.NavigationTreeKey,
-            SidebarTreeLayouts = this.CaptureSidebarTreeLayouts(),
+            SidebarScrollOffset = this.HasDeferredWorkspace ? this.Settings.SidebarScrollOffset : this.SidebarScroll.VerticalOffset,
+            NavigationTreeKey = this.HasDeferredWorkspace ? this.Settings.NavigationTreeKey : this.NavigationTreeKey,
+            SidebarTreeLayouts = this.HasDeferredWorkspace ? this.Settings.SidebarTreeLayouts : this.CaptureSidebarTreeLayouts(),
             ShowGridLines = this.Settings.ShowGridLines,
             Use12HourClock = this.Settings.Use12HourClock,
             ExitOnClose = this.Settings.ExitOnClose,
@@ -250,7 +250,8 @@ public partial class ExplorerTab
             Maximized = this.HostWindow.PersistenceMaximized,
             Language = LanguageService.CurrentLanguage,
             CustomCategories = this.CustomCategories.Select(Category => Category.Clone()).ToList(),
-            SidebarOrder = this.SidebarSections.Select(this.SidebarSectionKey).ToList()
+            SidebarOrder = this.SidebarSections.Select(this.SidebarSectionKey).ToList(),
+            RepositoryPairs = this.Settings.RepositoryPairs?.ToList() ?? []
         };
     }
 

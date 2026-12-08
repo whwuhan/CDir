@@ -144,7 +144,7 @@ public partial class MainWindow
 
     internal WorkspaceState? CaptureWorkspace()
     {
-        if (this.ClosingTabBatch || this.RestoringWorkspace || this.WorkspaceClosed || this.Tabs.Count == 0 || this.Tabs.Any(Tab => !Tab.IsInitialLayoutReady)
+        if (this.ClosingTabBatch || this.RestoringWorkspace || this.WorkspaceClosed || this.Tabs.Count == 0 || this.Tabs.Any(Tab => !Tab.CanCaptureWorkspaceTab)
             || this.Panes.Any(Pane => Pane.Selected is null || !ReferenceEquals(Pane.Selected.Parent, Pane.TabPages))) return null;
         this.WorkspaceCaptureCount++;
         var Bounds = this.CapturePersistenceBounds();
@@ -153,6 +153,7 @@ public partial class MainWindow
             LastActivatedUtc = this.LastActivatedUtc,
             Left = Bounds.Left, Top = Bounds.Top, Width = Bounds.Width, Height = Bounds.Height,
             Maximized = this.PersistenceMaximized,
+            UiZoomPercent = this.UiZoomPercent,
             ActiveTab = Math.Max(0, this.Tabs.IndexOf(this.ActiveTab!)), Tabs = this.Tabs.Select(Tab => Tab.CaptureWorkspaceTab()).ToList(),
             Layout = this.CapturePane(this.LayoutRoot)
         };
@@ -178,6 +179,20 @@ public partial class MainWindow
     // Keep directory/tree restoration bounded while still allowing input and
     // painting to proceed between the construction of individual workspaces.
     internal readonly SemaphoreSlim InitialPageReadGate = new(3);
+    private readonly Dictionary<bool, Dictionary<string, Task<IReadOnlyList<DirectoryEntry>>>> StartupTreeReads = [];
+
+    internal async Task<IReadOnlyList<DirectoryEntry>> ReadStartupTreeChildrenAsync(string Path, bool ShowHidden,
+        Func<IReadOnlyList<DirectoryEntry>> Read)
+    {
+        if (!this.RestoringWorkspace) return await Task.Run(Read);
+        if (!this.StartupTreeReads.TryGetValue(ShowHidden, out var Reads))
+            this.StartupTreeReads.Add(ShowHidden, Reads = new(StringComparer.OrdinalIgnoreCase));
+        if (Reads.TryGetValue(Path, out var Pending)) return await Pending;
+        var Worker = Task.Run(Read);
+        Reads.Add(Path, Worker);
+        try { return await Worker; }
+        finally { Reads.Remove(Path); }
+    }
 
     private WorkspaceState? InitializeWorkspace(string? SettingsFile, bool Restore, WorkspaceState? InitialWorkspace)
     {
@@ -232,7 +247,7 @@ public partial class MainWindow
                     }
                     VisibleTabs(Node.First); VisibleTabs(Node.Second);
                 }
-                VisibleTabs(Saved.Layout);
+                if (CanPreparePanes) VisibleTabs(Saved.Layout);
                 WorkspacePaneState ReadyLayout(WorkspacePaneState Node)
                 {
                     if (Node.Split is null) return new WorkspacePaneState
@@ -251,8 +266,10 @@ public partial class MainWindow
                     await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Background);
                     if (this.WorkspaceClosed) return;
                     var State = Saved.Tabs[Index];
+                    var Deferred = !Visible.Contains(Index);
                     var Page = new ExplorerTab(this, InitialPath: State.Settings.LastPath, InitialSettings: State.Settings,
-                        InitialRoots: Roots.Select(Root => Root.CloneRootEntry()).ToArray(), RefreshInheritedRoots: false);
+                        InitialRoots: Deferred ? null : Roots.Select(Root => Root.CloneRootEntry()).ToArray(), RefreshInheritedRoots: false,
+                        DeferredWorkspace: Deferred ? State : null);
                     this.ApplyCurrentUIPreferences(Page);
                     Page.SetTabAlias(State.Alias ?? ""); Page.SetTabPinned(State.IsPinned);
                     var Slot = this.Tabs.Count(Tab => Indices.TryGetValue(Tab, out var Position) && Position < Index);
@@ -260,8 +277,8 @@ public partial class MainWindow
                     Created[Index] = Page;
                     var Owner = PanesPrepared ? Created[Owners[Index]] : null;
                     var Destination = Owner is not null && this.Tabs.Contains(Owner) ? this.PaneFor(Owner) : null;
-                    this.AttachTab(Page, Activate: false, InsertAt: Slot, Destination: Destination);
-                    Pending.Add(RestoreState(Page, State));
+                    this.AttachTab(Page, Activate: false, InsertAt: Slot, Destination: Destination, UpdateHeaders: !Deferred);
+                    if (!Deferred) Pending.Add(RestoreState(Page, State));
                     if (CanPreparePanes && !PanesPrepared && Visible.All(Created.ContainsKey))
                     {
                         // Build the saved pane layout using its selected tabs first.
@@ -284,8 +301,10 @@ public partial class MainWindow
                 if (!PanesPrepared)
                 {
                     this.RestorePanes(Saved.Layout);
+                    this.RefreshTabHeaders();
                     this.SelectTab(Initial);
                 }
+                else this.RefreshTabHeaders();
                 await Task.WhenAll(Pending);
                 if (this.WorkspaceClosed) return;
                 this.ActiveTab!.ActivateRecoveredPreferences();
@@ -310,7 +329,7 @@ public partial class MainWindow
     internal bool PersistWorkspaceNow(bool FromTimer = false)
     {
         if (this.SessionIsEnding || this.ClosingTabBatch || this.WorkspacePath is null || this.RestoringWorkspace || this.WorkspaceClosed
-            || this.Tabs.Count == 0 || this.Tabs.Any(Tab => !Tab.IsInitialLayoutReady)) return false;
+            || this.Tabs.Count == 0 || this.Tabs.Any(Tab => !Tab.CanCaptureWorkspaceTab)) return false;
         try
         {
             var CanPersist = FromTimer ? this.CanPersistSharedStateFromTimer() : this.CanPersistSharedState;
