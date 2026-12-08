@@ -109,7 +109,7 @@ public partial class ExplorerTab
 
     private static bool CanHandleShortcut(KeyboardShortcut? Shortcut, Key Key, ModifierKeys Modifiers, bool InText, bool InFileList)
     {
-        if (Shortcut is null || Shortcut.TerminalOnly || (Shortcut.FileListOnly && !InFileList)) return false;
+        if (Shortcut is null || Shortcut.TerminalOnly || Shortcut.IsUiZoom || (Shortcut.FileListOnly && !InFileList)) return false;
         if (Shortcut.Id == "SelectAll") return true;
         if (!InText) return true;
         if (!Shortcut.WorksInText) return false;

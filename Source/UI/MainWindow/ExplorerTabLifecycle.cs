@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Input;
 using CDir.Localization;
 using CDir.Models;
+using CDir.Services;
 
 namespace CDir.UI;
 
@@ -24,7 +25,7 @@ public partial class ExplorerTab
     private void ClearLifecycleHandlers() => this.PropertyChanged = null;
     public string TabPath => this.CurrentPath.Length > 0 ? this.CurrentPath : this.InitialPath ?? "";
     public string TabAlias { get; private set; } = "";
-    public string TabTitle => this.TabAlias.Length > 0 ? this.TabAlias : this.IsComputer ? LanguageService.Text("DirectoryTree") : this.IsRecycleBin ? LanguageService.Text("RecycleBin") : this.TabPath.Length == 0 ? LanguageService.Text("NewTab")
+    public string TabTitle => this.TabAlias.Length > 0 ? this.TabAlias : ShellLocations.IsComputer(this.TabPath) ? LanguageService.Text("DirectoryTree") : ShellLocations.IsRecycleBin(this.TabPath) ? LanguageService.Text("RecycleBin") : this.TabPath.Length == 0 ? LanguageService.Text("NewTab")
         : Path.GetFileName(Path.TrimEndingDirectorySeparator(this.TabPath)) is { Length: > 0 } Name ? Name : this.TabPath;
     public bool IsTabSelected { get; private set; }
     public bool IsTabPinned { get; private set; }
@@ -36,7 +37,7 @@ public partial class ExplorerTab
     }
     internal bool IsOperationBusy => this.OperationBusy;
     internal AppSettings PageSettings => this.Settings;
-    internal bool IsInitialLayoutReady => this.InitialLayoutReady.Task.IsCompletedSuccessfully;
+    internal bool IsInitialLayoutReady => this.InitialLayoutReady.Task.IsCompletedSuccessfully && !this.HasDeferredWorkspace;
     internal bool IsInitialContentReady { get; private set; }
     private int InitialNavigationVersion;
     private bool StartupInteraction;
@@ -66,13 +67,17 @@ public partial class ExplorerTab
         this.IsTabSelected = Selected;
         if (Selected) this.QueueFolderSizes();
         else this.CancelFolderSizes();
-        if (Selected) this.UpdateActions();
+        if (Selected)
+        {
+            this.UpdateActions();
+            this.ScheduleVersionRefresh();
+        }
         this.PropertyChanged?.Invoke(this, new(nameof(IsTabSelected)));
     }
 
     internal void RestoreTabFocus()
     {
-        if (!this.IsInitialContentReady) return;
+        if (!this.IsInitialContentReady || this.HasDeferredWorkspace) return;
         Dispatcher.BeginInvoke(() =>
         {
             if (!this.IsTabSelected || this.WindowClosed || !ReferenceEquals(this.HostWindow.ActiveTab, this)) return;
@@ -101,7 +106,7 @@ public partial class ExplorerTab
         Copy.PinnedFilePaths = this.CapturePinnedFilePaths();
         return Copy;
     }
-    internal Task WaitUntilReadyAsync() => this.InitialLayoutReady.Task.WaitAsync(TimeSpan.FromSeconds(30));
+    internal Task WaitUntilReadyAsync() => (this.DeferredWorkspaceReady?.Task ?? this.InitialLayoutReady.Task).WaitAsync(TimeSpan.FromSeconds(30));
     internal void RefreshShellResources() { this.ApplyLanguageResources(); this.ApplyUIFonts(); }
 
     internal bool TryGetTabCommand(Key Key, ModifierKeys Modifiers, out string Command)
@@ -120,12 +125,14 @@ public partial class ExplorerTab
         BoldAllFonts = this.Settings.BoldAllFonts,
         FontSizes = this.Settings.FontSizes is null ? null : new(this.Settings.FontSizes, StringComparer.Ordinal),
         EnabledColumns = this.Settings.EnabledColumns?.ToList(),
-        ColumnOrder = this.Settings.ColumnOrder?.ToList(), HiddenColumns = this.Settings.HiddenColumns?.ToList()
+        ColumnOrder = this.Settings.ColumnOrder?.ToList(), HiddenColumns = this.Settings.HiddenColumns?.ToList(),
+        RepositoryPairs = this.Settings.RepositoryPairs?.ToList() ?? []
     };
 
     internal void ApplySharedUIPreferences(AppSettings Source)
     {
         if (this.WindowClosed) return;
+        this.Settings.RepositoryPairs = Source.RepositoryPairs?.ToList() ?? [];
         if (this.Settings.ShowGridLines != Source.ShowGridLines)
         {
             this.Settings.ShowGridLines = Source.ShowGridLines;

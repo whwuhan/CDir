@@ -9,6 +9,7 @@ internal sealed class WorkspaceState
     public double Width { get; set; } = 1280;
     public double Height { get; set; } = 820;
     public bool Maximized { get; set; }
+    public double UiZoomPercent { get; set; } = 100;
     public int ActiveTab { get; set; }
     public List<WorkspaceTabState> Tabs { get; set; } = [];
     public WorkspacePaneState? Layout { get; set; }
@@ -33,6 +34,15 @@ internal sealed class WorkspaceTabState
     public double HorizontalScrollOffset { get; set; }
     public bool TerminalVisible { get; set; }
     public double TerminalHeight { get; set; } = 240;
+
+    internal WorkspaceTabState WithCurrentHeader(AppSettings Settings, string Alias, bool IsPinned)
+    {
+        var Copy = (WorkspaceTabState)this.MemberwiseClone();
+        Copy.Settings = Settings;
+        Copy.Alias = Alias;
+        Copy.IsPinned = IsPinned;
+        return Copy;
+    }
 }
 
 internal sealed class WorkspacePaneState

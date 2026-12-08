@@ -91,8 +91,9 @@ public partial class ExplorerTab
                     && System.Windows.Interop.ComponentDispatcher.IsThreadModal && !this.HostWindow.FileMenu.IsOpen,
                     "Preferences click opens a localized owned modal settings window and closes the menu");
                 CheckSquareWindowCorners(Dialog!);
-                Check(Dialog!.Categories.IsVisible && Dialog.Categories.Items.Count == 4
+                Check(Dialog!.Categories.IsVisible && Dialog.Categories.Items.Count == 5
                     && ReferenceEquals(Dialog.Categories.Items[2], Dialog.TerminalThemeCategory)
+                    && ReferenceEquals(Dialog.Categories.Items[4], Dialog.RepositoryPairsCategory)
                     && ReferenceEquals(Dialog.Categories.SelectedItem, Dialog.GeneralCategory)
                     && Dialog.GeneralPanel.IsVisible && !Dialog.UIPanel.IsVisible,
                     "Preferences opens with a left category sidebar and the General page selected");

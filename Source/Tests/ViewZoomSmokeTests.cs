@@ -70,15 +70,88 @@ public partial class ExplorerTab
             }
             finally { Page.ReadFileViewWheelModifiers = Read; }
         }
+        bool Press(UIElement Target, Key Key, ModifierKeys Modifiers = ModifierKeys.Control)
+        {
+            var Input = new KeyEventArgs(new SmokeKeyboardDevice(Modifiers), PresentationSource.FromVisual(Target), 0, Key)
+                { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+            Target.RaiseEvent(Input);
+            return Input.Handled;
+        }
+        static double ScreenHeight(FrameworkElement Element) =>
+            Element.PointToScreen(new Point(0, Element.ActualHeight)).Y - Element.PointToScreen(new Point()).Y;
         try
         {
             await Open(); var Page = Probe!.ActiveTab!;
             var Selected = Page.Entries.First(Entry => !Entry.IsDirectory);
             Page.SelectPath(Selected.FullPath);
-            var Widths = Page.FileGrid.Columns.Select(Column => Column.Width).ToArray();
             FocusManager.SetFocusedElement(Probe, Page.SearchBox);
-            Check(Wheel(Page, 120) && Page.Settings.FileView == FileViewMode.List,
-                "Ctrl+wheel up over Details changes the real main pane to List");
+            await Settle();
+            var Widths = Page.FileGrid.Columns.Select(Column => (Column.Width.Value, Column.Width.UnitType)).ToArray();
+            var Title = ScreenHeight(Probe.TitleBar);
+            var Search = ScreenHeight(Page.SearchBox);
+            var Frame = Probe.ActualWidth;
+            Check(Probe.UiZoomPercent == 100
+                && Press(Page.SearchBox, Key.OemPlus, ModifierKeys.Control | ModifierKeys.Shift)
+                && Probe.UiZoomPercent == 110, "Ctrl plus works from a text field with Shift for the plus symbol");
+            Check(Probe.UiZoomPopup is { IsOpen: true, Child: Border { Child: TextBlock { Text: "110%" } } }
+                && ReferenceEquals(FocusManager.GetFocusedElement(Probe), Page.SearchBox),
+                "The zoom popup reports the current percentage without taking input focus");
+            await Settle();
+            var Bubble = (FrameworkElement)Probe.UiZoomPopup!.Child;
+            var WindowCenter = Probe.PointToScreen(new Point(Probe.ActualWidth / 2, Probe.ActualHeight / 2));
+            var BubbleCenter = Bubble.PointToScreen(new Point(Bubble.ActualWidth / 2, Bubble.ActualHeight / 2));
+            Check((BubbleCenter - WindowCenter).Length < 3,
+                $"The zoom popup is centered in the window (expected {WindowCenter}, actual {BubbleCenter})");
+            Check(ScreenHeight(Probe.TitleBar) > Title && ScreenHeight(Page.SearchBox) > Search && Probe.ActualWidth == Frame
+                && Math.Abs(System.Windows.Shell.WindowChrome.GetWindowChrome(Probe).CaptionHeight
+                    - Probe.TitleBar.ActualHeight * 1.1) < .01, "Zoom scales rendered controls and the title bar without resizing the window");
+            Check(Press(Page.SearchBox, Key.Add) && Probe.UiZoomPercent == 120
+                && Press(Page.SearchBox, Key.Subtract) && Probe.UiZoomPercent == 110
+                && Press(Page.SearchBox, Key.OemMinus) && Probe.UiZoomPercent == 100,
+                "The keyboard and numeric keypad zoom the UI in both directions in ten-point steps");
+            Check(!Press(Page.SearchBox, Key.OemPlus, ModifierKeys.Alt) && Probe.UiZoomPercent == 100,
+                "Other modifier combinations do not zoom the UI");
+            for (var Index = 0; Index < 10; Index++) Press(Page.SearchBox, Key.Add);
+            Check(Probe.UiZoomPercent == 200, "Repeated keyboard zoom continues past 150 percent");
+            for (var Index = 0; Index < 21; Index++) Press(Page.SearchBox, Key.Subtract);
+            Check(Math.Abs(Probe.UiZoomPercent - 8.1) < .001 && Probe.UiZoomTransform.ScaleX > 0,
+                "Repeated keyboard zoom continues past 70 percent and below the smallest positive ten-point step");
+            for (var Index = 0; Index < 11; Index++) Press(Page.SearchBox, Key.Add);
+            Check(Probe.UiZoomPercent == 100, "Enlarging from single-digit zoom returns to the ten-point steps");
+            Page.ColumnMenuClick(Page.ColumnMenuButton, new RoutedEventArgs(Button.ClickEvent));
+            var ZoomMenu = Page.ColumnMenuButton.ContextMenu!;
+            var ZoomItem = ZoomMenu.Items.OfType<MenuItem>().First();
+            await Settle();
+            var MenuHeight = ScreenHeight(ZoomItem);
+            Check(Press(ZoomItem, Key.Add) && Probe.UiZoomPercent == 110,
+                "A fixed zoom key works from a CDir menu");
+            await Settle();
+            Check(ScreenHeight(ZoomItem) > MenuHeight && ScreenHeight(ZoomItem) < MenuHeight * 1.2,
+                "A compact CDir menu scales once with its owner");
+            ZoomMenu.IsOpen = false;
+            var Dialog = new CDir.UI.Dialogs.AboutWindow(Probe) { ShowActivated = false, ShowInTaskbar = false };
+            try
+            {
+                Dialog.Show(); await Settle();
+                var Content = (FrameworkElement)Dialog.Content;
+                Check(ReferenceEquals(Content.LayoutTransform, Probe.UiZoomTransform)
+                    && Press(Content, Key.Subtract) && Probe.UiZoomPercent == 100,
+                    "Owned CDir dialogs inherit zoom and route fixed keys to their window");
+            }
+            finally { Dialog.Close(); }
+            await Settle();
+            Press(Page.SearchBox, Key.Add);
+            await Task.Delay(1700);
+            Press(Page.SearchBox, Key.Subtract);
+            await Task.Delay(1500);
+            Check(Probe.UiZoomPopup is { IsOpen: true, Child: Border { Child: TextBlock { Text: "100%" } } },
+                "Another zoom key updates the popup and restarts its three-second timer");
+            await Task.Delay(1700);
+            await Settle();
+            Check(Probe.UiZoomPopup?.IsOpen == false, "Zoom feedback closes without input after three seconds");
+            FocusManager.SetFocusedElement(Probe, Page.SearchBox);
+            Check(Wheel(Page, 120) && Page.Settings.FileView == FileViewMode.List && Probe.UiZoomPercent == 100,
+                "Ctrl+wheel over Details still switches to List without changing UI zoom");
             Check(ReferenceEquals(FocusManager.GetFocusedElement(Probe), Page.SearchBox),
                 "Hover zoom preserves the current logical keyboard focus");
             Wheel(Page, 120, Target: Page.SearchBox); Wheel(Page, 120, Target: Page.FolderTree);
@@ -100,7 +173,8 @@ public partial class ExplorerTab
             await Settle();
             Check(Seen.SetEquals(Enum.GetValues<FileViewMode>()) && Page.Settings.FileView == FileViewMode.ExtraLargeIcons
                 && Page.Settings.FileViewIconSize == 256, "Wheel zoom traverses every layout and clamps at 256-pixel extra-large icons");
-            Check(Page.SelectedEntries().Single() == Selected && Page.FileGrid.Columns.Select(Column => Column.Width).SequenceEqual(Widths),
+            Check(Page.SelectedEntries().Single() == Selected
+                && Page.FileGrid.Columns.Select(Column => (Column.Width.Value, Column.Width.UnitType)).SequenceEqual(Widths),
                 "Zoom preserves file selection and existing detail-column widths");
             Page.ChangeFileView(FileViewMode.MediumIcons); Wheel(Page, 120); await Settle();
             var Pixels = Page.Settings.FileViewIconSize;
@@ -130,9 +204,10 @@ public partial class ExplorerTab
                 && Probe.FolderIconSizeFor(Path.Combine(Deep, "Future")) == SearchSize,
                 "Recursive Apply includes intermediate icon sizes at every depth and in future folders");
             await Page.NavigateAsync(Other); Page.ChangeFileView(FileViewMode.Content);
-            await Page.NavigateAsync(Root); Page.SaveSettings(); Probe.PersistWorkspaceNow();
+            await Page.NavigateAsync(Root); Page.SaveSettings(); Press(Page.SearchBox, Key.Add); Probe.PersistWorkspaceNow();
             Probe.RequestExit(); Probe = null;
             await Open(); Page = Probe!.ActiveTab!;
+            Check(Probe.UiZoomPercent == 110 && Press(Page.SearchBox, Key.Subtract), "Reopening a workspace restores its saved UI zoom");
             Check(Page.Settings.FileViewIconSize == SearchSize && Probe.FolderIconSizeFor(Deep) == SearchSize,
                 "Restart restores current-folder zoom and inherited descendant icon sizes");
             await Page.NavigateAsync(Other);

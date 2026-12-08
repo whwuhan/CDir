@@ -170,13 +170,41 @@ internal sealed partial class ShellContextMenu
             Command(this.MenuHandle, Position + 1, From(Explorer.Background, PasteShortcutCommand, Text("PasteShortcut")), "CDir.PasteShortcut");
     }
 
-    private void InsertBrowserCommand(IntPtr Menu, int At, string Title, string Verb, bool Checked = false, bool Enabled = true)
+    private uint InsertBrowserCommand(IntPtr Menu, int At, string Title, string Verb, bool Checked = false, bool Enabled = true)
     {
         var Id = this.NextBrowserCommand++;
         if (!InsertMenu(Menu, (uint)At, 0x400u | (Checked ? 8u : 0u) | (Enabled ? 0u : 1u), Id, Title)) throw new System.ComponentModel.Win32Exception();
         this.BrowserCommands.Add(Id, Verb);
         var Info = new MenuItemInfo { Size = (uint)Marshal.SizeOf<MenuItemInfo>(), Mask = 0x100, Type = 0x200 };
         SetMenuItemInfo(Menu, Id, false, ref Info);
+        return Id;
+    }
+
+    internal enum PairedAction { Integrate, OpenFolder, Undo }
+
+    internal IReadOnlyDictionary<uint, (int Index, PairedAction Action)> AddPairedFileCommands(
+        IReadOnlyList<string> Destinations, IReadOnlyList<string> Folders, bool CanUndo = false)
+    {
+        this.CheckAlive();
+        var Commands = new Dictionary<uint, (int Index, PairedAction Action)>();
+        Add(Destinations, "PairIntegrate", "PairIntegrateTo", "CDir.IntegratePairedFile", PairedAction.Integrate);
+        Add(Folders, "PairOpenFolder", "PairOpenFolderAt", "CDir.OpenPairedFolder", PairedAction.OpenFolder);
+        if (CanUndo)
+            Commands.Add(this.InsertBrowserCommand(this.MenuHandle, Commands.Count, LanguageService.Text("PairUndo"),
+                "CDir.UndoPairedIntegration"), (0, PairedAction.Undo));
+        if (Commands.Count > 0) InsertMenu(this.MenuHandle, (uint)Commands.Count, 0x400u | 0x800u, 0, null);
+        return Commands;
+
+        void Add(IReadOnlyList<string> Paths, string SingleKey, string MultipleKey, string Verb, PairedAction Action)
+        {
+            for (var Index = 0; Index < Paths.Count; Index++)
+            {
+                var Caption = Paths.Count == 1 ? LanguageService.Text(SingleKey)
+                    : LanguageService.Text(MultipleKey, Paths[Index].Replace("&", "&&"));
+                var Id = this.InsertBrowserCommand(this.MenuHandle, Commands.Count, Caption, Verb);
+                Commands.Add(Id, (Index, Action));
+            }
+        }
     }
 
     // Windows lists Undo/Redo directly after Paste and Paste Shortcut in background menus.

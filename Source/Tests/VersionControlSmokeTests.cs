@@ -3,12 +3,15 @@ using System.IO;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using CDir.Controls;
+using CDir.Localization;
 using CDir.Models;
 using CDir.Services;
+using CDir.UI.Dialogs;
 
 namespace CDir.UI;
 
@@ -218,6 +221,214 @@ public partial class ExplorerTab
             await WaitUntil(() => Entry("Modified.txt").VersionStatus.State == VersionState.Clean && TreeNode(GitPath).VersionStatus.State == VersionState.Clean);
             Check(true, "Git metadata changes after staging and commit trigger a fresh clean snapshot");
 
+            var PairedTrunk = Directory.CreateDirectory(System.IO.Path.Combine(Fixture, "PairedTrunk")).FullName;
+            var OtherPair = Directory.CreateDirectory(System.IO.Path.Combine(Fixture, "OtherPair")).FullName;
+            var OtherPartner = Directory.CreateDirectory(System.IO.Path.Combine(Fixture, "OtherPartner")).FullName;
+            await Git(GitPath, "config", "core.autocrlf", "true");
+            await Git(PairedTrunk, "clone", "-q", "-c", "core.autocrlf=true", "--", GitPath, ".");
+            var SourceFile = System.IO.Path.Combine(GitPath, "Modified.txt");
+            var TargetFile = System.IO.Path.Combine(PairedTrunk, "Modified.txt");
+            var SelectedFile = Entry("Modified.txt");
+            Check(this.GetPairedBatches([SelectedFile]).Length == 0, "A file outside any pair has no integration command");
+            await this.RunPreferencesSmokeChecksAsync(Passed, InspectShortcuts: Dialog =>
+            {
+                Dialog.Categories.SelectedItem = Dialog.RepositoryPairsCategory;
+                Check(Dialog.RepositoryPairList.IsVisible && Dialog.RepositoryPairsCategory.Content?.ToString() == LanguageService.Text("RepositoryPairsCategory"),
+                    "Preferences exposes a standalone localized repository pairs category");
+                void EnterPair(string First, string Second)
+                {
+                    Dialog.NewRepositoryPair.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Dialog.FirstPairFolder.Text = First;
+                    Dialog.SecondPairFolder.Text = Second;
+                }
+                void AddPair(string First, string Second)
+                {
+                    EnterPair(First, Second);
+                    Dialog.SaveRepositoryPair.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                }
+                AddPair(GitPath, PairedTrunk);
+                foreach (var (First, Second) in new[] { (GitPath, OtherPair), (OtherPair, PairedTrunk + "\\") })
+                {
+                    EnterPair(First, Second);
+                    var ListedExisting = false;
+                    var Observe = Dispatcher.InvokeAsync(() =>
+                    {
+                        var Conflict = Dialog.OwnedWindows.OfType<RepositoryPairConflictDialog>().SingleOrDefault();
+                        if (Conflict is null) return;
+                        var Existing = FindVisualChild<TextBox>(Conflict)?.Text ?? "";
+                        ListedExisting = Existing.Contains(GitPath) && Existing.Contains(PairedTrunk);
+                        Conflict.CloseButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    }, DispatcherPriority.ContextIdle);
+                    Dialog.SaveRepositoryPair.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Check(Observe.Task.IsCompletedSuccessfully && ListedExisting && Dialog.RepositoryPairList.Items.Count == 1,
+                        "Reusing either directory in a different pair displays the existing pair and leaves configuration intact");
+                }
+                AddPair(OtherPair, OtherPartner);
+                var Saved = this.CaptureSaveSettings().RepositoryPairs;
+                var Cloned = this.ClonePageSettings().RepositoryPairs;
+                Check(Saved is { Count: 2 } && Cloned is { Count: 2 }
+                    && Saved.SequenceEqual(Cloned) && this.GetPairedBatches([SelectedFile]).Length == 1,
+                    "Saving two independent pairs persists them through settings capture and cloning");
+                Dialog.RemoveRepositoryPair.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(Dialog.RepositoryPairList.Items.Count == 1 && this.GetPairedBatches([SelectedFile]).Single().Files.Single().Target == TargetFile,
+                    "Removing a pair leaves the other destination available");
+                return Task.CompletedTask;
+            });
+            try
+            {
+                var OtherSource = System.IO.Path.Combine(GitPath, "Clean.txt");
+                var OtherTarget = System.IO.Path.Combine(PairedTrunk, "Clean.txt");
+                var OriginalOther = File.ReadAllText(OtherTarget);
+                var Batches = this.GetPairedBatches([SelectedFile, Entry("Clean.txt")]);
+                var Batch = Batches.Single().Files;
+                using var Menu = new ShellContextMenu(new WindowInteropHelper(this.HostWindow).Handle, GitPath, [SourceFile, OtherSource]);
+                var Commands = Menu.AddPairedFileCommands(Batches.Select(Option => Option.Label).ToArray(), GetPairedFolders(Batches).Select(Folder => Folder.Path).ToArray());
+                var MenuEntries = Menu.ReadEntries();
+                Check(Batch.Select(File => File.Target).SequenceEqual([TargetFile, OtherTarget]) && MenuEntries.Any(Entry =>
+                    Commands.TryGetValue(Entry.Id, out var Command) && Command == (0, ShellContextMenu.PairedAction.Integrate) && Entry.Text == LanguageService.Text("PairIntegrate")),
+                    "The native multi-file menu maps each selected file to the matching relative destination");
+                Check(MenuEntries.Any(Entry => Commands.TryGetValue(Entry.Id, out var Command)
+                    && Command == (0, ShellContextMenu.PairedAction.OpenFolder) && Entry.Text == LanguageService.Text("PairOpenFolder")),
+                    "The native file menu also exposes the paired-folder navigation command");
+                var NestedFile = new FileEntry { Name = "Deep.txt", FullPath = System.IO.Path.Combine(ChildPath, "Deep.txt") };
+                var Destination = GetPairedFolders(this.GetPairedBatches([NestedFile])).Single();
+                var ExpectedChild = System.IO.Path.Combine(PairedTrunk, "Child");
+                var FolderBatches = this.GetPairedBatches([Entry("Child")]);
+                var FolderDestination = GetPairedFolders(FolderBatches).Single();
+                Check(FolderDestination == Destination && FolderBatches.Single().Files.Single().IsDirectory,
+                    "A selected folder opens its counterpart directly and offers recursive integration");
+                var TabCount = this.HostWindow.Tabs.Count;
+                ExplorerTab? DestinationTab = null;
+                ExplorerTab? RootTab = null;
+                try
+                {
+                    await this.OpenPairedFolderAsync(FolderDestination);
+                    DestinationTab = this.HostWindow.ActiveTab!;
+                    await DestinationTab.WaitUntilReadyAsync();
+                    Check(this.HostWindow.Tabs.Count == TabCount + 1 && SamePath(DestinationTab.TabPath, ExpectedChild),
+                        "The first navigation opens the corresponding relative folder in a new tab");
+                    Check(await DestinationTab.NavigateAsync(PairedTrunk), "The paired tab can browse within the configured root");
+                    this.HostWindow.SelectTab(this);
+                    await this.OpenPairedFolderAsync(Destination);
+                    Check(this.HostWindow.Tabs.Count == TabCount + 1 && ReferenceEquals(this.HostWindow.ActiveTab, DestinationTab)
+                        && SamePath(DestinationTab.TabPath, ExpectedChild), "A tab already at the paired root is reused for navigation into the corresponding child");
+                    RootTab = this.HostWindow.AddTab(InitialPath: PairedTrunk);
+                    await RootTab.WaitUntilReadyAsync();
+                    DestinationTab.SetTabPinned(true);
+                    await this.OpenPairedFolderAsync(Destination);
+                    Check(this.HostWindow.Tabs.Count == TabCount + 2 && ReferenceEquals(this.HostWindow.ActiveTab, RootTab)
+                        && SamePath(RootTab.TabPath, ExpectedChild),
+                        "The displayed ordinary tab wins over a pinned tab already at the exact destination");
+                    this.HostWindow.SelectTab(DestinationTab);
+                    Check(await DestinationTab.NavigateAsync(PairedTrunk), "The pinned tab can browse back to the paired root");
+                    this.HostWindow.SelectTab(this);
+                    await this.OpenPairedFolderAsync(Destination);
+                    Check(ReferenceEquals(this.HostWindow.ActiveTab, DestinationTab) && SamePath(DestinationTab.TabPath, ExpectedChild),
+                        "A background pinned tab wins over an ordinary exact match when no matching tab is displayed");
+
+                    var Host = this.HostWindow;
+                    var Pane = Host.ActivePane;
+                    var Body = Pane.Selected!.SplitDropBounds(Pane);
+                    var Payload = new MainWindow.TabDragPayload(Host, RootTab);
+                    var Drag = new DataObject();
+                    Drag.SetData(MainWindow.TabDragFormat, Payload);
+                    Host.ActiveTabDrag = Payload;
+                    try
+                    {
+                        Check(Host.CompleteSplitDrop(Drag, Pane, new Point(Pane.ActualWidth / 2, Body.Bottom - 2)),
+                            "The ordinary paired tab can be displayed in a separate pane");
+                    }
+                    finally { Host.ActiveTabDrag = null; }
+                    Host.SelectTab(this);
+                    await this.OpenPairedFolderAsync(new(PairedTrunk, PairedTrunk));
+                    Check(ReferenceEquals(Host.ActiveTab, RootTab) && SamePath(RootTab.TabPath, PairedTrunk),
+                        "The displayed tab in another pane wins over a background pinned tab");
+
+                    this.HostWindow.CloseTab(RootTab);
+                    RootTab = null;
+                    DestinationTab.SetTabPinned(false);
+                    this.HostWindow.SelectTab(this);
+                    await this.OpenPairedFolderAsync(new(PairedTrunk, PairedTrunk));
+                    Check(ReferenceEquals(this.HostWindow.ActiveTab, DestinationTab) && SamePath(DestinationTab.TabPath, PairedTrunk),
+                        "A tab already inside the pair is reused when opening the paired root");
+                    await this.OpenPairedFolderAsync(new(PairedTrunk, System.IO.Path.Combine(PairedTrunk, "Missing")));
+                    Check(this.HostWindow.Tabs.Count == TabCount + 1 && SamePath(DestinationTab.TabPath, PairedTrunk),
+                        "An absent corresponding folder does not open a tab or redirect the existing one");
+                }
+                finally
+                {
+                    if (RootTab is not null) this.HostWindow.CloseTab(RootTab);
+                    if (DestinationTab is not null && !ReferenceEquals(DestinationTab, this)) this.HostWindow.CloseTab(DestinationTab);
+                    this.HostWindow.SelectTab(this);
+                }
+                File.AppendAllText(SourceFile, "from branch\n");
+                File.AppendAllText(OtherSource, "second file from branch\n");
+                File.AppendAllText(TargetFile, "target edit\n");
+                var OriginalTarget = File.ReadAllText(TargetFile);
+
+                async Task ChooseConflictAsync(bool Force)
+                {
+                    var Operation = this.IntegratePairedFilesAsync(Batch);
+                    await WaitUntil(() => this.HostWindow.OwnedWindows.OfType<PairedFileConflictDialog>().Any() || Operation.IsCompleted);
+                    var Conflict = this.HostWindow.OwnedWindows.OfType<PairedFileConflictDialog>().SingleOrDefault();
+                    Check(Conflict is { IsVisible: true } && Conflict.ForceButton.IsVisible && Conflict.CancelButton.IsVisible,
+                        "An owned conflict dialog offers force copy and cancel");
+                    (Force ? Conflict!.ForceButton : Conflict!.CancelButton).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    await Operation;
+                }
+                await ChooseConflictAsync(false);
+                Check(File.ReadAllText(TargetFile) == OriginalTarget && File.ReadAllText(OtherTarget) == OriginalOther,
+                    "Cancelling a conflict leaves the entire selection unchanged");
+                await ChooseConflictAsync(true);
+                Check(File.ReadAllBytes(TargetFile).SequenceEqual(File.ReadAllBytes(SourceFile))
+                    && File.ReadAllBytes(OtherTarget).SequenceEqual(File.ReadAllBytes(OtherSource)),
+                    "The force button applies all selected files, including the conflicting file");
+                Check(this.HostWindow.LastPairedIntegration?.Count == 2, "Both files are recorded as one undoable integration");
+                using var UndoMenu = new ShellContextMenu(new WindowInteropHelper(this.HostWindow).Handle, GitPath, [ChildPath]);
+                var UndoCommands = UndoMenu.AddPairedFileCommands([PairedTrunk], [ExpectedChild], CanUndo: true);
+                Check(UndoMenu.ReadEntries().Any(Entry => UndoCommands.TryGetValue(Entry.Id, out var Command)
+                    && Command.Action == ShellContextMenu.PairedAction.Undo && Entry.Text == LanguageService.Text("PairUndo")),
+                    "A paired folder context menu offers undo after a successful integration");
+                await this.UndoPairedFilesAsync(this.HostWindow.LastPairedIntegration!);
+                Check(File.ReadAllText(TargetFile) == OriginalTarget && File.ReadAllText(OtherTarget) == OriginalOther,
+                    "Paired context undo restores both destination files together");
+
+                var DeepTarget = System.IO.Path.Combine(ExpectedChild, "Deep.txt");
+                var DeepOriginal = File.ReadAllBytes(DeepTarget);
+                var NewSourceDirectory = Directory.CreateDirectory(System.IO.Path.Combine(ChildPath, "NewFolder"));
+                var NewSourceFile = System.IO.Path.Combine(NewSourceDirectory.FullName, "New.txt");
+                var NewTargetFile = System.IO.Path.Combine(ExpectedChild, "NewFolder", "New.txt");
+                var IgnoredFile = System.IO.Path.Combine(ChildPath, "Excluded.tmp");
+                var GitInfo = Directory.CreateDirectory(System.IO.Path.Combine(GitPath, ".git", "info"));
+                File.AppendAllText(System.IO.Path.Combine(GitInfo.FullName, "exclude"), "\n/Child/Excluded.tmp\n");
+                File.WriteAllText(IgnoredFile, "ignored");
+                File.WriteAllText(NewSourceFile, "nested addition");
+                File.AppendAllText(DeepTarget, "destination only edit");
+                try
+                {
+                    await this.IntegratePairedFilesAsync(FolderBatches.Single().Files);
+                    Check(File.ReadAllText(NewTargetFile) == "nested addition"
+                        && File.ReadAllText(DeepTarget).Contains("destination only edit")
+                        && !File.Exists(System.IO.Path.Combine(ExpectedChild, "Excluded.tmp")),
+                        "Folder integration copies a nested addition and preserves target-only edits and ignored paths");
+                    await this.UndoPairedFilesAsync(this.HostWindow.LastPairedIntegration!);
+                    Check(!File.Exists(NewTargetFile),
+                        "Undo removes the nested file added by folder integration");
+                }
+                finally
+                {
+                    File.WriteAllBytes(DeepTarget, DeepOriginal);
+                    File.Delete(IgnoredFile);
+                    File.Delete(NewSourceFile);
+                    NewSourceDirectory.Delete();
+                }
+            }
+            finally
+            {
+                this.ChangeRepositoryPairs([]);
+                await Git(GitPath, "restore", "--", "Modified.txt", "Clean.txt");
+            }
+
             var SvnRepository = Directory.CreateDirectory(System.IO.Path.Combine(Fixture, "SvnRepository")).FullName;
             await Command(SvnAdmin, Fixture, "create", SvnRepository);
             var SvnPath = System.IO.Path.Combine(Fixture, "SvnWorkingCopy");
@@ -277,6 +488,12 @@ public partial class ExplorerTab
                     "Unchanged SVN metadata content does not launch status queries or redraw badges");
             }
             finally { SvnObserved.PropertyChanged -= SvnBadgeChanged; }
+            await Svn(SvnPath, "propset", "custom:property", "notification", "Property.txt");
+            await WaitUntil(() => Entry("Property.txt").VersionStatus.State == VersionState.Modified);
+            Check(Entry("Clean.txt").VersionStatus.State == VersionState.Clean,
+                "A committed SQLite working-copy change refreshes property badges without requiring a file content change");
+            await Svn(SvnPath, "revert", "Property.txt");
+            await WaitUntil(() => Entry("Property.txt").VersionStatus.State == VersionState.Clean);
 
             var UntrackedLog = System.IO.Path.Combine(SvnPath, "Active.log");
             File.WriteAllText(UntrackedLog, "initial");
@@ -409,7 +626,11 @@ public partial class ExplorerTab
                 || (File.GetAttributes(Fixture) & FileAttributes.ReparsePoint) != 0) throw new InvalidOperationException("Unsafe VCS test cleanup path");
             foreach (var Path in Directory.EnumerateFiles(Fixture, "*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint }))
                 File.SetAttributes(Path, File.GetAttributes(Path) & ~FileAttributes.ReadOnly);
-            Directory.Delete(Fixture, true);
+            for (var Attempt = 0; ; Attempt++)
+            {
+                try { Directory.Delete(Fixture, true); break; }
+                catch (IOException) when (Attempt < 4) { await Task.Delay(125); }
+            }
         }
     }
 

@@ -26,9 +26,11 @@ public partial class ExplorerTab
             if (!Condition) throw new InvalidOperationException("Shortcuts UI smoke test failed: " + Name);
             Passed.Add(Name);
         }
-        Check(KeyboardShortcut.All.Count == 35 && KeyboardShortcut.All.All(Item => KeyboardShortcut.TryNormalize(Item.DefaultGesture, Item.TerminalOnly, out _))
-            && KeyboardShortcut.All.Select(Item => Item.DefaultGesture).Distinct().Count() == 35,
-            "All thirty-five bindings have valid unique defaults");
+        Check(KeyboardShortcut.All.Count == 37
+            && KeyboardShortcut.All.Where(Item => Item.DefaultGesture.Length > 0)
+                .All(Item => KeyboardShortcut.TryNormalize(Item.DefaultGesture, Item.TerminalOnly, out _))
+            && KeyboardShortcut.All.Select(Item => Item.DefaultGesture).Where(Gesture => Gesture.Length > 0).Distinct().Count() == 35,
+            "Assigned shortcut defaults are valid and unique");
         Check(KeyboardShortcut.Resolve(new Dictionary<string, string> { ["Search"] = "Alt+Q" }) is var Migrated
             && Migrated["Search"] == "Alt+Q" && Migrated["ToggleSidebar"] == "",
             "An existing personal Alt+Q binding is preserved when adding the new sidebar command");
@@ -65,7 +67,7 @@ public partial class ExplorerTab
             && WheelDirection == -1 && WheelModifiers == ModifierKeys.Alt
             && !KeyboardShortcut.TryNormalize("WheelUp", true, out _) && !KeyboardShortcut.TryNormalize("Ctrl+WheelUp", false, out _),
             "Modified wheel gestures parse safely and cannot replace unrelated application shortcuts");
-        Check(KeyboardShortcut.All.Where(Item => !Item.DefaultGesture.Contains("Wheel")).All(Item => KeyboardShortcut.TryParse(Item.DefaultGesture, out var Key, out var Modifiers)
+        Check(KeyboardShortcut.All.Where(Item => Item.DefaultGesture.Length > 0 && !Item.DefaultGesture.Contains("Wheel")).All(Item => KeyboardShortcut.TryParse(Item.DefaultGesture, out var Key, out var Modifiers)
             && KeyboardShortcut.Match(this.ShortcutBindings, Key, Modifiers)?.Id == Item.Id),
             "Every default key dispatches its command, including the Enter/Return alias");
 
@@ -120,7 +122,7 @@ public partial class ExplorerTab
                 Check(this.ShortcutBindings["ToggleSidebar"] == "", "The sidebar shortcut can be unassigned");
                 Dialog.ShortcutResetButtons["ToggleSidebar"].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Check(this.ShortcutBindings["ToggleSidebar"] == "Alt+Q", "Reset restores the sidebar shortcut to Alt+Q");
-                foreach (var Id in new[] { "Copy", "Cut", "Paste", "NewWindow", "TerminalFontIncreaseWheel", "TerminalFontDecreaseWheel" })
+                foreach (var Id in new[] { "Copy", "Cut", "Paste", "NewWindow", "TerminalFontIncreaseWheel", "TerminalFontDecreaseWheel", "UiZoomIn", "UiZoomOut" })
                 {
                     Check(!Dialog.ShortcutRows.ContainsKey(Id) && !Dialog.ShortcutEditors.ContainsKey(Id)
                         && !Dialog.ShortcutClearButtons.ContainsKey(Id) && !Dialog.ShortcutResetButtons.ContainsKey(Id)
@@ -168,6 +170,12 @@ public partial class ExplorerTab
                     "Clear unassigns a command and removes its old key");
                 Dialog.ShortcutResetButtons["Search"].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Check(this.ShortcutBindings["Search"] == "Ctrl+F" && Editor.Text == "Ctrl+F", "Reset restores an individual shortcut");
+                Check(!Dialog.SetShortcut("Search", "Ctrl++") && !Dialog.SetShortcut("TerminalFontDecrease", "Ctrl+-")
+                    && !this.ChangeShortcut("Search", "Ctrl+Add"), "UI zoom keys and their aliases are reserved");
+                var Legacy = KeyboardShortcut.Resolve(new Dictionary<string, string>
+                    { ["TerminalFontIncrease"] = "Ctrl++", ["TerminalFontDecrease"] = "F7", ["Search"] = "F8" });
+                Check(Legacy["TerminalFontIncrease"] == "" && Legacy["TerminalFontDecrease"] == "F7"
+                    && Legacy["Search"] == "F8", "Legacy shortcut conflicts are cleared without dropping personal bindings");
                 Check(!Dialog.RecordShortcutWheel("TerminalFontIncreaseWheel", 120, ModifierKeys.Alt)
                     && !Dialog.SetShortcut("TerminalFontIncreaseWheel", "Alt+WheelUp")
                     && !Dialog.SetShortcut("TerminalFontDecreaseWheel", "")
@@ -251,7 +259,8 @@ public partial class ExplorerTab
                 await this.RestorePreferencesSmokeAsync(Dialog);
                 while (!Dialog.RestoreDefaultsButton.IsEnabled) await Task.Delay(20);
                 Check(this.Settings.Shortcuts is null && KeyboardShortcut.All.All(Item => this.ShortcutBindings[Item.Id] == Item.DefaultGesture)
-                    && KeyboardShortcut.All.Where(Item => !Item.IsFixed).All(Item => Dialog.ShortcutEditors[Item.Id].Text == Item.DefaultGesture)
+                    && KeyboardShortcut.All.Where(Item => !Item.IsFixed).All(Item => Dialog.ShortcutEditors[Item.Id].Text
+                        == (Item.DefaultGesture.Length > 0 ? Item.DefaultGesture : LanguageService.Text("ShortcutUnassigned")))
                     && Dialog.ShortcutEditors.Count == 26, "Restore Default Settings resets every shortcut and only refreshes customizable rows");
                 Check(Dialog.CopyOnDropCheck.IsChecked == true && this.Settings.CopyOnDrop,
                     "Restore Default Settings turns drag-copy mode on");

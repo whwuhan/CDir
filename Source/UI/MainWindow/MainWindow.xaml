@@ -100,7 +100,7 @@
               </DataTemplate>
   </Window.Resources>
   <Border x:Name="WindowFrame" Background="{StaticResource SurfaceOuter}" BorderBrush="{StaticResource Line}" BorderThickness="1">
-    <Grid>
+    <Grid x:Name="WindowContent">
       <Grid.RowDefinitions><RowDefinition Height="{DynamicResource UITitleRowHeight}" /><RowDefinition Height="{DynamicResource UIMenuRowHeight}" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
       <Grid x:Name="TitleBar" Background="{StaticResource SurfaceOuter}">
         <StackPanel Orientation="Horizontal" Margin="12,0,0,0" VerticalAlignment="Center">

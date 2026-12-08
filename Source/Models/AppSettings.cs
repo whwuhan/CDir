@@ -62,6 +62,7 @@ internal sealed class AppSettings
     public bool DirectoryTreeExpanded { get; set; } = DefaultSettings.Current.DirectoryTreeExpanded;
     public List<SidebarCategory>? CustomCategories { get; set; } = [];
     public List<string>? SidebarOrder { get; set; } = DefaultSettings.Current.SidebarOrder.ToList();
+    public List<RepositoryPair>? RepositoryPairs { get; set; } = [];
 }
 
 internal sealed class SidebarTreeLayout

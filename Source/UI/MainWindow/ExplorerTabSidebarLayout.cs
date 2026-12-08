@@ -75,7 +75,7 @@ public partial class ExplorerTab
                     var HasDescendants = Targets.Any(Target => Target.StartsWith(Path + "\\", StringComparison.OrdinalIgnoreCase));
                     if (Expanded.Contains(Path) || HasDescendants)
                     {
-                        await this.EnsureChildrenAsync(Node);
+                        await this.EnsureChildrenAsync(Node, RestoringStartupTree: true);
                         if (Version != this.NavigationVersion || this.WindowClosed) return;
                         foreach (var Child in Node.Children.ToArray()) await RestoreNodeAsync(Child);
                     }
@@ -96,7 +96,7 @@ public partial class ExplorerTab
             }
             if (Version == this.NavigationVersion && !this.WindowClosed)
             {
-                if (RestoredSelection is not null) await this.EnsureChildrenAsync(RestoredSelection);
+                if (RestoredSelection is not null) await this.EnsureChildrenAsync(RestoredSelection, RestoringStartupTree: true);
                 if (Version == this.NavigationVersion && !this.WindowClosed)
                 {
                     var WasSyncing = this.SyncingTree;

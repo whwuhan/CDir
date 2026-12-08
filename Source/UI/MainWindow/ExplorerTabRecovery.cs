@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
@@ -9,6 +10,38 @@ namespace CDir.UI;
 
 public partial class ExplorerTab
 {
+    private WorkspaceTabState? DeferredWorkspace;
+    private readonly TaskCompletionSource? DeferredWorkspaceReady;
+    internal bool HasDeferredWorkspace => this.DeferredWorkspace is not null;
+    internal bool IsDeferredWorkspaceUnopened => this.HasDeferredWorkspace && !this.PageLoaded;
+    internal bool CanCaptureWorkspaceTab => this.HasDeferredWorkspace || this.IsInitialLayoutReady;
+
+    internal async void StartDeferredWorkspaceLoad()
+    {
+        if (this.DeferredWorkspace is not { } State || this.PageLoaded || !this.IsLoaded
+            || !this.IsTabSelected || this.Visibility != Visibility.Visible || this.WindowClosed) return;
+        try
+        {
+            await this.LoadInitialPageAsync();
+            if (!this.WindowClosed) await this.RestoreWorkspaceTabAsync(State);
+        }
+        catch (Exception Error) when (Error is IOException or UnauthorizedAccessException or InvalidOperationException or TimeoutException)
+        {
+            if (!this.WindowClosed) this.ShowRecoveryError();
+        }
+        finally
+        {
+            this.DeferredWorkspace = null;
+            if (!this.WindowClosed)
+            {
+                this.HostWindow.TabReady(this);
+                this.RestoreTabFocus();
+                this.HostWindow.PersistWorkspaceNow();
+            }
+            this.DeferredWorkspaceReady!.TrySetResult();
+        }
+    }
+
     internal void ShowRecoveryError() => this.ShowNotice(LanguageService.Text("SettingsSaveError"), true);
     internal void ActivateRecoveredPreferences()
     {
@@ -21,6 +54,8 @@ public partial class ExplorerTab
     internal WorkspaceTabState CaptureWorkspaceTab()
     {
         var Settings = this.CaptureSaveSettings();
+        if (this.DeferredWorkspace is { } Saved)
+            return Saved.WithCurrentHeader(Settings, this.TabAlias, this.IsTabPinned);
         Settings.LastPath = this.CurrentPath;
         Settings.ShowSidebar = this.Settings.ShowSidebar;
         Settings.SidebarWidth = this.Settings.ShowSidebar ? this.SidebarColumn.Width.Value : this.ExpandedSidebarWidth.Value;
@@ -54,11 +89,9 @@ public partial class ExplorerTab
 
     internal async Task RestoreWorkspaceTabAsync(WorkspaceTabState State)
     {
-        await this.WaitUntilReadyAsync();
+        await this.InitialLayoutReady.Task.WaitAsync(TimeSpan.FromSeconds(30));
         // Early interaction may already have navigated away from the saved view.
         if (this.WindowClosed || this.StartupInteraction || this.NavigationVersion != this.InitialNavigationVersion) return;
-        this.SetTabAlias(State.Alias ?? "");
-        this.HostWindow.SetTabPinned(this, State.IsPinned);
         if (State.History is { Count: > 0 } History && State.HistoryTreeKeys?.Count == History.Count
             && State.HistoryIndex >= 0 && State.HistoryIndex < History.Count
             && string.Equals(History[State.HistoryIndex], this.CurrentPath, StringComparison.OrdinalIgnoreCase))

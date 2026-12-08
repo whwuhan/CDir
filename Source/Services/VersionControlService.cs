@@ -378,7 +378,20 @@ public sealed class VersionControlService
         }
     }
 
-    private async Task<string> RunAsync(string Tool, string DirectoryPath, string[] Arguments, CancellationToken Cancellation)
+    internal Task<string> RunAsync(string Tool, string DirectoryPath, string[] Arguments, CancellationToken Cancellation,
+        bool AllowExitOne = false, string? AlternateGitObjects = null, bool IsolateGitConfig = false) =>
+        this.RunCommandAsync(Tool, DirectoryPath, Arguments, Cancellation,
+            (Process, Deadline) => ReadLimitedAsync(Process.StandardOutput, 32 * 1024 * 1024, Deadline),
+            AllowExitOne, AlternateGitObjects, IsolateGitConfig);
+
+    internal Task<byte[]> HashOutputAsync(string Tool, string DirectoryPath, string[] Arguments,
+        Func<Stream, CancellationToken, ValueTask<byte[]>> Hash, CancellationToken Cancellation, bool IsolateGitConfig = false) =>
+        this.RunCommandAsync(Tool, DirectoryPath, Arguments, Cancellation,
+            (Process, Deadline) => Hash(Process.StandardOutput.BaseStream, Deadline.Token).AsTask(),
+            false, null, IsolateGitConfig);
+
+    private async Task<T> RunCommandAsync<T>(string Tool, string DirectoryPath, string[] Arguments, CancellationToken Cancellation,
+        Func<Process, CancellationTokenSource, Task<T>> ReadOutput, bool AllowExitOne, string? AlternateGitObjects, bool IsolateGitConfig)
     {
         Cancellation.ThrowIfCancellationRequested();
         Interlocked.Increment(ref this.CommandCount);
@@ -395,14 +408,21 @@ public sealed class VersionControlService
         foreach (var Key in Info.Environment.Keys.Where(Key => Key.StartsWith("GIT_", StringComparison.OrdinalIgnoreCase)).ToArray()) Info.Environment.Remove(Key);
         Info.Environment["GIT_OPTIONAL_LOCKS"] = "0";
         Info.Environment["GIT_TERMINAL_PROMPT"] = "0";
+        if (AlternateGitObjects is not null) Info.Environment["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = AlternateGitObjects;
+        if (IsolateGitConfig)
+        {
+            Info.Environment["GIT_CONFIG_NOSYSTEM"] = "1";
+            Info.Environment["GIT_CONFIG_GLOBAL"] = "NUL";
+        }
         using var Process = new Process { StartInfo = Info };
         if (!Process.Start()) throw new InvalidOperationException("Cannot start " + Tool);
         using var Registration = Deadline.Token.Register(() => { try { if (!Process.HasExited) Process.Kill(true); } catch (Exception Error) when (Error is InvalidOperationException or Win32Exception) { } });
-        var Output = ReadLimitedAsync(Process.StandardOutput, 32 * 1024 * 1024, Deadline);
+        var Output = ReadOutput(Process, Deadline);
         var Errors = ReadLimitedAsync(Process.StandardError, 1024 * 1024, Deadline);
         await Task.WhenAll(Output, Errors, Process.WaitForExitAsync(Deadline.Token)).ConfigureAwait(false);
         Deadline.Token.ThrowIfCancellationRequested();
-        if (Process.ExitCode != 0) throw new InvalidOperationException(System.IO.Path.GetFileName(Tool) + ": " + (await Errors.ConfigureAwait(false)).Trim());
+        if (Process.ExitCode != 0 && !(AllowExitOne && Process.ExitCode == 1))
+            throw new InvalidOperationException(System.IO.Path.GetFileName(Tool) + ": " + (await Errors.ConfigureAwait(false)).Trim());
         return await Output.ConfigureAwait(false);
     }
 
@@ -423,7 +443,7 @@ public sealed class VersionControlService
         catch { Cancellation.Cancel(); throw; }
     }
 
-    private static XDocument ParseXml(string Output)
+    internal static XDocument ParseXml(string Output)
     {
         using var Reader = XmlReader.Create(new StringReader(Output), new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
         return XDocument.Load(Reader);
@@ -564,7 +584,7 @@ public sealed class VersionSnapshot
 
     public VersionStatus GetStatus(string Path)
     {
-        Path = System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(Path));
+        Path = System.IO.Path.TrimEndingDirectorySeparator(this.NormalizeStatusPath(Path));
         if (!this.Contains(Path)) return VersionStatus.None;
         // All paths are now canonical. Avoid a second full normalization and
         // allocating a string array for every badge in large working copies.
@@ -592,13 +612,30 @@ public sealed class VersionSnapshot
 
     internal void Set(string Relative, VersionState State)
     {
-        var Path = System.IO.Path.IsPathFullyQualified(Relative) ? System.IO.Path.GetFullPath(Relative) : System.IO.Path.GetFullPath(Relative.Replace('/', '\\'), this.Root);
+        var Path = System.IO.Path.TrimEndingDirectorySeparator(this.NormalizeStatusPath(Relative, this.Root));
         if (!this.Contains(Path)) throw new InvalidOperationException("Version-control path is outside the working copy");
-        var Key = System.IO.Path.GetRelativePath(this.Root, Path).Replace('\\', '/').TrimEnd('/');
+        var Key = Path.Length == this.Root.Length ? "." : Path[this.RootPrefix.Length..].Replace('\\', '/');
         var Status = new VersionStatus(State, this.Provider);
         this.States[Key] = Status;
         this.PendingAggregation.Add(Key);
         if (State is VersionState.Ignored or VersionState.Untracked or VersionState.Unknown) this.Inherited[Key] = Status;
+    }
+
+    private string NormalizeStatusPath(string Path, string? BasePath = null)
+    {
+        var FullPath = Normalize(Path);
+        if (this.Provider == "SVN" && FullPath.Equals(@"\\.\NUL", StringComparison.OrdinalIgnoreCase)
+            && System.IO.Path.GetFileName(Path).Equals("NUL", StringComparison.OrdinalIgnoreCase))
+        {
+            // A final NUL component resolves to the Windows device. Normalize it as
+            // an interior component so SVN can report its literal path in the snapshot.
+            return System.IO.Path.GetDirectoryName(Normalize(Path + @"\_"))!;
+        }
+        return FullPath;
+
+        string Normalize(string Value) => BasePath is null || System.IO.Path.IsPathFullyQualified(Value)
+            ? System.IO.Path.GetFullPath(Value)
+            : System.IO.Path.GetFullPath(Value.Replace('/', '\\'), BasePath);
     }
 
     internal void Aggregate()

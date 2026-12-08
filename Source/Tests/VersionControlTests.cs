@@ -28,6 +28,67 @@ internal sealed partial class RegressionRunner
             return System.IO.Path.GetFullPath(Path);
         }
 
+        this.Test("Paired Git files use the shared revision, protect local edits, and stage new files only", () =>
+        {
+            var Branch = NewGit("PairedGitBranch");
+            var Trunk = this.MakeDirectory("PairedGitTrunk");
+            Git(Branch, "config", "core.autocrlf", "false");
+            Git(Trunk, "clone", "-q", "-c", "core.autocrlf=false", "--", Branch, ".");
+            var Pair = new RepositoryPair(Branch, Trunk);
+            var Source = System.IO.Path.Combine(Branch, "Clean.txt");
+            var Target = System.IO.Path.Combine(Trunk, "Clean.txt");
+            Check(PairedFileIntegration.Destinations([Pair], Source).SequenceEqual([Target])
+                && PairedFileIntegration.Destinations([Pair], Target).SequenceEqual([Source])
+                && PairedFileIntegration.Destinations([Pair], Branch + "-sibling\\Clean.txt").Length == 0,
+                "Pair mapping must be bidirectional and use directory boundaries.");
+            File.WriteAllText(Source, "branch commit\n");
+            Git(Branch, "commit", "-qam", "Branch changes the selected file");
+            File.AppendAllText(System.IO.Path.Combine(Trunk, "Child", "Tracked.txt"), "target commit\n");
+            Git(Trunk, "commit", "-qam", "Trunk changes a different file");
+            var Before = Git(Trunk, "rev-parse", "HEAD");
+            var Integration = new PairedFileIntegration(this.Root);
+            bool Apply(string From, string To) => Integration.ApplyAsync(From, To).GetAwaiter().GetResult();
+            Check(Apply(Source, Target) && File.ReadAllText(Target) == "branch commit\n", "A committed source change must copy to a compatible checkout in a separate Git clone.");
+            Check(Git(Trunk, "diff", "--cached", "--name-only").Length == 0, "Existing tracked files must remain unstaged.");
+            File.WriteAllText(Target, "trunk work\n");
+            PairedFileIntegration.ConflictException Conflict()
+            {
+                try { Apply(Source, Target); }
+                catch (PairedFileIntegration.ConflictException Error) { return Error; }
+                throw new InvalidOperationException("Expected a target conflict.");
+            }
+            var Approval = Conflict();
+            Check(Approval.ForceCopy is not null && File.ReadAllText(Target) == "trunk work\n", "The default conflict path must leave the target file alone.");
+            File.WriteAllText(Target, "later work with a different length\n");
+            Throws<PairedFileIntegration.ConflictException>(() => Approval.ForceCopy!(default).GetAwaiter().GetResult());
+            Check(Conflict().ForceCopy!(default).GetAwaiter().GetResult() && File.ReadAllText(Target) == File.ReadAllText(Source),
+                "A new explicit approval must force-copy the chosen file.");
+            var NewDirectory = Directory.CreateDirectory(System.IO.Path.Combine(Branch, "New Subfolder"));
+            var NewFile = System.IO.Path.Combine(NewDirectory.FullName, "新 Asset.uasset");
+            var NewTarget = PairedFileIntegration.Destinations([Pair], NewFile).Single();
+            File.WriteAllBytes(NewFile, [0, 1, 128, 255]);
+            Check(Apply(NewFile, NewTarget) && File.ReadAllBytes(NewTarget).SequenceEqual(File.ReadAllBytes(NewFile)), "New binary files must copy byte for byte, including into new subdirectories.");
+            var Staged = Git(Trunk, "diff", "--cached", "--name-only", "-z").TrimEnd('\0');
+            Check(Staged == "New Subfolder/新 Asset.uasset" && Git(Trunk, "rev-parse", "HEAD") == Before, "Only the new file is staged and the local commit is unchanged.");
+            Git(Trunk, "restore", "--", "Clean.txt");
+            var Initial = File.ReadAllText(Target);
+            var NewExtra = System.IO.Path.Combine(Branch, "AddedByBatch.txt");
+            var ExtraTarget = System.IO.Path.Combine(Trunk, "AddedByBatch.txt");
+            File.WriteAllText(NewExtra, "new batch file\n");
+            var Planned = Integration.PrepareAsync([new(Source, Target), new(NewExtra, ExtraTarget)]).GetAwaiter().GetResult();
+            Check(Planned.Conflicts.Count == 0, "A two-file Git batch must preflight both destinations.");
+            using var Receipt = Planned.ApplyAsync(false, default).GetAwaiter().GetResult();
+            Check(Receipt.Count == 2 && File.Exists(ExtraTarget), "The batch must record both destinations.");
+            File.AppendAllText(Target, "updated since integration\n");
+            Throws<PairedFileIntegration.ConflictException>(() => Receipt.UndoAsync().GetAwaiter().GetResult());
+            Check(File.Exists(ExtraTarget), "A changed destination must block undo before any other batch file is touched.");
+            File.WriteAllBytes(Target, File.ReadAllBytes(Source));
+            Receipt.UndoAsync().GetAwaiter().GetResult();
+            Check(File.ReadAllText(Target) == Initial && !File.Exists(ExtraTarget)
+                && Git(Trunk, "diff", "--cached", "--name-only", "-z").TrimEnd('\0') == Staged,
+                "Undo restores the original file and removes only the Git addition from this batch.");
+        });
+
         this.Test("Badge lookup normalizes paths without confusing repository metadata or sibling prefixes", () =>
         {
             var Path = this.MakeDirectory("BadgePaths");
@@ -244,6 +305,58 @@ internal sealed partial class RegressionRunner
             Svn(Path, "commit", "-qm", "Initial fixture");
             return Path;
         }
+        this.Test("Paired SVN files copy binary content, force a conflict locally, and add new paths without committing", () =>
+        {
+            var Repository = this.MakeDirectory("PairedSvnRepository");
+            VcsCommand(VersionControlService.FindExecutable("svnadmin"), this.Root, ["create", Repository]);
+            var Url = new Uri(Repository + System.IO.Path.DirectorySeparatorChar).AbsoluteUri.TrimEnd('/');
+            Svn(this.Root, "mkdir", Url + "/trunk", Url + "/branches", "-m", "Layout");
+            var Trunk = System.IO.Path.Combine(this.Root, "PairedSvnTrunk");
+            var Branch = System.IO.Path.Combine(this.Root, "PairedSvnBranch");
+            Svn(this.Root, "checkout", Url + "/trunk", Trunk);
+            var Target = System.IO.Path.Combine(Trunk, "Level@A.umap");
+            File.WriteAllBytes(Target, [0, 5, 128, 255]);
+            Svn(Trunk, "add", "Level@A.umap@"); Svn(Trunk, "commit", "-m", "Initial asset");
+            Svn(this.Root, "copy", Url + "/trunk", Url + "/branches/feature", "-m", "Create branch");
+            Svn(this.Root, "checkout", Url + "/branches/feature", Branch);
+            var Source = System.IO.Path.Combine(Branch, "Level@A.umap");
+            var Integration = new PairedFileIntegration(this.Root);
+            bool Apply(string From, string To) => Integration.ApplyAsync(From, To).GetAwaiter().GetResult();
+            File.WriteAllBytes(Source, [0, 6, 128, 255]);
+            Check(Apply(Source, Target) && File.ReadAllBytes(Target).SequenceEqual(File.ReadAllBytes(Source)), "The SVN binary file must copy from an equivalent pristine version.");
+            File.WriteAllBytes(Target, [0, 3, 128, 255]);
+            PairedFileIntegration.ConflictException? Conflict = null;
+            try { Apply(Source, Target); }
+            catch (PairedFileIntegration.ConflictException Error) { Conflict = Error; }
+            Check(Conflict?.ForceCopy is not null && File.ReadAllBytes(Target)[1] == 3, "SVN conflicts must require explicit approval before replacing local edits.");
+            Check(Conflict!.ForceCopy!(default).GetAwaiter().GetResult() && File.ReadAllBytes(Target)[1] == 6, "Force copy must replace an SVN working file locally.");
+            Svn(Trunk, "revert", "Level@A.umap@");
+            Svn(Branch, "commit", "-m", "Update binary asset");
+            Check(Apply(Source, Target), "A committed SVN source edit must be applicable when the trunk still has the common content.");
+            var NewSource = System.IO.Path.Combine(Directory.CreateDirectory(System.IO.Path.Combine(Branch, "New Assets")).FullName, "Extra@Level.umap");
+            File.WriteAllBytes(NewSource, [0, 9, 128, 255]);
+            var NewTarget = PairedFileIntegration.Destinations([new(Branch, Trunk)], NewSource).Single();
+            var Before = Svn(this.Root, "info", "--show-item", "revision", Url);
+            Check(Apply(NewSource, NewTarget) && File.ReadAllBytes(NewTarget).SequenceEqual(File.ReadAllBytes(NewSource)), "New SVN paths must copy with their parent directory.");
+            Check(Svn(Trunk, "status", "--xml", "--", "New Assets/Extra@Level.umap@").Contains("item=\"added\"")
+                && Svn(this.Root, "info", "--show-item", "revision", Url) == Before, "The SVN destination is scheduled for addition and the repository revision is unchanged.");
+            Svn(Trunk, "revert", "Level@A.umap@");
+            var BatchFiles = new[] { "One.umap", "Two.umap" }.Select(Name =>
+            {
+                var Folder = Directory.CreateDirectory(System.IO.Path.Combine(Branch, "New Batch")).FullName;
+                var PathName = System.IO.Path.Combine(Folder, Name);
+                File.WriteAllBytes(PathName, [0, 8, 255]);
+                return new PairedFileIntegration.Transfer(PathName, System.IO.Path.Combine(Trunk, "New Batch", Name));
+            }).Prepend(new(Source, Target)).ToArray();
+            var BatchPlan = Integration.PrepareAsync([BatchFiles[0],
+                new(System.IO.Path.Combine(Branch, "New Batch"), System.IO.Path.Combine(Trunk, "New Batch"), IsDirectory: true)]).GetAwaiter().GetResult();
+            using var BatchReceipt = BatchPlan.ApplyAsync(false, default).GetAwaiter().GetResult();
+            Check(BatchReceipt.Count == 3, "The SVN batch records a replacement and two additions.");
+            BatchReceipt.UndoAsync().GetAwaiter().GetResult();
+            Check(File.ReadAllBytes(Target)[1] == 5 && !Directory.Exists(System.IO.Path.Combine(Trunk, "New Batch"))
+                && Svn(Trunk, "status", "--xml", "--", "New Assets/Extra@Level.umap@").Contains("item=\"added\""),
+                "SVN batch undo restores the replacement, unschedules both additions and their parent, and preserves earlier additions.");
+        });
         this.Test("SVN watch paths use Windows separators so cached states refresh after edits", () =>
         {
             var Path = NewSvn("SvnCache");
@@ -453,6 +566,32 @@ internal sealed partial class RegressionRunner
             var Path = this.MakeDirectory("SvnParser"); var Snapshot = new VersionSnapshot(Path, "SVN", []);
             VersionControlService.ParseSvnStatus("<status><target path='.'><entry path='Property.txt'><wc-status item='normal' props='conflicted'/></entry><entry path='Tree'><wc-status item='normal' props='none' tree-conflicted='true'/></entry><entry path='External'><wc-status item='external' props='none'/></entry></target></status>", Snapshot);
             Snapshot.Aggregate(); State(Snapshot, "Property.txt", VersionState.Conflict); State(Snapshot, "Tree", VersionState.Conflict); State(Snapshot, "External", VersionState.Unknown);
+        });
+        this.Test("SVN missing NUL entries preserve their status and other file statuses", () =>
+        {
+            var Path = this.MakeDirectory("SvnReservedName");
+            var Inventory = new VersionSnapshot(Path, "SVN", []);
+            var Changes = new VersionSnapshot(Path, "SVN", []);
+            var AbsoluteNul = System.Security.SecurityElement.Escape(System.IO.Path.Combine(Path, @"Child\NUL"));
+            VersionControlService.ParseSvnStatus($"""
+                <status><target path=".">
+                  <entry path="{AbsoluteNul}"><wc-status item="missing" props="none"/></entry>
+                  <entry path="Clean.txt"><wc-status item="normal" props="none"/></entry>
+                </target></status>
+                """, Inventory);
+            VersionControlService.ParseSvnStatus("""
+                <status><target path=".">
+                  <entry path="Child\NUL"><wc-status item="missing" props="none"/></entry>
+                  <entry path="Changed.txt"><wc-status item="modified" props="none"/></entry>
+                </target></status>
+                """, Changes);
+            var Snapshot = VersionSnapshot.Combine([Inventory, Changes]);
+            State(Snapshot, @"Child\NUL", VersionState.Deleted);
+            State(Snapshot, "Child", VersionState.Deleted);
+            State(Snapshot, "Clean.txt", VersionState.Clean);
+            State(Snapshot, "Changed.txt", VersionState.Modified);
+            Throws<InvalidOperationException>(() => Snapshot.Set(@"..\NUL", VersionState.Deleted));
+            Throws<InvalidOperationException>(() => Snapshot.Set(@"\\.\NUL", VersionState.Deleted));
         });
     }
 

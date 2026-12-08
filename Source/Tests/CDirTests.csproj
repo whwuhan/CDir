@@ -20,7 +20,9 @@
     <Compile Include="../Models/SearchQuery.cs" Link="Models/SearchQuery.cs" />
     <Compile Include="../Models/AddressSegment.cs" Link="Models/AddressSegment.cs" />
     <Compile Include="../Models/VersionStatus.cs" Link="Models/VersionStatus.cs" />
+    <Compile Include="../Models/RepositoryPair.cs" Link="Models/RepositoryPair.cs" />
     <Compile Include="../Services/VersionControlService.cs" Link="Services/VersionControlService.cs" />
+    <Compile Include="../Services/PairedFileIntegration.cs" Link="Services/PairedFileIntegration.cs" />
     <Compile Include="../Services/SvnRecursiveQueries.cs" Link="Services/SvnRecursiveQueries.cs" />
     <Compile Include="../Services/FileSystemService.cs" Link="Services/FileSystemService.cs" />
     <Compile Include="../Services/FileNameComparer.cs" Link="Services/FileNameComparer.cs" />

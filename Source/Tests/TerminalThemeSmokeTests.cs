@@ -67,21 +67,27 @@ public partial class ExplorerTab
                 Check(Prompts(Snapshot()) <= PromptCount + 1,
                     "Zooming does not flood terminal history with repeated current-directory prompts");
                 Check(this.TerminalFontHint.IsVisible && this.TerminalFontHint.Text.Contains("Ctrl+wheel", StringComparison.OrdinalIgnoreCase)
-                    && this.TerminalFontHint.Text.Contains("Ctrl++") && this.TerminalFontHint.Text.Contains("Ctrl+-"),
-                    "The terminal footer displays fixed wheel and focused keyboard zoom tips");
+                    && this.TerminalFontHint.Text == LanguageService.Text("TerminalFontWheelHint"),
+                    "The default terminal footer displays its fixed wheel zoom");
             }
             finally { Session.ViewportResized -= Resized; }
             this.ChangeTerminalFontSize(13);
             FocusManager.SetFocusedElement(this, Surface);
-            Check(await this.HandleShortcutAsync(Key.OemPlus, ModifierKeys.Control, false, false) && Surface.FontSize == 14,
-                "Ctrl plus increases the focused terminal font immediately");
-            Check(await this.HandleShortcutAsync(Key.Add, ModifierKeys.Control, false, false) && Surface.FontSize == 15,
-                "The numeric keypad plus key also increases terminal font size");
-            Check(await this.HandleShortcutAsync(Key.OemPlus, ModifierKeys.Control | ModifierKeys.Shift, false, false) && Surface.FontSize == 16,
-                "Ctrl Shift plus supports keyboards that require Shift to type the plus symbol");
-            Check(await this.HandleShortcutAsync(Key.OemMinus, ModifierKeys.Control, false, false)
-                && await this.HandleShortcutAsync(Key.Subtract, ModifierKeys.Control, false, false) && Surface.FontSize == 14,
-                "Both main-keyboard and numeric-keypad minus decrease terminal font size");
+            bool PressUiZoom(Key Key)
+            {
+                var Input = new KeyEventArgs(new SmokeKeyboardDevice(ModifierKeys.Control), PresentationSource.FromVisual(Surface), 0, Key)
+                    { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+                Surface.RaiseEvent(Input);
+                return Input.Handled;
+            }
+            Check(PressUiZoom(Key.Add) && this.HostWindow.UiZoomPercent == 110 && Surface.FontSize == 13
+                && PressUiZoom(Key.Subtract) && this.HostWindow.UiZoomPercent == 100 && Surface.FontSize == 13,
+                "UI zoom keys work from the terminal without changing its font size setting");
+            Check(this.ChangeShortcut("TerminalFontIncrease", "F6") && this.ChangeShortcut("TerminalFontDecrease", "F8")
+                && await this.HandleShortcutAsync(Key.F6, ModifierKeys.None, false, false) && Surface.FontSize == 14
+                && await this.HandleShortcutAsync(Key.F8, ModifierKeys.None, false, false) && Surface.FontSize == 13,
+                "Custom terminal-only font shortcuts still work");
+            this.ChangeTerminalFontSize(14);
             Check(this.TerminalThemeMouseWheel(120, ModifierKeys.Control, true) && Surface.FontSize == 15
                 && this.TerminalThemeMouseWheel(-120, ModifierKeys.Control, true) && Surface.FontSize == 14,
                 "Ctrl wheel zooms in opposite directions while the pointer is inside the terminal");
@@ -98,7 +104,7 @@ public partial class ExplorerTab
             this.ChangeTerminalFontSize(14);
             FocusManager.SetFocusedElement(this, Surface);
             Check(this.ChangeShortcut("TerminalFontIncrease", "F7")
-                && !await this.HandleShortcutAsync(Key.OemPlus, ModifierKeys.Control, false, false)
+                && !await this.HandleShortcutAsync(Key.F6, ModifierKeys.None, false, false)
                 && await this.HandleShortcutAsync(Key.F7, ModifierKeys.None, false, false) && Surface.FontSize == 15,
                 "A rebound keyboard font shortcut replaces its previous binding");
             Check(!this.ChangeShortcut("TerminalFontIncrease", "Ctrl+F"), "Terminal font keys reject conflicts with existing actions");
@@ -111,7 +117,7 @@ public partial class ExplorerTab
             Check(await this.HandleShortcutAsync(Key.F7, ModifierKeys.None, false, false) && Surface.FontSize == 48,
                 "Zooming in at the maximum consumes the shortcut without exceeding the limit");
             this.ChangeTerminalFontSize(8);
-            Check(await this.HandleShortcutAsync(Key.OemMinus, ModifierKeys.Control, false, false) && Surface.FontSize == 8
+            Check(await this.HandleShortcutAsync(Key.F8, ModifierKeys.None, false, false) && Surface.FontSize == 8
                 && !this.ChangeTerminalFontSize(double.NaN) && !this.ChangeTerminalFontSize(49),
                 "Zooming out and invalid sizes preserve the supported font bounds");
             this.ChangeTerminalFontSize(15);

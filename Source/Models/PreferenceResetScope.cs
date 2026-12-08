@@ -6,5 +6,6 @@ internal enum PreferenceResetScope
     General,
     UI,
     TerminalTheme,
-    Shortcuts
+    Shortcuts,
+    RepositoryPairs
 }
