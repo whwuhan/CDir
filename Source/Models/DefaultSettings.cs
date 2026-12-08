@@ -14,6 +14,7 @@ internal sealed class DefaultSettings
     public required bool Use12HourClock { get; init; }
     public required bool ExitOnClose { get; init; }
     public required bool CopyOnDrop { get; init; }
+    public required bool StartOnLogin { get; init; }
     public required bool CalculateFolderSizes { get; init; }
     public required bool AutoFitColumnsOnNavigation { get; init; }
     public required bool ShowSidebarDriveUsage { get; init; }
@@ -21,6 +22,7 @@ internal sealed class DefaultSettings
     public required bool ShowBookmarkPaths { get; init; }
     public required IReadOnlyList<string> ColumnOrder { get; init; }
     public required IReadOnlyList<string> HiddenColumns { get; init; }
+    public required IReadOnlyList<string> EnabledColumns { get; init; }
     public required bool BoldAllFonts { get; init; }
     public required IReadOnlyDictionary<string, double> FontSizes { get; init; }
     public required int TitleBarFontRevision { get; init; }

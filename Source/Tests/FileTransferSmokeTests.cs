@@ -54,10 +54,12 @@ public partial class ExplorerTab
             SourcePage.MainPanelDeferredSelection = null;
             await this.NavigateAsync(Target, RecordHistory: false);
             await Settle();
-            Check(new AppSettings().CopyOnDrop && ReadSettings(SettingsFile).CopyOnDrop, "Fresh settings default to copying dropped files");
+            Check(new AppSettings().CopyOnDrop == DefaultSettings.Current.CopyOnDrop
+                && ReadSettings(SettingsFile).CopyOnDrop == DefaultSettings.Current.CopyOnDrop,
+                "Fresh settings use the bundled copy-on-drop preference");
             var Legacy = Path.Combine(Fixture, "Legacy.json");
             File.WriteAllText(Legacy, "{}");
-            Check(ReadSettings(Legacy).CopyOnDrop, "Existing settings without a drag mode default to copy");
+            Check(ReadSettings(Legacy).CopyOnDrop == DefaultSettings.Current.CopyOnDrop, "Existing settings without a drag mode use the bundled preference");
             File.WriteAllText(Legacy, "{\"CopyOnDrop\":true}");
             Check(ReadSettings(Legacy).CopyOnDrop, "An explicitly saved copy preference is preserved");
             File.WriteAllText(Legacy, "{\"CopyOnDrop\":false}");

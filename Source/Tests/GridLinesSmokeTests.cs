@@ -61,8 +61,9 @@ public partial class ExplorerTab
         }
         try
         {
-            Check(!new AppSettings().ShowGridLines && !JsonSerializer.Deserialize<AppSettings>("{\"ShowHidden\":true}")!.ShowGridLines,
-                "Fresh and older settings default to grid lines off");
+            Check(new AppSettings().ShowGridLines == DefaultSettings.Current.ShowGridLines
+                && JsonSerializer.Deserialize<AppSettings>("{\"ShowHidden\":true}")!.ShowGridLines == DefaultSettings.Current.ShowGridLines,
+                "Fresh and older settings use the bundled grid line preference");
             Check(!JsonSerializer.Deserialize<AppSettings>("{\"ShowGridLines\":false}")!.ShowGridLines,
                 "An explicitly disabled grid preference remains disabled");
             Check(JsonSerializer.Deserialize<AppSettings>("{\"ShowGridLines\":true}")!.ShowGridLines,

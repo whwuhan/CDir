@@ -366,7 +366,6 @@ internal sealed partial class PreferencesWindow : DialogWindow
         ColumnsHeading.SetResourceReference(TextBlock.FontWeightProperty, "UIHeadingFontWeight");
         ColumnsHeading.SetResourceReference(TextBlock.TextProperty, "TextVisibleColumns");
         UI.Children.Add(ColumnsHeading);
-        bool BasicDefaultColumn(string Key) => Key is "Name" or "Modified" or "TypeName" or "Size" or "FullPath" or "OriginalLocation" or "DateDeleted";
         var Checks = new Dictionary<string, CheckBox>(StringComparer.Ordinal);
         this.ColumnChecks = Checks;
         var UpdatingChecks = false;
@@ -501,9 +500,10 @@ internal sealed partial class PreferencesWindow : DialogWindow
             Layout.IsEnabled = false;
             try
             {
-                if ((Scope is PreferenceResetScope.All or PreferenceResetScope.General) && !OnStartOnLoginChanged(false)) return;
-                await OnRestoreDefaults(Scope);
                 var Defaults = DefaultSettings.Current;
+                if ((Scope is PreferenceResetScope.All or PreferenceResetScope.General)
+                    && !OnStartOnLoginChanged(Defaults.StartOnLogin)) return;
+                await OnRestoreDefaults(Scope);
                 if (Scope is PreferenceResetScope.All or PreferenceResetScope.General)
                 {
                     this.LanguagePicker.SelectedValue = Defaults.Language;
@@ -513,7 +513,7 @@ internal sealed partial class PreferencesWindow : DialogWindow
                     this.ExitOnCloseCheck.IsChecked = Defaults.ExitOnClose;
                     this.CopyOnDropCheck.IsChecked = Defaults.CopyOnDrop;
                     this.CalculateFolderSizesCheck.IsChecked = Defaults.CalculateFolderSizes;
-                    this.StartOnLoginCheck.IsChecked = false;
+                    this.StartOnLoginCheck.IsChecked = Defaults.StartOnLogin;
                 }
                 if (Scope is PreferenceResetScope.All or PreferenceResetScope.UI)
                 {
@@ -524,7 +524,7 @@ internal sealed partial class PreferencesWindow : DialogWindow
                     this.BoldAllFontsCheck.IsChecked = Defaults.BoldAllFonts;
                     this.GridLinesCheck.IsChecked = Defaults.ShowGridLines;
                     foreach (var Option in Fonts) Pickers[Option.Key].SelectedItem = Option.DefaultSize;
-                    foreach (var Check in Checks) Check.Value.IsChecked = !Defaults.HiddenColumns.Contains(Check.Key) && (BasicDefaultColumn(Check.Key));
+                    foreach (var Check in Checks) Check.Value.IsChecked = Defaults.EnabledColumns.Contains(Check.Key);
                     UpdateColumnChecks();
                 }
                 if (Scope is PreferenceResetScope.All or PreferenceResetScope.TerminalTheme)

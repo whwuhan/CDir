@@ -98,8 +98,8 @@ public partial class ExplorerTab
         {
             CheckHeaders("Startup renders the current folder tab with its caption and selection border");
             Check(Shell.TabBar.ActualHeight <= 28 && HeaderButton(this).ActualWidth < 110
-                && FindVisualChild<TextBlock>(HeaderButton(this))!.FontSize == 13,
-                "Default tabs use compact height and width with a separate 13-point font");
+                && FindVisualChild<TextBlock>(HeaderButton(this))!.FontSize == DefaultSettings.Current.FontSizes["Tabs"],
+                "Default tabs use compact height and width with their configured font");
             Check(Shell.TabBar.IsVisible && Shell.TabBar.TranslatePoint(new Point(), Shell).Y > Shell.FileMenuButton.TranslatePoint(new Point(), Shell).Y
                 && this.NavigationBar.TranslatePoint(new Point(), Shell).Y >= Shell.TabBar.TranslatePoint(new Point(0, Shell.TabBar.ActualHeight), Shell).Y,
                 "The tab strip sits below File and above the entire explorer workspace"

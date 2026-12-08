@@ -31,9 +31,10 @@ public partial class ExplorerTab
         var Language = LanguageService.CurrentLanguage;
         try
         {
-            Check(DefaultSettings.Current.TerminalFontSize == 15 && DefaultSettings.Current.TerminalBackgroundColor == "#1E1E1E"
-                && new AppSettings() is { TerminalFontSize: 15, TerminalBackgroundColor: "#1E1E1E" },
-                "New settings and restored defaults use the requested 15-point charcoal terminal theme");
+            var Defaults = DefaultSettings.Current;
+            Check(new AppSettings().TerminalFontSize == Defaults.TerminalFontSize && Surface.FontSize == Defaults.TerminalFontSize
+                && this.GetTerminalBackgroundColor() == Defaults.TerminalBackgroundColor,
+                "New settings and the opened terminal use the bundled theme");
             this.ChangeBoldAllFonts(true);
             using (var Glyphs = new VirtualTerminal.Rendering.GlyphCache())
             {
@@ -62,7 +63,7 @@ public partial class ExplorerTab
                 }
                 this.TerminalThemeMouseWheel(360, ModifierKeys.Control, true);
                 await Task.Delay(550);
-                Check(Resizes is > 0 and <= 2 && Surface.FontSize == 18,
+                Check(Resizes is > 0 and <= 2 && Surface.FontSize == Font + 3,
                     "A burst of wheel zoom applies only the final ConPTY grid instead of every intermediate size");
                 Check(Prompts(Snapshot()) <= PromptCount + 1,
                     "Zooming does not flood terminal history with repeated current-directory prompts");
@@ -120,13 +121,12 @@ public partial class ExplorerTab
             Check(await this.HandleShortcutAsync(Key.F8, ModifierKeys.None, false, false) && Surface.FontSize == 8
                 && !this.ChangeTerminalFontSize(double.NaN) && !this.ChangeTerminalFontSize(49),
                 "Zooming out and invalid sizes preserve the supported font bounds");
-            this.ChangeTerminalFontSize(15);
             this.ChangeTerminalFontSize(22);
-            Check(await this.HandleShortcutAsync(Key.D0, ModifierKeys.Control, false, false) && Surface.FontSize == 15
-                && this.TerminalFontStatusText.Text == LanguageService.Text("TerminalFontStatus", 15),
+            Check(await this.HandleShortcutAsync(Key.D0, ModifierKeys.Control, false, false) && Surface.FontSize == Defaults.TerminalFontSize
+                && this.TerminalFontStatusText.Text == LanguageService.Text("TerminalFontStatus", Defaults.TerminalFontSize),
                 "Ctrl zero restores the default terminal font and updates the information bar");
             this.ChangeTerminalFontSize(20);
-            Check(await this.HandleShortcutAsync(Key.NumPad0, ModifierKeys.Control, false, false) && Surface.FontSize == 15,
+            Check(await this.HandleShortcutAsync(Key.NumPad0, ModifierKeys.Control, false, false) && Surface.FontSize == Defaults.TerminalFontSize,
                 "Ctrl numeric keypad zero also restores the default font");
             Check(this.TerminalInfoBar.IsVisible && this.TerminalFontStatusText.TranslatePoint(new Point(), this.TerminalInfoBar).X
                 < this.TerminalBackgroundStatusText.TranslatePoint(new Point(), this.TerminalInfoBar).X,
@@ -221,7 +221,7 @@ public partial class ExplorerTab
                     && this.Settings.TerminalForegroundColor is null && Dialog.TerminalAutomaticForeground.IsChecked == true,
                     "Restore Default Settings resets the terminal and the open theme controls together");
                 await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.DataBind);
-                Check(((SolidColorBrush)this.TerminalHeader.Background).Color == Color.FromRgb(30, 30, 30) && Surface.FontSize == 15,
+                Check(((SolidColorBrush)this.TerminalHeader.Background).Color == Color.FromRgb(30, 30, 30) && Surface.FontSize == Defaults.TerminalFontSize,
                     "Restoring defaults applies the requested charcoal color to both the terminal body and header");
             });
         }

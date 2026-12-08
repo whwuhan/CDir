@@ -22,7 +22,7 @@ public partial class ExplorerTab
             Passed.Add(Name);
         }
         var SettingsFile = Path.Combine(AppMain.SmokeRoot!, "TabDrag.json");
-        File.WriteAllText(SettingsFile, JsonSerializer.Serialize(new AppSettings { LastPath = this.CurrentPath }));
+        File.WriteAllText(SettingsFile, JsonSerializer.Serialize(new AppSettings { LastPath = this.CurrentPath, SeparatePinnedTabs = false }));
         MainWindow? Probe = null;
         async Task Open()
         {

@@ -99,7 +99,7 @@
                   </DataTrigger></DataTemplate.Triggers>
               </DataTemplate>
   </Window.Resources>
-  <Grid>
+  <Grid x:Name="WindowSurface">
   <Border x:Name="WindowFrame" Background="{StaticResource SurfaceOuter}" BorderBrush="{StaticResource Line}" BorderThickness="1">
     <Grid x:Name="WindowContent">
       <Grid.RowDefinitions><RowDefinition Height="{DynamicResource UITitleRowHeight}" /><RowDefinition Height="{DynamicResource UIMenuRowHeight}" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>

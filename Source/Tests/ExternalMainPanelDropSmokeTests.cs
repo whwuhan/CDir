@@ -42,7 +42,9 @@ public partial class ExplorerTab
                 File.WriteAllText(FilePath, "External file");
                 Directory.CreateDirectory(Path.Combine(Folder, "Nested"));
                 File.WriteAllText(Path.Combine(Folder, "Nested", "Contents.txt"), "External folder");
-                await this.NavigateAsync(Target, RecordHistory: false);
+                if (!await this.NavigateAsync(Target, RecordHistory: false) && !SamePath(this.CurrentPath, Target))
+                    await this.NavigateAsync(Target, RecordHistory: false);
+                Check(SamePath(this.CurrentPath, Target), "The next drag fixture is open before routing its events");
                 this.ChangeCopyOnDrop(Copy);
                 await Settle();
                 UIElement Surface;

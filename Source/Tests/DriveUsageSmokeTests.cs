@@ -233,9 +233,9 @@ public partial class ExplorerTab
             // checks compare two independent sections at their explicit left edge.
             TreeViewer.ScrollToLeftEnd();
             FavoriteViewer.ScrollToLeftEnd();
-            Check(!new AppSettings().ShowSidebarDriveUsage
-                && !System.Text.Json.JsonSerializer.Deserialize<AppSettings>("{}")!.ShowSidebarDriveUsage,
-                "Fresh and older settings hide My Computer drive usage by default");
+            Check(new AppSettings().ShowSidebarDriveUsage == DefaultSettings.Current.ShowSidebarDriveUsage
+                && System.Text.Json.JsonSerializer.Deserialize<AppSettings>("{}")!.ShowSidebarDriveUsage == DefaultSettings.Current.ShowSidebarDriveUsage,
+                "Fresh and older settings use the bundled drive usage preference");
             this.ChangeShowSidebarDriveUsage(false);
             this.UpdateLayout();
             Check(Nodes.All(Node => !Element<Grid>(Node, "SidebarDriveUsage").IsVisible

@@ -103,6 +103,19 @@ public partial class AppMain : Application
         };
         WindowAppearance.Initialize();
         ScrollInteraction.Initialize();
+        if (!SmokeTest && ScreenshotPath is null && StartupWorkspace is null)
+        {
+            try
+            {
+                var Local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                StartupService.ApplyDefaultForNewProfile(Path.Combine(Local, "CDir", "Settings.json"),
+                    Path.Combine(Local, "DocReader", "Settings.json"), Path.Combine(Local, "ClearPath", "Settings.json"));
+            }
+            catch (Exception Error) when (Error is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+            {
+                Trace.TraceWarning("Could not apply the default sign-in preference: {0}", Error.Message);
+            }
+        }
         this.MainWindow = new MainWindow();
         if (SmokeTest)
         {

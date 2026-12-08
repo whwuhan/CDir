@@ -255,15 +255,16 @@ public partial class ExplorerTab
                 Check(Dialog.ShortcutEditors["Search"].Text == "F8" && Dialog.ShortcutEditors["NewFolder"].Text == "Ctrl+Shift+K" && !Dialog.ShortcutEditors.ContainsKey("Cut")
                     && !Dialog.ShortcutEditors.ContainsKey("Copy") && !Dialog.ShortcutEditors.ContainsKey("Paste"),
                     "Reopening Preferences retains changed bindings");
-                Dialog.CopyOnDropCheck.IsChecked = false;
+                Dialog.CopyOnDropCheck.IsChecked = !DefaultSettings.Current.CopyOnDrop;
                 await this.RestorePreferencesSmokeAsync(Dialog);
                 while (!Dialog.RestoreDefaultsButton.IsEnabled) await Task.Delay(20);
                 Check(this.Settings.Shortcuts is null && KeyboardShortcut.All.All(Item => this.ShortcutBindings[Item.Id] == Item.DefaultGesture)
                     && KeyboardShortcut.All.Where(Item => !Item.IsFixed).All(Item => Dialog.ShortcutEditors[Item.Id].Text
                         == (Item.DefaultGesture.Length > 0 ? Item.DefaultGesture : LanguageService.Text("ShortcutUnassigned")))
                     && Dialog.ShortcutEditors.Count == 26, "Restore Default Settings resets every shortcut and only refreshes customizable rows");
-                Check(Dialog.CopyOnDropCheck.IsChecked == true && this.Settings.CopyOnDrop,
-                    "Restore Default Settings turns drag-copy mode on");
+                Check(Dialog.CopyOnDropCheck.IsChecked == DefaultSettings.Current.CopyOnDrop
+                    && this.Settings.CopyOnDrop == DefaultSettings.Current.CopyOnDrop,
+                    "Restore Default Settings restores the bundled drag mode");
             });
         }
         finally

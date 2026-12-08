@@ -1,4 +1,5 @@
 using System.IO;
+using CDir.Models;
 using Microsoft.Win32;
 
 namespace CDir.Services;
@@ -9,6 +10,7 @@ internal static class StartupService
 {
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string TestParent = @"Software\CDir\StartupTests\";
+    private const string DefaultApplied = "StartupDefaultApplied";
     internal const string ValueName = "CDir";
     internal static string Command => '"' + Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "CDir.exe")) + '"';
 
@@ -32,6 +34,23 @@ internal static class StartupService
         using var Key = Registry.CurrentUser.OpenSubKey(RegistryPath);
         return string.Equals(Key?.GetValue(ValueName, null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string,
             Command, StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static void ApplyDefaultForNewProfile(string SettingsFile, params string[] LegacyFiles)
+    {
+        DurableJsonStore.CheckTestPath(SettingsFile);
+        foreach (var File in LegacyFiles) DurableJsonStore.CheckTestPath(File);
+        var WorkspaceFile = SettingsFile + ".workspace.json";
+        if (!DefaultSettings.Current.StartOnLogin || File.Exists(SettingsFile) || File.Exists(SettingsFile + ".bak")
+            || File.Exists(WorkspaceFile) || File.Exists(WorkspaceFile + ".bak")
+            || Directory.Exists(WorkspaceFile + ".sessions") || LegacyFiles.Any(File.Exists)) return;
+
+        using var Profile = Registry.CurrentUser.CreateSubKey(AppMain.SmokeTest ? RegistryPath : @"Software\CDir");
+        if (Profile.GetValue(DefaultApplied) is not null) return;
+        if (AppMain.SmokeTest) Profile.SetValue("TestOwner", AppMain.SmokeRoot!, RegistryValueKind.String);
+        using var Run = Registry.CurrentUser.OpenSubKey(RegistryPath);
+        if (Run?.GetValue(ValueName) is null) SetEnabled(true);
+        Profile.SetValue(DefaultApplied, 1, RegistryValueKind.DWord);
     }
 
     internal static void SetEnabled(bool Enabled)

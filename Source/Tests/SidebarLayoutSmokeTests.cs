@@ -132,8 +132,9 @@ public partial class ExplorerTab
             await Open(LegacyFile);
             Check(Math.Abs(Probe!.SidebarColumn.ActualWidth - DefaultSettings.Current.SidebarWidth) < 1 && !Probe.FavoritesSection.IsExpanded && !Probe.DirectoryTreeSection.IsExpanded,
                 "Older settings and invalid widths fall back safely without reopening collapsed sections");
-            Check(!Probe.Settings.ShowSidebarDriveUsage && !Probe.ShowSidebarDriveUsage,
-                "Legacy settings leave drive usage disabled by default");
+            Check(Probe.Settings.ShowSidebarDriveUsage == DefaultSettings.Current.ShowSidebarDriveUsage
+                && Probe.ShowSidebarDriveUsage == DefaultSettings.Current.ShowSidebarDriveUsage,
+                "Legacy settings use the bundled drive usage preference");
             Check(!Probe.Settings.ShowBookmarkPaths && !Probe.ShowBookmarkPaths,
                 "Legacy settings leave bookmark paths disabled by default");
             Probe.HostWindow.RequestExit();

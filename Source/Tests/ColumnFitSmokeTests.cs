@@ -142,7 +142,9 @@ public partial class ExplorerTab
             await A.NavigateAsync(Empty, RecordHistory: false); await Settle();
             Check(Math.Abs(Name.ActualWidth - 333) < 1, "Opening another folder preserves personal widths while automatic fitting is off");
             var Hidden = Probe.Tabs.Single(Page => !ReferenceEquals(Page, A));
+            Probe.SelectTab(Hidden);
             await Hidden.WaitUntilReadyAsync();
+            Probe.SelectTab(A);
             await Hidden.NavigateAsync(Folder, RecordHistory: false);
             var HiddenName = Column(Hidden, nameof(FileEntry.Name)); HiddenName.Width = 300;
             Hidden.SearchBox.Text = "File 000"; await Hidden.WaitForSearchSmokeAsync();

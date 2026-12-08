@@ -17,6 +17,7 @@ public partial class ExplorerTab
         var InitialBold = this.Settings.BoldAllFonts;
         var InitialFonts = this.Settings.FontSizes is null ? null : new Dictionary<string, double>(this.Settings.FontSizes);
         var InitialPath = this.CurrentPath;
+        var DefaultFonts = DefaultSettings.Current.FontSizes;
         var Fixture = Path.Combine(Path.GetTempPath(), "CDirFonts-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Fixture);
         File.WriteAllText(Path.Combine(Fixture, "Example.txt"), "Font preview");
@@ -67,11 +68,12 @@ public partial class ExplorerTab
                 var Container = (DependencyObject)this.HostWindow.TabHeaders.ItemContainerGenerator.ContainerFromIndex(0);
                 return Children<TextBlock>(Container).First(Text => Text.Text == this.TabTitle);
             }
-            Check(this.Settings.FontSizes!["Tabs"] == 13 && TabCaption().FontSize == 13,
-                "The new tab font defaults to 13 for legacy settings");
+            Check(this.Settings.FontSizes!["Tabs"] == DefaultFonts["Tabs"] && TabCaption().FontSize == DefaultFonts["Tabs"],
+                "Legacy settings use the bundled tab font size");
             await this.RunPreferencesSmokeChecksAsync(Passed, FontSizes: new Dictionary<string, double> { ["Tabs"] = 20 });
             await Settle();
-            Check(TabCaption().FontSize == 20 && this.HostWindow.FileMenuButton.FontSize == 13 && this.FileGrid.FontSize == 13,
+            Check(TabCaption().FontSize == 20 && this.HostWindow.FileMenuButton.FontSize == DefaultFonts["Menus"]
+                && this.FileGrid.FontSize == DefaultFonts["FileList"],
                 "Preferences UI changes the tab font independently of menu and file fonts");
             await this.RunPreferencesSmokeChecksAsync(Passed, FontSizes: new Dictionary<string, double> { ["Menus"] = 18 });
             await Settle();
@@ -90,7 +92,7 @@ public partial class ExplorerTab
                 "Explicit title font choices after the compact-title upgrade survive loading");
             File.WriteAllText(SettingsFile + ".bak", "{}");
             File.WriteAllText(SettingsFile, "null");
-            Check(ReadSettings(SettingsFile).FontSizes!["TitleBar"] == 13,
+            Check(ReadSettings(SettingsFile).FontSizes!["TitleBar"] == DefaultFonts["TitleBar"],
                 "A null primary settings file recovers compact defaults from its valid backup");
             Check(await this.NavigateAsync(Fixture), "Font fixture navigation");
             await Settle();
@@ -100,7 +102,8 @@ public partial class ExplorerTab
                  $"Default rows: actual={Row.ActualHeight}, requested={this.FileGrid.RowHeight}, min={Row.MinHeight}, font={Row.FontSize}");
             await this.RunPreferencesSmokeChecksAsync(Passed, FontSizes: new Dictionary<string, double> { ["FileList"] = 18 });
             await Settle();
-            Check(this.FileGrid.FontSize == 18 && this.AddressBox.FontSize == 13 && this.StatusText.FontSize == 13,
+            Check(this.FileGrid.FontSize == 18 && this.AddressBox.FontSize == DefaultFonts["Navigation"]
+                && this.StatusText.FontSize == DefaultFonts["StatusBar"],
                 "Changing the file-list font leaves other panels independent");
             var Choices = FontPanels.ToDictionary(Panel => Panel.Key, _ => 24.0);
             await this.RunPreferencesSmokeChecksAsync(Passed, FontSizes: Choices);
@@ -136,7 +139,7 @@ public partial class ExplorerTab
                 "Invalid font choices are rejected");
             this.Settings.FontSizes = new() { ["FileList"] = 999, ["Navigation"] = -1, ["Sidebar"] = double.NaN };
             this.ApplyUIFonts();
-            Check(this.FileGrid.FontSize == 24 && this.AddressBox.FontSize == 8 && this.Settings.FontSizes["Sidebar"] == 13,
+            Check(this.FileGrid.FontSize == 24 && this.AddressBox.FontSize == 8 && this.Settings.FontSizes["Sidebar"] == DefaultFonts["Sidebar"],
                 "Damaged saved font sizes are bounded or replaced by defaults");
             this.SearchBox.Text = "/file";
             await this.WaitForSearchSmokeAsync();

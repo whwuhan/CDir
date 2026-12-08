@@ -150,7 +150,6 @@ public partial class ExplorerTab
             var DoubleClickHistory = this.History.ToArray();
             var PanelEntries = this.FolderEntries;
             Click(ClickTarget, 1);
-            await Task.Delay(40);
             var FirstPress = this.SidebarClickTask;
             Click(ClickTarget, 2);
             await this.SidebarClickTask;
