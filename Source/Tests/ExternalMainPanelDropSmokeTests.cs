@@ -62,9 +62,10 @@ public partial class ExplorerTab
                 var Effect = Copy ? DragDropEffects.Copy : DragDropEffects.Move;
                 var Enter = Route(Surface, Data, DragDrop.PreviewDragEnterEvent);
                 var Over = Route(Surface, Data, DragDrop.PreviewDragOverEvent);
-                Check(Enter.Handled && Over.Handled && Enter.Effects == Effect && Over.Effects == Effect
-                    && this.FileDropHint.Text.Contains(Destination),
-                    "External mixed-selection drag previews the configured " + Effect + " destination on " + (IntoFolder ? "a folder row" : "empty panel space"));
+                var Preview = "External mixed-selection drag previews the configured " + Effect + " destination on " + (IntoFolder ? "a folder row" : "empty panel space");
+                var Previewed = Enter.Handled && Over.Handled && Enter.Effects == Effect && Over.Effects == Effect
+                    && this.FileDropHint.Text.Contains(Destination);
+                Check(Previewed, Previewed ? Preview : $"{Preview} (surface={Surface.GetType().Name}, enter={Enter.Handled}/{Enter.Effects}, over={Over.Handled}/{Over.Effects}, loading={this.Loading}, receiving={this.ReceivingFileDrop}, path={this.CurrentPath}, hint={this.FileDropHint.Text})");
                 var Drop = Route(Surface, Data, DragDrop.PreviewDropEvent);
                 Check(Drop.Handled && Drop.Effects == Effect && !this.OperationBusy
                     && File.ReadAllText(Path.Combine(Destination, Path.GetFileName(FilePath))) == "External file"

@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using System.IO;
 using System.Windows;
+using System.Windows.Threading;
 using CDir.Localization;
 using CDir.Models;
 using CDir.Services;
@@ -9,20 +11,68 @@ namespace CDir.UI;
 
 public partial class MainWindow
 {
+    private const int PairedFolderBlinkIntervalMs = 500;
+    private const int PairedFolderHighlightDurationMs = 2000;
+    private DispatcherTimer? PairedFolderHighlightTimer;
+    private ExplorerTab? HighlightedPairedTab;
+    private long PairedFolderHighlightStartedAt;
     internal PairedFileIntegration.UndoBatch? LastPairedIntegration { get; private set; }
 
     internal void RememberPairedIntegration(PairedFileIntegration.UndoBatch? Batch)
     {
-        this.LastPairedIntegration?.Dispose();
+        var Previous = this.LastPairedIntegration;
         this.LastPairedIntegration = Batch;
+        if (Previous is not null)
+        {
+            if (Batch is null) Previous.Dispose();
+            else _ = Task.Run(Previous.Dispose);
+        }
     }
 
+    internal void ShowPairedFolderHighlight(ExplorerTab Page)
+    {
+        if (this.WorkspaceClosed || !this.Tabs.Contains(Page) || !ReferenceEquals(this.PaneFor(Page).Presented, Page)) return;
+        this.HidePairedFolderHighlight();
+        if (this.PairedFolderHighlightTimer is null)
+        {
+            this.PairedFolderHighlightTimer = new(DispatcherPriority.Normal, this.Dispatcher);
+            this.PairedFolderHighlightTimer.Tick += this.UpdatePairedFolderHighlight;
+        }
+        this.HighlightedPairedTab = Page;
+        Page.PairedFolderHighlight.Opacity = 1;
+        Page.PairedFolderHighlight.Visibility = Visibility.Visible;
+        this.PairedFolderHighlightStartedAt = Stopwatch.GetTimestamp();
+        this.PairedFolderHighlightTimer.Interval = TimeSpan.FromMilliseconds(PairedFolderBlinkIntervalMs);
+        this.PairedFolderHighlightTimer.Start();
+    }
+
+    private void UpdatePairedFolderHighlight(object? Sender, EventArgs Args)
+    {
+        if (Sender is not DispatcherTimer Timer || this.HighlightedPairedTab is not { } Page) return;
+        var ElapsedMs = (long)Stopwatch.GetElapsedTime(this.PairedFolderHighlightStartedAt).TotalMilliseconds;
+        if (ElapsedMs >= PairedFolderHighlightDurationMs)
+        {
+            this.HidePairedFolderHighlight();
+            return;
+        }
+        var Phase = ElapsedMs / PairedFolderBlinkIntervalMs;
+        Page.PairedFolderHighlight.Opacity = Phase % 2 == 0 ? 1 : 0;
+        Timer.Interval = TimeSpan.FromMilliseconds(PairedFolderBlinkIntervalMs - ElapsedMs % PairedFolderBlinkIntervalMs);
+    }
+
+    private void HidePairedFolderHighlight()
+    {
+        this.PairedFolderHighlightTimer?.Stop();
+        if (this.HighlightedPairedTab is not { } Page) return;
+        Page.PairedFolderHighlight.Visibility = Visibility.Collapsed;
+        this.HighlightedPairedTab = null;
+    }
 }
 
 public partial class ExplorerTab
 {
     private sealed record PairedBatch(string Label, PairedFileIntegration.Transfer[] Files);
-    private sealed record PairedFolder(string Root, string Path);
+    private sealed record PairedFolder(string Root, string Path, string? FileToSelect = null);
 
     private bool ChangeRepositoryPairs(IReadOnlyList<RepositoryPair> Pairs)
     {
@@ -37,11 +87,13 @@ public partial class ExplorerTab
         return true;
     }
 
-    private PairedBatch[] GetPairedBatches(FileEntry[] Entries)
+    private PairedBatch[] GetPairedBatches(FileEntry[] Entries, bool UseCurrentDirectory = false)
     {
-        if (this.IsVirtualLocation || Entries.Length == 0) return [];
+        if (this.IsVirtualLocation || Entries.Length == 0 && !UseCurrentDirectory) return [];
         var Pairs = this.Settings.RepositoryPairs ?? [];
-        var Selection = Entries.DistinctBy(Entry => Entry.FullPath, StringComparer.OrdinalIgnoreCase).ToArray();
+        (string FullPath, bool IsDirectory)[] Selection = Entries.Length == 0 ? [(this.CurrentPath, true)]
+            : Entries.Select(Entry => (Entry.FullPath, Entry.IsDirectory))
+                .DistinctBy(Entry => Entry.FullPath, StringComparer.OrdinalIgnoreCase).ToArray();
         var Options = new List<PairedBatch>();
         foreach (var Pair in Pairs)
         {
@@ -74,7 +126,8 @@ public partial class ExplorerTab
             if (Batch.Label.Length == 0) continue;
             var Paths = Batch.Files.Select(File => File.IsDirectory ? File.Target : Path.GetDirectoryName(File.Target))
                 .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-            if (Paths is [string Folder]) Folders.Add(new(Batch.Label, Folder));
+            if (Paths is [string Folder]) Folders.Add(new(Batch.Label, Folder,
+                Batch.Files is [{ IsDirectory: false } File] ? File.Target : null));
         }
         return Folders.DistinctBy(Folder => Folder.Path, StringComparer.OrdinalIgnoreCase).ToArray();
     }
@@ -94,18 +147,26 @@ public partial class ExplorerTab
         var Page = Host.Panes.Select(Pane => Pane.Presented).FirstOrDefault(Tab => Tab is not null && Matches(Tab))
             ?? Host.Tabs.FirstOrDefault(Tab => Tab.IsTabPinned && Matches(Tab))
             ?? Host.Tabs.FirstOrDefault(Matches);
-        if (Page is null)
-        {
-            Host.AddTab(InitialPath: Folder.Path);
-            return;
-        }
-        Host.SelectTab(Page);
+        var NewTab = Page is null;
+        if (Page is null) Page = Host.AddTab(InitialPath: Folder.Path);
+        else Host.SelectTab(Page);
         try
         {
             if (!Page.IsInitialLayoutReady) await Page.WaitUntilReadyAsync();
-            if (!Page.WindowClosed && (!SamePath(Page.TabPath, Folder.Path)
-                || Page.NavigatingPath is { } Pending && !SamePath(Pending, Folder.Path)))
-                await Page.NavigateAsync(Folder.Path);
+            if (Page.WindowClosed) return;
+            var AtDestination = SamePath(Page.CurrentPath, Folder.Path)
+                && (Page.NavigatingPath is not { } Pending || SamePath(Pending, Folder.Path));
+            if (AtDestination || !NewTab && await Page.NavigateAsync(Folder.Path))
+            {
+                if (Folder.FileToSelect is { } File
+                    && Page.FolderEntries.FirstOrDefault(Entry => SamePath(Entry.FullPath, File)) is { } Counterpart)
+                {
+                    if (Page.CurrentSearch.IsActive && Page.View?.Contains(Counterpart) != true) Page.SearchBox.Clear();
+                    Page.SelectPath(File);
+                }
+                if (SamePath(Page.CurrentPath, Folder.Path))
+                    Host.ShowPairedFolderHighlight(Page);
+            }
         }
         catch (TimeoutException)
         {
@@ -116,7 +177,12 @@ public partial class ExplorerTab
     private async Task IntegratePairedFilesAsync(IReadOnlyList<PairedFileIntegration.Transfer> Files)
     {
         var Host = this.HostWindow;
-        if (Host.OperationsBlockExit) return;
+        if (Files.Count == 0 || Host.OperationsBlockExit) return;
+        if (new PairedIntegrationConfirmDialog(Host, Files).ShowDialog() != true)
+        {
+            this.ShowNotice(LanguageService.Text("OperationCancelled"));
+            return;
+        }
         var Integration = new PairedFileIntegration(AppMain.SmokeTest ? AppMain.SmokeRoot : null);
         PairedFileIntegration.BatchPlan? Plan = null;
         PairedFileIntegration.ConflictException? Unsafe = null;
@@ -157,7 +223,7 @@ public partial class ExplorerTab
         else
         {
             Host.RememberPairedIntegration(Batch);
-            this.RefreshPairedDestinations(Batch.Targets);
+            this.RefreshPairedDestinations(Batch);
         }
     }
 
@@ -178,16 +244,18 @@ public partial class ExplorerTab
                     MessageBoxButton.OK, MessageBoxImage.Warning);
         }
         if (!Success) return;
-        this.RefreshPairedDestinations(Batch.Targets);
+        this.RefreshPairedDestinations(Batch);
         if (ReferenceEquals(Batch, this.HostWindow.LastPairedIntegration)) this.HostWindow.RememberPairedIntegration(null);
     }
 
-    private void RefreshPairedDestinations(IReadOnlyList<string> Destinations)
+    private void RefreshPairedDestinations(PairedFileIntegration.UndoBatch Batch)
     {
+        var Folders = Batch.Targets.Select(Path.GetDirectoryName).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         foreach (var Tab in this.HostWindow.Tabs.ToArray())
         {
-            foreach (var Destination in Destinations) Tab.InvalidateVersionStatuses(Destination);
-            if (Destinations.Any(PathName => SamePath(Path.GetDirectoryName(PathName)!, Tab.CurrentPath))) Tab.ScheduleRefresh();
+            foreach (var Root in Batch.RepositoryRoots) Tab.InvalidateVersionStatuses(Root);
+            if (Tab.CurrentPath.Length > 0 && !Tab.IsVirtualLocation && Folders.Any(Folder => RepositoryPair.Within(Tab.CurrentPath, Folder)))
+                Tab.ScheduleRefresh();
         }
     }
 }

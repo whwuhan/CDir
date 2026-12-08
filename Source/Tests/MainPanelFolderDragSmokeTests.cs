@@ -192,9 +192,10 @@ public partial class ExplorerTab
                 && this.SidebarCategoryDropHighlight.Visibility == Visibility.Collapsed,
                 "Dropping multiple folders onto an empty category appends shortcuts and clears the highlight");
             await Settle();
-            Check(this.UpdateSidebarDragFeedback(Data, HeaderPoint(Work)) == DragDropEffects.None
-                && !this.CompleteSidebarDrop(Data, HeaderPoint(Work)) && Work.Folders.Count == 2,
-                "Repeated drops do not duplicate folders already in the target category");
+            Check(this.UpdateSidebarDragFeedback(Data, HeaderPoint(Work)) == DragDropEffects.Link
+                && this.CompleteSidebarDrop(Data, HeaderPoint(Work))
+                && Work.Folders.Select(Folder => Folder.FullPath).SequenceEqual(Paths.Take(2).Concat(Paths.Take(2))),
+                "Repeating a drop appends both folder shortcuts in the same order");
             Check(this.CompleteSidebarDrop(Data, HeaderPoint(Archive)), "A collapsed category accepts main-panel folder drops on its header");
             await Settle();
             Check(Archive.Folders.Count == 2 && Archive.IsExpanded && this.SidebarSectionElement(Archive)!.IsExpanded,
@@ -207,9 +208,10 @@ public partial class ExplorerTab
             this.ActiveMainPanelFolderDrag = Payload;
             var List = FindVisualChild<ItemsControl>(this.SidebarSectionElement(Work)!)!;
             var BodyPoint = List.TranslatePoint(new Point(8, 8), this.SidebarPanel);
+            string[] ExpectedWork = [Paths[0], Paths[1], Paths[0], Paths[1], Paths[0], Paths[2]];
             Check(this.UpdateSidebarDragFeedback(Data, BodyPoint) == DragDropEffects.Link && this.CompleteSidebarDrop(Data, BodyPoint)
-                && Work.Folders.Select(Folder => Folder.FullPath).SequenceEqual(Paths),
-                "Category content accepts drops and appends only new folders while preserving existing order");
+                && Work.Folders.Select(Folder => Folder.FullPath).SequenceEqual(ExpectedWork),
+                "Category content accepts drops and appends both existing and new folder paths");
             this.UpdateSidebarDragFeedback(Data, HeaderPoint(Archive));
             this.ActiveMainPanelFolderDrag = null;
             this.ClearSidebarDropFeedback();
@@ -239,7 +241,7 @@ public partial class ExplorerTab
             Check(this.SaveSettings(SettingsFile), "Drag-added category shortcuts save to owned settings");
             var Saved = ReadSettings(SettingsFile);
             this.RestoreSidebarCategories(Saved.CustomCategories, Saved.SidebarOrder);
-            Check(this.CustomCategories[0].Folders.Select(Folder => Folder.FullPath).SequenceEqual(Paths)
+            Check(this.CustomCategories[0].Folders.Select(Folder => Folder.FullPath).SequenceEqual(ExpectedWork)
                 && this.CustomCategories[1].Folders.Count == 2 && this.CustomCategories[^1].Folders.Count == 2,
                 "Restart restoration retains drag-added folders and their category order");
         }

@@ -1,4 +1,6 @@
 {
+  "PairConfirmTitle": "쌍 통합 확인",
+  "PairConfirmDetail": "목록의 파일과 폴더를 짝 대상에 통합할까요?",
   "PairNoFolderChanges": "통합할 폴더 변경 사항이 없습니다.",
   "PairOpenFolder": "짝 폴더 열기",
   "PairOpenFolderAt": "짝 폴더 {0} 열기",

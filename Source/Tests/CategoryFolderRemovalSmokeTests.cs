@@ -85,7 +85,7 @@ public partial class ExplorerTab
 
             foreach (var Point in OutsidePoints)
             {
-                this.AddFoldersToCategory(Work, [Entry]);
+                if (Work.Folders.Count == 0) this.AddFoldersToCategory(Work, [Entry]);
                 Folder = Work.Folders.Single();
                 Payload = new CategoryFolderDragPayload(this, Work, Folder);
                 this.ActiveCategoryFolderDrag = Payload;

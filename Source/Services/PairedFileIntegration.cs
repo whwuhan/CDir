@@ -36,9 +36,11 @@ internal sealed class PairedFileIntegration(string? TestRoot = null)
 
     internal sealed record BatchPlan(IReadOnlyList<Transfer> Conflicts, Func<bool, CancellationToken, Task<UndoBatch>> ApplyAsync);
 
-    internal sealed class UndoBatch(IReadOnlyList<string> Targets, Func<CancellationToken, Task> Undo, Action Cleanup) : IDisposable
+    internal sealed class UndoBatch(IReadOnlyList<string> Targets, IReadOnlyList<string> RepositoryRoots,
+        Func<CancellationToken, Task> Undo, Action Cleanup) : IDisposable
     {
         internal IReadOnlyList<string> Targets { get; } = Targets;
+        internal IReadOnlyList<string> RepositoryRoots { get; } = RepositoryRoots;
         internal int Count => this.Targets.Count;
         internal Task UndoAsync(CancellationToken Token = default) => Undo(Token);
         public void Dispose() => Cleanup();
@@ -115,8 +117,18 @@ internal sealed class PairedFileIntegration(string? TestRoot = null)
             || TestRoot is not null && (!RepositoryPair.Within(TestRoot, File.Source) || !RepositoryPair.Within(TestRoot, File.Target)))
             throw Conflict(File.Target);
         VerifyPath(File.Source);
-        VerifyPath(File.Target);
-        if (Directory.Exists(File.Target)) throw Conflict(File.Target);
+        try
+        {
+            VerifyPath(File.Target);
+            if (Directory.Exists(File.Target)) throw Conflict(File.Target);
+        }
+        catch (ConflictException) when (FromFolder)
+        {
+            // A recursive integration does not touch ignored source files, even
+            // when their counterpart would otherwise be an obstruction.
+            if ((await this.ReadStatesAsync(File.Source, Cancellation).ConfigureAwait(false)).All(IsIgnored)) return null;
+            throw;
+        }
         var Source = FileStamp.Read(File.Source);
         var Target = FileStamp.Read(File.Target);
         if (!Source.Exists) throw new FileNotFoundException(null, File.Source);
@@ -170,12 +182,13 @@ internal sealed class PairedFileIntegration(string? TestRoot = null)
         {
             // Recheck the whole selection before modifying any path.
             foreach (var Plan in Plans) await this.CheckPreparedAsync(Plan, Cancellation).ConfigureAwait(false);
-            if (Plans.All(Plan => Plan.SameContents)) return new([], _ => Task.CompletedTask, () => { });
+            if (Plans.All(Plan => Plan.SameContents)) return new([], [], _ => Task.CompletedTask, () => { });
             Scratch = Directory.CreateTempSubdirectory("CDirPairedUndo-");
             foreach (var Plan in Plans.Where(Plan => !Plan.SameContents))
                 await this.CopyFileAsync(Plan, Scratch.FullName, Applied, Cancellation).ConfigureAwait(false);
             var Owned = Scratch.FullName;
             return new(Applied.Select(File => File.Plan.File.Target).ToArray(),
+                Applied.Select(File => File.Plan.To.Checkout.Root).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
                 Token => this.UndoBatchAsync(Applied, Owned, Token), () => CleanScratch(Owned));
         }
         catch
@@ -229,8 +242,12 @@ internal sealed class PairedFileIntegration(string? TestRoot = null)
                 if (System.IO.File.Exists(Next)) throw Conflict(Target);
                 CreatedDirectories.Add(Next);
             }
+            VerifyPath(Folder);
             Directory.CreateDirectory(Folder);
-            await this.CheckPreparedAsync(Plan, Cancellation).ConfigureAwait(false);
+            VerifyPath(Folder);
+            // The native states were checked for the full batch and are checked
+            // again after staging, immediately before changing the destination.
+            VerifyPath(Source);
             await using (var Input = new FileStream(Source, FileMode.Open, FileAccess.Read, FileShare.Read, 128 * 1024, FileOptions.Asynchronous))
             await using (var Output = new FileStream(Temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 128 * 1024, FileOptions.Asynchronous))
             {

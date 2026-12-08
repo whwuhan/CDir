@@ -123,7 +123,7 @@ public partial class ExplorerTab
 
     private bool AddDroppedFolders(FileEntry[] Folders, Point Position)
     {
-        if (this.Loading || this.WindowClosed || this.FolderAdditionDropTarget(Folders, Position) is not { } Category
+        if (this.Loading || this.WindowClosed || this.MainPanelDropCategory(Position) is not { } Category
             || !this.AddFoldersToCategory(Category, Folders)) return false;
         if (this.SidebarSectionElement(Category) is { } Section) Section.IsExpanded = true;
         // A category shortcut drop does not browse the source or reveal its ancestors.

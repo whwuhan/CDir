@@ -948,5 +948,8 @@
           </Grid>
         </DockPanel>
       </Border>
+      <Border x:Name="PairedFolderHighlight" Grid.RowSpan="3" Panel.ZIndex="30"
+              BorderBrush="{StaticResource TreeSelected}" BorderThickness="3" SnapsToDevicePixels="True"
+              Visibility="Collapsed" IsHitTestVisible="False" />
   </Grid>
 </UserControl>

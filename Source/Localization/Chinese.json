@@ -1,4 +1,6 @@
 {
+  "PairConfirmTitle": "确认配对合入",
+  "PairConfirmDetail": "确定将下列文件和文件夹合入对应的配对目录吗？",
   "PairNoFolderChanges": "没有可合入的文件夹改动。",
   "PairOpenFolder": "打开配对文件夹",
   "PairOpenFolderAt": "打开配对文件夹 {0}",

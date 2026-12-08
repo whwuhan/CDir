@@ -25,14 +25,22 @@ public sealed class SidebarCategory : INotifyPropertyChanged
     public SidebarCategory Clone()
     {
         var Copy = new SidebarCategory { Id = this.Id, Name = this.Name.Trim(), IsExpanded = this.IsExpanded };
-        var Paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var Ids = new HashSet<string>(StringComparer.Ordinal);
         foreach (var Folder in this.Folders ?? [])
         {
             try
             {
                 if (Folder is null || string.IsNullOrWhiteSpace(Folder.FullPath) || !Path.IsPathFullyQualified(Folder.FullPath)) continue;
                 var FullPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Folder.FullPath));
-                if (Paths.Add(FullPath)) Copy.Folders.Add(new CategoryFolder { FullPath = FullPath });
+                // Older settings only stored paths. The category and saved order give
+                // those shortcuts the same identity when opened by different tabs.
+                var Id = string.IsNullOrWhiteSpace(Folder.Id) ? $"legacy:{this.Id}:{Copy.Folders.Count}" : Folder.Id;
+                if (!Ids.Add(Id))
+                {
+                    Id = Guid.NewGuid().ToString("N");
+                    Ids.Add(Id);
+                }
+                Copy.Folders.Add(new CategoryFolder { Id = Id, FullPath = FullPath });
             }
             catch (Exception Error) when (Error is ArgumentException or NotSupportedException or IOException) { }
         }

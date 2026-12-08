@@ -23,19 +23,20 @@ public partial class ExplorerTab
 
     private FileEntry[] FileContextEntries(DependencyObject? Source)
     {
-        if (!this.IsDetailsView)
-        {
-            if (this.FileItemContainer(Source)?.DataContext is not FileEntry Tile) return [];
-            var Selected = this.SelectedEntries();
-            return Selected.Contains(Tile) ? Selected : [Tile];
-        }
+        if (this.FileContextEntry(Source) is not { } Entry) return [];
+        var Selection = this.SelectedEntries();
+        return Selection.Contains(Entry) ? Selection : [Entry];
+    }
+
+    private FileEntry? FileContextEntry(DependencyObject? Source)
+    {
+        if (!this.IsDetailsView) return this.FileItemContainer(Source)?.DataContext as FileEntry;
         // The unused area beyond the actual cells is folder background even
         // when WPF stretches a DataGridRow across it.
         if (FindAncestor<DataGridCell>(Source) is null
             || FindAncestor<DataGridRow>(Source) is not { Item: FileEntry Entry } Row
-            || !ReferenceEquals(ItemsControl.ItemsControlFromItemContainer(Row), this.FileGrid)) return [];
-        var Selection = this.SelectedEntries();
-        return Selection.Contains(Entry) ? Selection : [Entry];
+            || !ReferenceEquals(ItemsControl.ItemsControlFromItemContainer(Row), this.FileGrid)) return null;
+        return Entry;
     }
 
     private FileEntry[] TakeFileContextEntries(bool Keyboard, DependencyObject? MouseSource)
@@ -51,10 +52,14 @@ public partial class ExplorerTab
         E.Handled = true;
         if (this.IsComputer || this.ShellMenuOpen || this.Loading || this.CurrentPath.Length == 0 || this.WindowClosed) return;
         this.ShellMenuOpen = true;
+        var OwnsMenuGuard = true;
         try
         {
-            var Entries = this.TakeFileContextEntries(E.CursorLeft < 0 || E.CursorTop < 0,
-                this.ActiveFileControl.InputHitTest(Mouse.GetPosition(this.ActiveFileControl)) as DependencyObject);
+            var MenuNavigation = this.NavigationVersion;
+            var InvokedByKeyboard = E.CursorLeft < 0 || E.CursorTop < 0;
+            var Hit = this.ActiveFileControl.InputHitTest(Mouse.GetPosition(this.ActiveFileControl)) as DependencyObject;
+            var Entries = this.TakeFileContextEntries(InvokedByKeyboard, Hit);
+            var ContextEntry = InvokedByKeyboard ? this.FileGrid.CurrentItem as FileEntry : this.FileContextEntry(Hit);
             var Paths = Entries.Select(Entry => Entry.FullPath).ToArray();
             var Source = HwndSource.FromHwnd(new WindowInteropHelper(this.HostWindow).Handle);
             if (Source is null) return;
@@ -70,8 +75,10 @@ public partial class ExplorerTab
                 ViewSettings: new(this.Settings.FileView, this.SortProperty, this.SortDirection == ListSortDirection.Descending, this.FileGroupProperty, this.FileGroupDescending, !this.IsComputer, this.CanPasteBackground(),
                     this.ExplorerGroupColumns()));
             if (History is not null) Menu.AddHistoryCommands(await History);
-            var PairedBatches = this.GetPairedBatches(Entries);
-            var PairedFolders = GetPairedFolders(PairedBatches);
+            if (this.WindowClosed || this.Loading || MenuNavigation != this.NavigationVersion) return;
+            var PairedBatches = this.GetPairedBatches(Entries, UseCurrentDirectory: true);
+            var PairedFolders = GetPairedFolders(ContextEntry is { IsDirectory: false } && Entries.Length > 1 && Entries.Contains(ContextEntry)
+                ? this.GetPairedBatches([ContextEntry]) : PairedBatches);
             var UndoBatch = PairedBatches.Length > 0 && !this.HostWindow.OperationsBlockExit ? this.HostWindow.LastPairedIntegration : null;
             var PairedCommands = Menu.AddPairedFileCommands(PairedBatches.Select(Batch => Batch.Label).ToArray(),
                 PairedFolders.Select(Folder => Folder.Path).ToArray(), CanUndo: UndoBatch is not null);
@@ -79,6 +86,9 @@ public partial class ExplorerTab
             if (Id == 0) this.FocusMainFilePanel();
             if (PairedCommands.TryGetValue(Id, out var PairedCommand))
             {
+                Menu.Dispose();
+                this.ShellMenuOpen = false;
+                OwnsMenuGuard = false;
                 switch (PairedCommand.Action)
                 {
                     case ShellContextMenu.PairedAction.OpenFolder: await this.OpenPairedFolderAsync(PairedFolders[PairedCommand.Index]); break;
@@ -93,7 +103,7 @@ public partial class ExplorerTab
         {
             this.ShowNotice(LanguageService.Text("ShellMenuError", FriendlyError(Error)), true);
         }
-        finally { this.ShellMenuOpen = false; }
+        finally { if (OwnsMenuGuard) this.ShellMenuOpen = false; }
     }
     private async Task ExecuteShellCommandAsync(ShellContextMenu Menu, uint Id)
     {

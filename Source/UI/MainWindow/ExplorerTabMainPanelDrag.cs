@@ -160,12 +160,6 @@ public partial class ExplorerTab
         return null;
     }
 
-    private SidebarCategory? FolderAdditionDropTarget(FileEntry[] Folders, Point Position)
-    {
-        var Category = this.MainPanelDropCategory(Position);
-        return Category is not null && Folders.Any(Entry => !Category.Folders.Any(Folder => SamePath(Folder.FullPath, Entry.FullPath))) ? Category : null;
-    }
-
     private void ShowMainPanelDropHighlight(SidebarCategory Category)
     {
         var Section = this.SidebarSectionElement(Category)!;

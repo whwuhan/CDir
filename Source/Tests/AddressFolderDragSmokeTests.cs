@@ -51,9 +51,11 @@ public partial class ExplorerTab
             Check(this.UpdateSidebarDragFeedback(Data, Position) == DragDropEffects.Link && this.CompleteSidebarDrop(Data, Position)
                 && SamePath(Category.Folders.Single().FullPath, Current),
                 "Dropping the address folder onto a category adds the current directory as a shortcut");
-            Check(this.UpdateSidebarDragFeedback(Data, Position) == DragDropEffects.None
-                && !this.CompleteSidebarDrop(Data, Position) && Category.Folders.Count == 1,
-                "Repeated address folder drops do not duplicate category entries");
+            Check(this.UpdateSidebarDragFeedback(Data, Position) == DragDropEffects.Link
+                && this.CompleteSidebarDrop(Data, Position) && Category.Folders.Count == 2,
+                "Repeated address folder drops add separate category entries");
+            var CurrentPayload = Payload;
+            var CurrentDrag = Data;
             this.ActiveSidebarFolderAddDrag = null;
             var Segment = this.AddressBreadcrumbs.Items.Cast<AddressSegment>().Single(Item => SamePath(Item.FullPath, Fixture));
             var Breadcrumb = FindVisualChild<Button>(this.AddressBreadcrumbs.ItemContainerGenerator.ContainerFromItem(Segment))!;
@@ -67,11 +69,16 @@ public partial class ExplorerTab
             this.AddressFolderDragActive = true;
             Breadcrumb.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Check(this.AddressNavigationDelay is null && this.CompleteSidebarDrop(Data, Position)
-                && Category.Folders.Select(Folder => Folder.FullPath).SequenceEqual(new[] { Current, Fixture }),
+                && Category.Folders.Select(Folder => Folder.FullPath).SequenceEqual(new[] { Current, Current, Fixture }),
                 "An address ancestor drag adds its folder and suppresses the breadcrumb click navigation");
             this.AddressFolderDragActive = false;
+            this.ActiveSidebarFolderAddDrag = CurrentPayload;
+            Check(this.UpdateSidebarDragFeedback(CurrentDrag, Position) == DragDropEffects.Link
+                && this.CompleteSidebarDrop(CurrentDrag, Position) && SamePath(Category.Folders[^1].FullPath, Current)
+                && Category.Folders.Count == 4,
+                "A category with the parent directory still accepts another shortcut to its child");
             this.ActiveSidebarFolderAddDrag = null;
-            Check(!this.CompleteSidebarDrop(Data, Position) && Category.Folders.Count == 2,
+            Check(!this.CompleteSidebarDrop(Data, Position) && Category.Folders.Count == 4,
                 "A cancelled or finished address drag cannot add another shortcut");
             Check(!this.PrepareAddressFolderDrag(this.AddressGoButton, 1, new Point())
                 && !this.PrepareAddressFolderDrag(this.AddressBox, 1, new Point())
@@ -90,8 +97,8 @@ public partial class ExplorerTab
             Check(this.SaveSettings(SettingsFile), "Address category shortcuts save to owned settings");
             var Saved = ReadSettings(SettingsFile);
             this.RestoreSidebarCategories(Saved.CustomCategories, Saved.SidebarOrder);
-            Check(this.CustomCategories.Single().Folders.Select(Folder => Folder.FullPath).SequenceEqual(new[] { Current, Fixture }),
-                "Address folder and ancestor shortcuts survive settings restoration");
+            Check(this.CustomCategories.Single().Folders.Select(Folder => Folder.FullPath).SequenceEqual(new[] { Current, Current, Fixture, Current }),
+                "Repeated address folder and ancestor shortcuts survive settings restoration");
         }
         finally
         {

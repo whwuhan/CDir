@@ -190,11 +190,10 @@ public partial class ExplorerTab
                 continue;
             }
             Category.Name = Incoming.Name;
-            var Folders = Category.Folders.GroupBy(Folder => Folder.FullPath, StringComparer.OrdinalIgnoreCase)
-                .ToDictionary(Group => Group.Key, Group => Group.First(), StringComparer.OrdinalIgnoreCase);
+            var Folders = Category.Folders.ToDictionary(Folder => Folder.Id, StringComparer.Ordinal);
             var Desired = Incoming.Folders.Select(Folder =>
             {
-                if (Folders.TryGetValue(Folder.FullPath, out var Kept)) return Kept;
+                if (Folders.TryGetValue(Folder.Id, out var Kept)) return Kept;
                 Added.Add(Folder.Node);
                 return Folder;
             }).ToArray();
