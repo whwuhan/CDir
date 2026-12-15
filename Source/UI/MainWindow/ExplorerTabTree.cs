@@ -234,7 +234,8 @@ public partial class ExplorerTab
     private void FolderTreeContextOpened(object Sender, RoutedEventArgs E)
     {
         if (Sender is not ContextMenu Menu) return;
-        if (TreeMenuFolder(Menu.DataContext) is not { IsPlaceholder: false }) { Menu.IsOpen = false; return; }
+        if (TreeMenuFolder(Menu.DataContext) is not { IsPlaceholder: false } Node) { Menu.IsOpen = false; return; }
+        this.AddMarkRow(Menu, Node.FullPath);
         UpdateMenuHeaders(Menu);
         foreach (var Item in Menu.Items.OfType<MenuItem>())
             if (Item.Tag is "NewFolder") Item.IsEnabled = !this.WindowClosed && !this.Loading;

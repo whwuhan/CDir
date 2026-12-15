@@ -113,9 +113,10 @@ internal sealed partial class ShellContextMenu : IDisposable
     {
         this.CheckAlive();
         if (!ReferenceEquals(Source, this.MessageSource)) throw new InvalidOperationException("The Shell menu must use its original owner.");
+        this.PrepareMarkLayer(ScreenPosition);
         Source.AddHook(this.MenuMessage);
         try { return TrackPopupMenuEx(this.MenuHandle, 0x100 | 0x2, (int)ScreenPosition.X, (int)ScreenPosition.Y, this.Owner, IntPtr.Zero); }
-        finally { Source.RemoveHook(this.MenuMessage); }
+        finally { Source.RemoveHook(this.MenuMessage); this.CloseMarkLayer(); }
     }
 
     internal string? DescribeCommand(uint Id)
@@ -167,10 +168,12 @@ internal sealed partial class ShellContextMenu : IDisposable
             Operation = (IFileOperation)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("3AD05575-8857-4850-9277-11B85BDB8E09"), true)!)!;
             Marshal.ThrowExceptionForHR(Operation.SetOwnerWindow(Owner));
             Marshal.ThrowExceptionForHR(Operation.SetOperationFlags(TransferOperationFlags(SuppressPrompts, Paths.Length > 1, !AppMain.SmokeTest)));
+            var Moved = PathMarks.PrepareMove(Paths);
             Marshal.ThrowExceptionForHR(Operation.RenameItems(Items, NewName));
             var Result = Operation.PerformOperations();
             Marshal.ThrowExceptionForHR(Operation.GetAnyOperationsAborted(out var Aborted));
             CompleteShellOperation(Result, Aborted);
+            if (Paths.Length == 1) Moved(Paths[0], Path.Combine(Path.GetDirectoryName(Paths[0])!, NewName));
         }
         finally
         {
@@ -219,6 +222,9 @@ internal sealed partial class ShellContextMenu : IDisposable
 
     private IntPtr MenuMessage(IntPtr Window, int Message, IntPtr WParam, IntPtr LParam, ref bool Handled)
     {
+        // The first draw may use an off-screen buffer before Windows positions the popup.
+        if (Message == 0x121 && WParam == 2) this.RefreshMarkBounds(LParam); // WM_ENTERIDLE, MSGF_MENU
+        if (Message == 0x11f && LParam == MenuHandle) this.RefreshMarkBounds(IntPtr.Zero); // WM_MENUSELECT
         if (Message is not (0x117 or 0x125 or 0x120 or 0x2b or 0x2c)) return IntPtr.Zero;
         if (Message is 0x2b or 0x2c && (LParam == IntPtr.Zero || Marshal.ReadInt32(LParam) != 1)) return IntPtr.Zero;
         if (this.NativeMenu is IContextMenu3 Menu3)
@@ -266,6 +272,7 @@ internal sealed partial class ShellContextMenu : IDisposable
 
     public void Dispose()
     {
+        this.CloseMarkLayer();
         this.MessageSource = null;
         if (this.MenuHandle != IntPtr.Zero) { DestroyMenu(this.MenuHandle); this.MenuHandle = IntPtr.Zero; }
         if (this.NativeMenu is not null) { Marshal.ReleaseComObject(this.NativeMenu); this.NativeMenu = null; }

@@ -17,6 +17,7 @@ public partial class ExplorerTab
         var InitialPath = this.CurrentPath;
         var InitialFavorites = this.FavoritesSection.IsExpanded;
         var InitialTree = this.DirectoryTreeSection.IsExpanded;
+        var InitialSidebarWidth = this.SidebarColumn.Width;
         var InitialLanguage = LanguageService.CurrentLanguage;
         ContextMenu? ActiveMenu = null;
         var MenuStayOpen = new Dictionary<ContextMenu, bool>();
@@ -106,7 +107,51 @@ public partial class ExplorerTab
             var SelectionStates = new List<bool>();
             ClickTarget.PropertyChanged += (_, E) => { if (E.PropertyName == nameof(FolderNode.IsSelected)) SelectionStates.Add(ClickTarget.IsSelected); };
             var TreeScroll = FindVisualChild<ScrollViewer>(this.FolderTree)!;
+            this.SidebarColumn.Width = new GridLength(260);
+            Services.PathMarks.Toggle([Target], 0);
+            var Mark = FindVisualChild<CDir.Controls.PathMark>(ClickItem)!;
+            var Viewport = (ScrollContentPresenter)this.SidebarScroll.Template.FindName("PART_ScrollContentPresenter", this.SidebarScroll)!;
+            var MarkDeadline = DateTime.UtcNow.AddSeconds(5);
+            while (Mark.RenderTransform is not TranslateTransform && DateTime.UtcNow < MarkDeadline)
+            {
+                await Task.Delay(20);
+                await Settle();
+            }
+            bool MarkAtVisibleEdge() =>
+                Math.Abs(Mark.TranslatePoint(new Point(Mark.ActualWidth, 0), Viewport).X - (Viewport.ActualWidth - 2)) < .5;
+            Check(TreeScroll.ExtentWidth > TreeScroll.ViewportWidth + 24 && MarkAtVisibleEdge()
+                && Mark.RenderTransform is TranslateTransform { X: < -10 },
+                "A marked My Computer folder stays visible at the edge of a narrow sidebar with overflowing names");
             TreeScroll.ScrollToHorizontalOffset(24);
+            await Settle();
+            Check(MarkAtVisibleEdge(), "A sidebar mark stays fixed when the tree scrolls horizontally");
+            var OriginalVerticalOffset = this.SidebarScroll.VerticalOffset;
+            var RowY = Mark.TranslatePoint(new Point(0, Mark.ActualHeight / 2), Viewport).Y;
+            this.SidebarScroll.ScrollToVerticalOffset(OriginalVerticalOffset + RowY - Viewport.ActualHeight / 2);
+            await Settle();
+            var MarkCenter = Mark.TranslatePoint(new Point(Mark.ActualWidth / 2, Mark.ActualHeight / 2), Viewport);
+            var ViewportBitmap = new RenderTargetBitmap((int)Math.Ceiling(Viewport.ActualWidth),
+                (int)Math.Ceiling(Viewport.ActualHeight), 96, 96, PixelFormats.Pbgra32);
+            ViewportBitmap.Render(Viewport);
+            var MarkPixel = new byte[4];
+            Check(new Rect(Viewport.RenderSize).Contains(MarkCenter),
+                $"The marked folder row is inside the narrow viewport ({MarkCenter}, {Viewport.RenderSize})");
+            ViewportBitmap.CopyPixels(new Int32Rect((int)MarkCenter.X, (int)MarkCenter.Y, 1, 1), MarkPixel, 4, 0);
+            var MarkColor = Services.PathMarks.Palette[0].Color;
+            Check(MarkPixel.SequenceEqual(new[] { MarkColor.B, MarkColor.G, MarkColor.R, MarkColor.A }),
+                "The narrow sidebar renders the mark color in the visible right-hand gutter");
+            if (AppMain.ScreenshotPath is { } Output)
+            {
+                var Encoder = new PngBitmapEncoder();
+                Encoder.Frames.Add(BitmapFrame.Create(ViewportBitmap));
+                using var ImageFile = File.Create(Path.Combine(Path.GetDirectoryName(Output)!, "NarrowSidebarMark.png"));
+                Encoder.Save(ImageFile);
+            }
+            var SavedOffset = TreeScroll.HorizontalOffset;
+            this.SidebarColumn.Width = InitialSidebarWidth;
+            this.SidebarScroll.ScrollToVerticalOffset(OriginalVerticalOffset);
+            await Settle();
+            TreeScroll.ScrollToHorizontalOffset(SavedOffset);
             await Settle();
             var HorizontalBefore = TreeScroll.HorizontalOffset;
             var VerticalBefore = this.SidebarScroll.VerticalOffset;
@@ -291,8 +336,8 @@ public partial class ExplorerTab
                 }
                 Check(ActiveMenu.IsOpen && ActiveMenu.IsVisible && ReferenceEquals(ActiveMenu.DataContext, Node)
                     && ActiveMenu.Items.OfType<MenuItem>().Select(Action => Action.Tag?.ToString())
-                        .SequenceEqual(new[] { "ExpandAllSubfolders", "CollapseAllSubfolders", "NewFolder" })
-                    && ActiveMenu.Items[2] is Separator,
+                        .SequenceEqual(new[] { null, "ExpandAllSubfolders", "CollapseAllSubfolders", "NewFolder" })
+                    && ActiveMenu.Items[3] is Separator,
                     $"Drive or folder menu targets the clicked node and separates New Folder below collapse (open={ActiveMenu.IsOpen}, visible={ActiveMenu.IsVisible}, target={ActiveMenu.DataContext is FolderNode TargetNode && ReferenceEquals(TargetNode, Node)})");
                 return ActiveMenu;
             }
@@ -316,7 +361,7 @@ public partial class ExplorerTab
             {
                 this.ChangeLanguage(Language.Code, Persist: false);
                 RootMenu = await OpenFolderMenu(this.Roots[0]);
-                Check(RootMenu.Items.OfType<MenuItem>().All(Action => Action.Header?.ToString() == LanguageService.Text((string)Action.Tag)),
+                Check(RootMenu.Items.OfType<MenuItem>().Skip(1).All(Action => Action.Header?.ToString() == LanguageService.Text((string)Action.Tag)),
                     Language.Code + " drive menu labels are localized");
             }
             this.ChangeLanguage(InitialLanguage, Persist: false);
@@ -413,6 +458,8 @@ public partial class ExplorerTab
             await this.NavigateAsync(InitialPath, RecordHistory: false);
             this.FavoritesSection.IsExpanded = InitialFavorites;
             this.DirectoryTreeSection.IsExpanded = InitialTree;
+            this.SidebarColumn.Width = InitialSidebarWidth;
+            if (Services.PathMarks.Get(Target) == 0) Services.PathMarks.Toggle([Target], 0);
             if (!AppMain.IsInsideSmokeScope(Fixture) || !File.Exists(Marker) || File.ReadAllText(Marker) != FixtureId
                 || (File.GetAttributes(Fixture) & FileAttributes.ReparsePoint) != 0)
                 throw new InvalidOperationException("Refusing cleanup outside the owned tree-navigation fixture.");

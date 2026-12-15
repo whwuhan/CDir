@@ -12,8 +12,9 @@ public partial class MainWindow
     private string? WorkspacePath;
     private SessionWorkspaceStore? SessionStore;
     private bool SessionIsEnding;
-    private InstanceWorkspaceService? InstanceService;
-    private bool TrackInstances;
+    private readonly bool TrackInstances;
+    private bool TabWindowDragActive;
+    internal WorkspaceState[] RestoredOtherWindows { get; private set; } = [];
     private DateTimeOffset LastActivatedUtc = DateTimeOffset.UtcNow;
     internal bool MultiInstanceDetected;
     private bool? SaveOnExit;
@@ -23,13 +24,44 @@ public partial class MainWindow
     internal int WorkspaceWriteCount { get; private set; }
     internal int WorkspaceCaptureCount { get; private set; }
 
+    internal static MainWindow[] UserWindows() => Application.Current.Windows.OfType<MainWindow>()
+        .Where(Window => Window.TrackInstances && !Window.WorkspaceClosed)
+        .OrderByDescending(Window => Window.LastActivatedUtc).ToArray();
+
+    internal static WorkspaceState? CaptureUserWindows(bool PeerRequest = false)
+    {
+        var Windows = UserWindows();
+        if (PeerRequest) foreach (var Window in Windows) Window.MultiInstanceDetected = true;
+        return CaptureWindowGroup(Windows);
+    }
+
+    internal static WorkspaceState? CaptureWindowGroup(IEnumerable<MainWindow> Windows)
+    {
+        var States = Windows.Select(Window => Window.CaptureWorkspace()).ToArray();
+        if (States.Length == 0 || States.Any(State => State is null)) return null;
+        var Primary = States[0]!;
+        if (States.Length > 1) Primary.OtherWindows = States.Skip(1).Select(State => State!).ToList();
+        return Primary;
+    }
+
+    private WorkspaceState? CapturePersistentWorkspace() => this.TrackInstances ? CaptureUserWindows() : this.CaptureWorkspace();
+
+    private void StartDetachedWindowPersistence()
+    {
+        this.MultiInstanceDetected = UserWindows().Any(Window => Window.MultiInstanceDetected);
+        this.InitializeWorkspace(null, Restore: true, InitialWorkspace: null, LiveTab: true);
+        this.EnsureTrayIcon();
+        this.StartWorkspaceTimer();
+    }
+
     private static string NormalizeSharedState(string Json, bool Workspace)
     {
         object Value;
         if (Workspace)
         {
             var State = JsonSerializer.Deserialize<WorkspaceState>(Json) ?? throw new JsonException();
-            State.LastActivatedUtc = default; // Activation is coordination metadata, not a layout edit.
+            State.LastActivatedUtc = default;
+            foreach (var Window in State.OtherWindows ?? []) Window.LastActivatedUtc = default;
             Value = State;
         }
         else Value = JsonSerializer.Deserialize<AppSettings>(Json) ?? throw new JsonException();
@@ -72,8 +104,9 @@ public partial class MainWindow
 
     internal void RecordSharedWrite(string Path, string Json)
     {
-        if (this.SharedStateBaselines.ContainsKey(Path))
-            this.SharedStateBaselines[Path] = Json;
+        var Windows = this.TrackInstances ? UserWindows() : [this];
+        foreach (var Window in Windows)
+            if (Window.SharedStateBaselines.ContainsKey(Path)) Window.SharedStateBaselines[Path] = Json;
     }
 
     private bool HasSharedStateConflict()
@@ -81,7 +114,7 @@ public partial class MainWindow
         var Pending = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         if (this.SharedSettingsPath is { } SettingsPath && this.ActiveTab is { } Tab)
             Pending[SettingsPath] = NormalizeSharedState(JsonSerializer.Serialize(Tab.CaptureSaveSettings()), Workspace: false);
-        if (this.WorkspacePath is { } Path && this.CaptureWorkspace() is { } State)
+        if (this.WorkspacePath is { } Path && this.CapturePersistentWorkspace() is { } State)
             Pending[Path] = NormalizeSharedState(JsonSerializer.Serialize(State), Workspace: true);
         return Pending.Any(Item => this.SharedStateBaselines.TryGetValue(Item.Key, out var Baseline)
             && this.NormalizeSharedStateSnapshot(Item.Key, ReadSharedStateSnapshot(Item.Key)) is { } Disk
@@ -108,6 +141,7 @@ public partial class MainWindow
     {
         get
         {
+            if (this.TabWindowDragActive) return false;
             if (this.SaveOnExit is { } Save) return Save;
             if (this.TrackInstances && !this.MultiInstanceDetected && InstanceWorkspaceService.Peers().Length > 0)
                 this.MultiInstanceDetected = true;
@@ -144,7 +178,7 @@ public partial class MainWindow
 
     internal WorkspaceState? CaptureWorkspace()
     {
-        if (this.ClosingTabBatch || this.RestoringWorkspace || this.WorkspaceClosed || this.Tabs.Count == 0 || this.Tabs.Any(Tab => !Tab.CanCaptureWorkspaceTab)
+        if (this.TabWindowDragActive || this.ClosingTabBatch || this.RestoringWorkspace || this.WorkspaceClosed || this.Tabs.Count == 0 || this.Tabs.Any(Tab => !Tab.CanCaptureWorkspaceTab)
             || this.Panes.Any(Pane => Pane.Selected is null || !ReferenceEquals(Pane.Selected.Parent, Pane.TabPages))) return null;
         this.WorkspaceCaptureCount++;
         var Bounds = this.CapturePersistenceBounds();
@@ -194,7 +228,7 @@ public partial class MainWindow
         finally { Reads.Remove(Path); }
     }
 
-    private WorkspaceState? InitializeWorkspace(string? SettingsFile, bool Restore, WorkspaceState? InitialWorkspace)
+    private WorkspaceState? InitializeWorkspace(string? SettingsFile, bool Restore, WorkspaceState? InitialWorkspace, bool LiveTab = false)
     {
         this.SharedSettingsPath = SettingsFile ?? (AppMain.SmokeTest ? null
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CDir", "Settings.json"));
@@ -204,11 +238,17 @@ public partial class MainWindow
         this.SessionStore = new SessionWorkspaceStore(this.WorkspacePath);
         // Keep the opening snapshots for exit conflict checks. Canonicalize only when comparing.
         this.SharedStateBaselines[this.WorkspacePath] = ReadSharedStateSnapshot(this.WorkspacePath);
+        if (LiveTab) return null;
         this.RestoringWorkspace = true;
         if (!AppMain.SmokeTest && AppMain.StartupPath is not null) return null;
         var Saved = InitialWorkspace ?? (SettingsFile is null ? AppMain.StartupWorkspace : null)
             ?? this.SessionStore.ReadLatest() ?? DurableJsonStore.Read<WorkspaceState>(this.WorkspacePath);
-        return Saved is { Version: 1, Tabs.Count: > 0 } && Saved.Tabs.All(Tab => Tab is not null && Tab.Settings is not null) ? Saved : null;
+        static bool Valid(WorkspaceState? State) => State is { Version: 1, Tabs.Count: > 0 }
+            && State.Tabs.All(Tab => Tab is not null && Tab.Settings is not null);
+        if (!Valid(Saved)) return null;
+        if (this.TrackInstances && InitialWorkspace is null && Saved!.OtherWindows is { } Others)
+            this.RestoredOtherWindows = Others.Where(Valid).ToArray();
+        return Saved;
     }
 
     private async Task RestoreWorkspaceAsync(WorkspaceState? Saved)
@@ -316,29 +356,32 @@ public partial class MainWindow
             // A durable save can wait on disk. Give the restored layout and input a turn first.
             if (!this.WorkspaceClosed) await Dispatcher.Yield(DispatcherPriority.Background);
             this.RestoringWorkspace = false;
-            if (this.WorkspacePath is not null && !this.WorkspaceClosed)
-            {
-                this.WorkspaceTimer = new DispatcherTimer(DispatcherPriority.Background, this.Dispatcher) { Interval = TimeSpan.FromSeconds(1) };
-                this.WorkspaceTimer.Tick += (_, _) => this.PersistWorkspaceNow(FromTimer: true);
-                this.WorkspaceTimer.Start();
-                this.PersistWorkspaceNow();
-            }
+            this.StartWorkspaceTimer();
+            this.PersistWorkspaceNow();
         }
     }
 
+    private void StartWorkspaceTimer()
+    {
+        if (this.WorkspacePath is null || this.WorkspaceClosed || this.WorkspaceTimer is not null) return;
+        this.WorkspaceTimer = new DispatcherTimer(DispatcherPriority.Background, this.Dispatcher) { Interval = TimeSpan.FromSeconds(1) };
+        this.WorkspaceTimer.Tick += (_, _) => this.PersistWorkspaceNow(FromTimer: true);
+        this.WorkspaceTimer.Start();
+    }
     internal bool PersistWorkspaceNow(bool FromTimer = false)
     {
-        if (this.SessionIsEnding || this.ClosingTabBatch || this.WorkspacePath is null || this.RestoringWorkspace || this.WorkspaceClosed
+        if (this.TabWindowDragActive || this.SessionIsEnding || this.ClosingTabBatch || this.WorkspacePath is null || this.RestoringWorkspace || this.WorkspaceClosed
             || this.Tabs.Count == 0 || this.Tabs.Any(Tab => !Tab.CanCaptureWorkspaceTab)) return false;
+        if (FromTimer && this.TrackInstances && !ReferenceEquals(UserWindows().FirstOrDefault(), this)) return false;
         try
         {
             var CanPersist = FromTimer ? this.CanPersistSharedStateFromTimer() : this.CanPersistSharedState;
             if (!CanPersist)
             {
-                if (this.SaveOnExit is null && this.CaptureWorkspace() is { } PrivateState) this.SessionStore?.Save(PrivateState);
+                if (this.SaveOnExit is null && this.CapturePersistentWorkspace() is { } PrivateState) this.SessionStore?.Save(PrivateState);
                 return false;
             }
-            var State = this.CaptureWorkspace();
+            var State = this.CapturePersistentWorkspace();
             if (State is null) return false;
             var Json = JsonSerializer.Serialize(State);
             var Hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(Json)));
@@ -356,11 +399,12 @@ public partial class MainWindow
 
     internal bool PersistSessionEndingWorkspace()
     {
+        if (this.TabWindowDragActive) return false;
         // Do not enter tray, busy-operation or conflict UI during Windows shutdown.
         this.SessionIsEnding = true;
         this.SaveOnExit = false;
         this.WorkspaceTimer?.Stop();
-        try { return this.CaptureWorkspace() is { } State && this.SessionStore?.Save(State) == true; }
+        try { return this.CapturePersistentWorkspace() is { } State && this.SessionStore?.Save(State) == true; }
         catch (Exception Error) when (Error is IOException or UnauthorizedAccessException or System.Security.SecurityException or InvalidOperationException) { return false; }
     }
 }

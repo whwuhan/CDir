@@ -20,7 +20,8 @@ internal sealed partial class ShellContextMenu
         var Items = new List<(IShellItem Item, string? Path, string Name)>();
         uint Cookie = 0;
         var Advised = false;
-        var Sink = new ShellTransferProgressSink(Cancellation, (_, _, _) => { }, (Total, Completed) => Progress?.Invoke("TransferringFiles", Total, Completed));
+        Action<IntPtr, IntPtr, int>? Track = null;
+        var Sink = new ShellTransferProgressSink(Cancellation, (Source, Created, Result) => Track?.Invoke(Source, Created, Result), (Total, Completed) => Progress?.Invoke("TransferringFiles", Total, Completed));
         void Audit(string Status, string? Error = null)
         {
             try { History?.Audit(Move ? "Move" : "Copy", Items.Select(Item => Item.Path ?? Item.Name).ToArray(), Status, Error); }
@@ -68,6 +69,7 @@ internal sealed partial class ShellContextMenu
                         throw new IOException(LanguageService.Text("ServiceTargetConflict", DisplayName));
                 }
             }
+            if (Move) Track = TrackMarkMoves(Items.Select(I => I.Path).OfType<string>());
             Audit("Started");
             Marshal.ThrowExceptionForHR(SHCreateItemFromParsingName(Target, IntPtr.Zero, ref InterfaceId, out TargetFolder));
             Operation = (IFileOperation)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("3AD05575-8857-4850-9277-11B85BDB8E09"), true)!)!;

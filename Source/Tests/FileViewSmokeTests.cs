@@ -52,6 +52,7 @@ public partial class ExplorerTab
             Check(Modes.Length == 8 && Menu.Items.IndexOf(Modes[^1]) < Menu.Items.IndexOf(Menu.Items.OfType<MenuItem>().Single(Item => Equals(Item.Tag, "ShowHidden"))),
                 "The compact dropdown offers all eight Windows view choices above Show Hidden Items");
             Capture("FileViews-Menu");
+            PathMarks.Toggle([Folder, Path.Combine(Root, "Document 000.txt")], 0);
             foreach (var Mode in Enum.GetValues<FileViewMode>())
             {
                 AppMain.RecordSmokeProgress("File view: switching to " + Mode);
@@ -79,6 +80,18 @@ public partial class ExplorerTab
                 Menu.IsOpen = false;
                 await Task.Delay(250);
                 Capture("FileView-" + Mode);
+                if (Mode is FileViewMode.MediumIcons or FileViewMode.LargeIcons or FileViewMode.ExtraLargeIcons)
+                {
+                    var Tile = (FrameworkElement)this.FileTiles.ItemContainerGenerator.ContainerFromIndex(0);
+                    var Mark = FindVisualChild<PathMark>(Tile)!;
+                    var Label = FindVisualChild<TextBlock>(Tile)!;
+                    var Center = Mark.TranslatePoint(new Point(Mark.ActualWidth / 2, Mark.ActualHeight / 2), Tile);
+                    Check(Mark.IsVisible && Center.Y > Label.TranslatePoint(new Point(0, Label.ActualHeight), Tile).Y
+                        && Center.Y + Mark.ActualHeight / 2 <= Tile.ActualHeight + 1
+                        && Math.Abs(Center.X - Tile.ActualWidth / 2) <= 1,
+                        $"{Mode} centers the mark below the file name inside the tile (center={Center}, tile={Tile.RenderSize}, label={Label.TranslatePoint(new Point(0, Label.ActualHeight), Tile)})");
+                }
+
                 this.ClearFileSelection(); this.SelectPath(Folder);
                 var Container = (ListBoxItem)this.FileTiles.ItemContainerGenerator.ContainerFromItem(this.FileTiles.Items[0]);
                 Check(Container is not null && this.FileContextEntries(Container).Length == 1 && this.FileContextEntries(Container)[0].FullPath == Folder

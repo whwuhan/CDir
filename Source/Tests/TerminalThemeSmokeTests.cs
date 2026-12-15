@@ -74,11 +74,11 @@ public partial class ExplorerTab
             finally { Session.ViewportResized -= Resized; }
             this.ChangeTerminalFontSize(13);
             FocusManager.SetFocusedElement(this, Surface);
-            bool PressUiZoom(Key Key)
+            bool PressUiZoom(Key Key, UIElement? Target = null)
             {
                 var Input = new KeyEventArgs(new SmokeKeyboardDevice(ModifierKeys.Control), PresentationSource.FromVisual(Surface), 0, Key)
                     { RoutedEvent = Keyboard.PreviewKeyDownEvent };
-                Surface.RaiseEvent(Input);
+                (Target ?? Surface).RaiseEvent(Input);
                 return Input.Handled;
             }
             Check(PressUiZoom(Key.Add) && this.HostWindow.UiZoomPercent == 110 && Surface.FontSize == 13
@@ -122,12 +122,18 @@ public partial class ExplorerTab
                 && !this.ChangeTerminalFontSize(double.NaN) && !this.ChangeTerminalFontSize(49),
                 "Zooming out and invalid sizes preserve the supported font bounds");
             this.ChangeTerminalFontSize(22);
-            Check(await this.HandleShortcutAsync(Key.D0, ModifierKeys.Control, false, false) && Surface.FontSize == Defaults.TerminalFontSize
+            Check(PressUiZoom(Key.Add) && PressUiZoom(Key.D0) && this.HostWindow.UiZoomPercent == 110
+                && Surface.FontSize == Defaults.TerminalFontSize
                 && this.TerminalFontStatusText.Text == LanguageService.Text("TerminalFontStatus", Defaults.TerminalFontSize),
-                "Ctrl zero restores the default terminal font and updates the information bar");
+                "Ctrl zero in the terminal resets only its font and updates the information bar");
             this.ChangeTerminalFontSize(20);
-            Check(await this.HandleShortcutAsync(Key.NumPad0, ModifierKeys.Control, false, false) && Surface.FontSize == Defaults.TerminalFontSize,
-                "Ctrl numeric keypad zero also restores the default font");
+            Check(PressUiZoom(Key.NumPad0) && Surface.FontSize == Defaults.TerminalFontSize
+                && this.HostWindow.UiZoomPercent == 110, "Keypad zero in the terminal preserves interface zoom");
+            this.ChangeTerminalFontSize(19);
+            FocusManager.SetFocusedElement(this, this.SearchBox);
+            Check(PressUiZoom(Key.D0, this.SearchBox) && this.HostWindow.UiZoomPercent == 100 && Surface.FontSize == 19,
+                "Ctrl zero outside the visible terminal resets only interface zoom");
+            this.ChangeTerminalFontSize(Defaults.TerminalFontSize);
             Check(this.TerminalInfoBar.IsVisible && this.TerminalFontStatusText.TranslatePoint(new Point(), this.TerminalInfoBar).X
                 < this.TerminalBackgroundStatusText.TranslatePoint(new Point(), this.TerminalInfoBar).X,
                 "The terminal bottom information bar shows font size before background color");

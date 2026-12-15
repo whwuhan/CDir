@@ -128,6 +128,11 @@ public partial class ExplorerTab
                 && Press(Page.SearchBox, Key.Subtract) && Probe.UiZoomPercent == 110
                 && Press(Page.SearchBox, Key.OemMinus) && Probe.UiZoomPercent == 100,
                 "The keyboard and numeric keypad zoom the UI in both directions in ten-point steps");
+            Check(Press(Page.SearchBox, Key.Add) && Press(Page.SearchBox, Key.D0)
+                && Probe.UiZoomPercent == 100 && Bubble.Child is TextBlock { Text: "100%" }
+                && Press(Page.SearchBox, Key.Subtract) && Press(Page.SearchBox, Key.NumPad0)
+                && Probe.UiZoomPercent == 100 && Probe.UiZoomTransform.ScaleX == 1 && Probe.UiZoomTransform.ScaleY == 1,
+                "Ctrl zero and keypad zero restore the entire interface to 100 percent with feedback");
             Check(!Press(Page.SearchBox, Key.OemPlus, ModifierKeys.Alt) && Probe.UiZoomPercent == 100,
                 "Other modifier combinations do not zoom the UI");
             for (var Index = 0; Index < 10; Index++) Press(Page.SearchBox, Key.Add);
@@ -201,7 +206,7 @@ public partial class ExplorerTab
             var Pixels = Page.Settings.FileViewIconSize;
             Check(Pixels == 53 && Page.FileTiles.Resources["FileViewIconPixels"] is int ActualPixels && ActualPixels == Pixels
                 && FindVisualChild<FileTilePanel>(Page.FileTiles)!.CellWidth == Pixels + 48,
-                "Intermediate native icon sizes update both the thumbnail request and actual cell geometry");
+                $"Intermediate native icon sizes update both the thumbnail request and actual cell geometry (size={Pixels}, resource={Page.FileTiles.Resources["FileViewIconPixels"]}, width={FindVisualChild<FileTilePanel>(Page.FileTiles)?.CellWidth})");
             await Task.Delay(350); await Settle();
             Check(JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(Configuration))!.FileViewIconSize == Pixels,
                 "Wheel gestures persist their exact icon size after the short write debounce");

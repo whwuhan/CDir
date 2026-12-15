@@ -30,6 +30,8 @@ public partial class ExplorerTab
             SelectedPaths = [SettingsFile], Search = "Old saved search" }] };
         var Started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var Release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var WatcherStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var ReleaseWatcher = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var Probe = new MainWindow(SettingsFile, RestoreWorkspace: true, InitialWorkspace: State)
             { Owner = this.HostWindow, ShowActivated = false, ShowInTaskbar = false };
         var Page = Probe.ActiveTab!;
@@ -45,11 +47,21 @@ public partial class ExplorerTab
             Started.TrySetResult(!Page.Dispatcher.CheckAccess());
             await Release.Task;
         };
+        Page.BeforeFolderWatcherForTests = async Path =>
+        {
+            if (!SamePath(Path, Root)) return;
+            WatcherStarted.TrySetResult(!Page.Dispatcher.CheckAccess());
+            await ReleaseWatcher.Task;
+        };
         try
         {
             Check(Page.Opacity == 1 && Page.IsHitTestVisible && !Page.IsInitialContentReady,
                 "The first page accepts address and menu input before its directory read finishes");
             Probe.Show();
+            Check(await WatcherStarted.Task.WaitAsync(TimeSpan.FromSeconds(15))
+                && Page.IsInitialContentReady && Page.IsHitTestVisible && !Page.Loading && !Probe.WorkspaceRestored.IsCompleted,
+                "The first file list is usable while native directory watcher setup runs away from the UI dispatcher");
+            ReleaseWatcher.TrySetResult();
             Check(await Started.Task.WaitAsync(TimeSpan.FromSeconds(15)),
                 "Automatic font measurement runs away from the UI dispatcher");
             Check(StartupBindings == 1, "The first directory binds the file grid once before automatic column fitting");
@@ -66,7 +78,7 @@ public partial class ExplorerTab
             Page.FileGrid.SelectedItem = Page.Entries.Single(Entry => Entry.FullPath == Next);
             Page.BeforeColumnMeasurementForTests = null;
             await Page.OpenSelectedAsync().WaitAsync(TimeSpan.FromSeconds(15));
-            Check(Page.CurrentPath == Next && !Page.Loading,
+            Check(Page.CurrentPath == Next && !Page.Loading && Page.Watcher?.Path == Next,
                 "Opening a selected directory supersedes startup without waiting for the old width worker");
             Page.SearchBox.Text = "Current";
             await Page.SearchTask;
@@ -84,11 +96,27 @@ public partial class ExplorerTab
                 typeof(Window).GetMethod(Method, BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(Probe, [EventArgs.Empty]);
             Check(WindowAppearance.ShadowFrameApplicationCount == FrameCalls && Page.IsHitTestVisible && !Page.Loading,
                 "Repeated activation recovery makes no synchronous DWM frame calls and keeps the file panel usable");
+
+            WatcherStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            ReleaseWatcher = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            var SlowNavigation = Page.NavigateAsync(Root, SyncNavigationTree: false);
+            try
+            {
+                await WatcherStarted.Task.WaitAsync(TimeSpan.FromSeconds(15));
+                Check(await Page.NavigateAsync(Next, SyncNavigationTree: false).WaitAsync(TimeSpan.FromSeconds(15)),
+                    "Navigation can finish while the previous path's watcher is still opening");
+            }
+            finally { ReleaseWatcher.TrySetResult(); }
+            await SlowNavigation.WaitAsync(TimeSpan.FromSeconds(15));
+            Check(Page.Watcher?.Path == Next && Page.CurrentPath == Next,
+                "A late watcher cannot replace the current folder's auto-refresh subscription");
         }
         finally
         {
             SourceProperty.RemoveValueChanged(Page.FileGrid, CountBinding);
             Release.TrySetResult();
+            ReleaseWatcher.TrySetResult();
+            Page.BeforeFolderWatcherForTests = null;
             Page.BeforeColumnMeasurementForTests = null;
             Probe.RequestExit();
             await Probe.WorkspaceRestored.WaitAsync(TimeSpan.FromSeconds(15));

@@ -162,7 +162,7 @@ public partial class ExplorerTab
             // every visible container, thumbnail request and scroll position.
             SetResource("FileViewCellWidth", Compact ? 240d : Mode is FileViewMode.Tiles or FileViewMode.Content ? 300d : IconSize + 48d);
             SetResource("FileViewCellHeight", Compact ? Math.Max(IconSize + 4, Math.Max(28, Font + 10)) : Mode == FileViewMode.Content ? Math.Max(88, Font * 4 + 16)
-                : Mode == FileViewMode.Tiles ? Math.Max(72, Font * 3 + 16) : IconSize + Font * 2.8 + 20);
+                : Mode == FileViewMode.Tiles ? Math.Max(72, Font * 3 + 16) : IconSize + Font * 2.8 + 34);
             SetResource("FileViewGrouped", !this.IsComputer && this.FileGroupProperty.Length > 0);
             SetResource("FileViewFillDown", Mode == FileViewMode.List);
             SetResource("FileViewFullWidth", Mode == FileViewMode.Content);

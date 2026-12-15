@@ -74,20 +74,24 @@ public partial class MainWindow : Window
 
     public MainWindow() : this(null, RestoreWorkspace: true) { }
 
-    internal MainWindow(string? LayoutSettingsFile, bool RestoreWorkspace = false, CDir.Models.WorkspaceState? InitialWorkspace = null)
+    internal MainWindow(string? LayoutSettingsFile, bool RestoreWorkspace = false, CDir.Models.WorkspaceState? InitialWorkspace = null,
+        MainWindow? DragSource = null)
     {
         this.TrackInstances = LayoutSettingsFile is null && !AppMain.SmokeTest && AppMain.ScreenshotPath is null;
-        var Workspace = this.InitializeWorkspace(LayoutSettingsFile, RestoreWorkspace, InitialWorkspace);
+        this.TabWindowDragActive = DragSource is not null;
+        // A dragged window only needs its chrome. Its page already exists in the
+        // source window, and workspace I/O can wait until the drop is settled.
+        var Workspace = DragSource is null ? this.InitializeWorkspace(LayoutSettingsFile, RestoreWorkspace, InitialWorkspace) : null;
         var InitialState = Workspace?.Tabs[Math.Clamp(Workspace.ActiveTab, 0, Workspace.Tabs.Count - 1)];
-        var Initial = new ExplorerTab(this, LayoutSettingsFile, InitialPath: InitialState?.Settings.LastPath,
-            InitialSettings: InitialState?.Settings, RunStartupChecks: LayoutSettingsFile is null);
-        if (InitialState is not null)
+        var Initial = DragSource is null ? new ExplorerTab(this, LayoutSettingsFile, InitialPath: InitialState?.Settings.LastPath,
+            InitialSettings: InitialState?.Settings, RunStartupChecks: LayoutSettingsFile is null) : null;
+        if (InitialState is not null && Initial is not null)
         {
             Initial.SetTabAlias(InitialState.Alias ?? "");
             Initial.SetTabPinned(InitialState.IsPinned);
         }
         InitializeComponent();
-        this.InitializeUiZoom(Workspace?.UiZoomPercent ?? DefaultUiZoom);
+        this.InitializeUiZoom(DragSource?.UiZoomPercent ?? Workspace?.UiZoomPercent ?? DefaultUiZoom);
         this.ActivePane = this.CreatePane();
         this.LayoutRoot = new PaneNode { Pane = this.ActivePane };
         this.WorkspaceSurface.Children.Add(this.ActivePane);
@@ -96,9 +100,9 @@ public partial class MainWindow : Window
         this.TitleVersion.Text = $"v{Version.Major}.{Version.Minor}.{Version.Build}";
         MinWidth = Math.Min(MinWidth, SystemParameters.WorkArea.Width);
         MinHeight = Math.Min(MinHeight, SystemParameters.WorkArea.Height);
-        var Settings = Initial.PageSettings;
-        var SavedWidth = Workspace?.Width ?? Settings.Width;
-        var SavedHeight = Workspace?.Height ?? Settings.Height;
+        var Settings = (Initial ?? DragSource!.ActiveTab!).PageSettings;
+        var SavedWidth = DragSource?.Width ?? Workspace?.Width ?? Settings.Width;
+        var SavedHeight = DragSource?.Height ?? Workspace?.Height ?? Settings.Height;
         this.Width = Math.Clamp(double.IsFinite(SavedWidth) ? SavedWidth : 1280, MinWidth, SystemParameters.WorkArea.Width);
         this.Height = Math.Clamp(double.IsFinite(SavedHeight) ? SavedHeight : 820, MinHeight, SystemParameters.WorkArea.Height);
         if (Workspace is not null && double.IsFinite(Workspace.Left) && double.IsFinite(Workspace.Top))
@@ -109,7 +113,7 @@ public partial class MainWindow : Window
             this.Top = Math.Clamp(Workspace.Top, SystemParameters.VirtualScreenTop,
                 SystemParameters.VirtualScreenTop + SystemParameters.VirtualScreenHeight - 32);
         }
-        if (Workspace?.Maximized ?? Settings.Maximized) WindowState = WindowState.Maximized;
+        if (DragSource is null && (Workspace?.Maximized ?? Settings.Maximized)) WindowState = WindowState.Maximized;
         this.LastWorkspaceMaximized = this.WindowState == WindowState.Maximized;
         StateChanged += (_, _) =>
         {
@@ -118,21 +122,19 @@ public partial class MainWindow : Window
         };
         // DWM attributes belong to the HWND, not its activation state. Reapplying
         // them synchronously on unlock waits for the recovering compositor.
-        Activated += (_, _) => this.LastActivatedUtc = DateTimeOffset.UtcNow;
+        Activated += (_, _) =>
+        {
+            this.LastActivatedUtc = DateTimeOffset.UtcNow;
+            if (this.TrackInstances && !this.TabWindowDragActive) Task.Run(PathMarks.Reload);
+        };
         Deactivated += (_, _) => { this.ActiveTab?.DismissSearchTips(); this.ActiveTab?.DismissFileDragFeedback(); };
         this.SeparatePinnedTabs = Settings.SeparatePinnedTabs;
-        this.AttachTab(Initial);
-        Initial.RefreshShellResources();
-        this.UpdateCaption();
-        if (this.TrackInstances)
+        if (Initial is not null)
         {
-            this.InstanceService = new InstanceWorkspaceService(async () => await this.Dispatcher.InvokeAsync(() =>
-            {
-                this.MultiInstanceDetected = true;
-                return this.CaptureWorkspace();
-            }));
-            this.InstanceService.Start(RegisterUserInstance: true);
+            this.AttachTab(Initial);
+            Initial.RefreshShellResources();
         }
+        this.UpdateCaption();
         if (this.WorkspacePath is not null) Loaded += async (_, _) =>
         {
             this.WorkspaceRestored = this.RestoreWorkspaceAsync(Workspace);
@@ -146,7 +148,7 @@ public partial class MainWindow : Window
                 Source.AddHook(this.BrowserAppCommand);
             this.WorkAreaBounds = new WindowWorkArea(this);
             WindowAppearance.UseNeutralShadowFrame(this);
-            this.EnsureTrayIcon();
+            if (!this.TabWindowDragActive) this.EnsureTrayIcon();
         };
         Closed += (_, _) =>
         {
@@ -158,10 +160,11 @@ public partial class MainWindow : Window
             this.WorkspaceClosed = true;
             this.WorkspaceTimer?.Stop();
             if (!this.SessionIsEnding) this.SessionStore?.Discard();
-            this.InstanceService?.Dispose();
             this.TrayIcon?.Dispose();
             this.WorkAreaBounds?.Dispose();
             foreach (var Page in this.Tabs) Page.DisposePage();
+            if (this.TrackInstances && !this.SessionIsEnding && !this.TabWindowDragActive && UserWindows().FirstOrDefault() is { } Remaining)
+                this.Dispatcher.BeginInvoke(() => Remaining.PersistWorkspaceNow(), System.Windows.Threading.DispatcherPriority.Background);
         };
     }
 
@@ -174,7 +177,7 @@ public partial class MainWindow : Window
         this.WindowFrame.BorderThickness = WindowState == WindowState.Maximized ? new Thickness(0) : new Thickness(1);
     }
 
-    private void AttachTab(ExplorerTab Page, bool Activate = true, int? InsertAt = null, WorkspacePaneView? Destination = null, bool UpdateHeaders = true)
+    private void AttachTab(ExplorerTab Page, bool Activate = true, int? InsertAt = null, WorkspacePaneView? Destination = null, bool UpdateHeaders = true, TabHeader? Header = null)
     {
         // Keep the previous frame visible while the new workspace loads and lays out.
         Page.Opacity = 0;
@@ -182,12 +185,14 @@ public partial class MainWindow : Window
         if (Page.HasDeferredWorkspace) Page.Visibility = Visibility.Collapsed;
         var Index = InsertAt ?? this.Tabs.Count;
         this.Tabs.Insert(Index, Page);
-        Page.PropertyChanged += (_, _) => this.PersistWorkspaceNow();
+        Page.PropertyChanged += this.TabPropertyChanged;
         (Destination ?? this.ActivePane).TabPages.Children.Add(Page);
-        this.Headers.Insert(Index, new TabHeader(Page));
+        this.Headers.Insert(Index, Header ?? new TabHeader(Page));
         if (UpdateHeaders) this.RefreshTabHeaders();
         if (Activate) this.SelectTab(Page);
     }
+
+    private void TabPropertyChanged(object? Sender, PropertyChangedEventArgs E) => this.PersistWorkspaceNow();
 
     internal ExplorerTab AddTab(string? InitialPath = null)
     {
@@ -217,7 +222,7 @@ public partial class MainWindow : Window
         }
         var HeaderControl = this.SeparatePinnedTabs && Page.IsTabPinned ? this.PinnedTabHeaders : this.TabHeaders;
         // The first header is already at the start of its strip. Let WPF lay it out with the first frame.
-        if (this.IsLoaded)
+        if (this.IsLoaded && !this.TabWindowDragActive)
         {
             HeaderControl.UpdateLayout();
             (HeaderControl.ItemContainerGenerator.ContainerFromItem(this.Headers.Single(Header => ReferenceEquals(Header.Page, Page))) as FrameworkElement)?.BringIntoView();
@@ -227,7 +232,7 @@ public partial class MainWindow : Window
                 this.NewTabButton.BringIntoView();
             }
         }
-        Page.RestoreTabFocus();
+        if (!this.TabWindowDragActive) Page.RestoreTabFocus();
         this.PersistWorkspaceNow();
     }
 
@@ -265,12 +270,19 @@ public partial class MainWindow : Window
         if (this.Tabs.Count == 1 && Page.IsOperationBusy) { Page.ShowBusyCloseNotice(); return false; }
         // The final tab follows the same saved close behavior as the caption button.
         if (this.Tabs.Count == 1) { this.Close(); return true; }
+        this.RemoveTab(Page, Dispose: true);
+        return true;
+    }
+
+    private void RemoveTab(ExplorerTab Page, bool Dispose, bool KeepEmptyPane = false)
+    {
         var Pane = this.PaneFor(Page);
         var LocalTabs = this.PaneTabs(Pane);
         var Index = Array.IndexOf(LocalTabs, Page);
         var WasSelected = ReferenceEquals(Pane.Selected, Page);
         var WasActive = ReferenceEquals(Page, this.ActiveTab);
-        Page.DisposePage();
+        if (Dispose) Page.DisposePage();
+        Page.PropertyChanged -= this.TabPropertyChanged;
         Pane.TabPages.Children.Remove(Page);
         this.Tabs.Remove(Page);
         this.Headers.Remove(this.Headers.Single(Header => ReferenceEquals(Header.Page, Page)));
@@ -281,7 +293,7 @@ public partial class MainWindow : Window
             Pane.Selected = Remaining.Length == 0 ? null : Remaining[Math.Min(Index, Remaining.Length - 1)];
             if (Pane.Selected is { } Next) this.PresentTab(Next);
         }
-        if (this.PaneTabs(Pane).Length == 0) this.RemoveEmptyPane(Pane);
+        if (!KeepEmptyPane && this.PaneTabs(Pane).Length == 0) this.RemoveEmptyPane(Pane);
         if (WasActive)
         {
             this.ActiveTab = this.ActivePane.Selected;
@@ -289,7 +301,6 @@ public partial class MainWindow : Window
         }
         if (!this.ClosingTabBatch) this.RefreshTabHeaders();
         this.PersistWorkspaceNow();
-        return true;
     }
 
     internal async Task SynchronizePreferencesAsync(ExplorerTab Source)
@@ -373,6 +384,7 @@ public partial class MainWindow : Window
     private void TabContextMenuOpened(object Sender, RoutedEventArgs E)
     {
         if (Sender is not ContextMenu { DataContext: TabHeader Header } Menu) return;
+        Header.Page.AddMarkRow(Menu, Header.Page.TabPath);
         Menu.SetResourceReference(Control.FontSizeProperty, "UIFontMenus");
         foreach (var Item in Menu.Items.OfType<MenuItem>())
         {
@@ -421,6 +433,12 @@ public partial class MainWindow : Window
     {
         if (this.ActiveTab is null) return;
         var Key = E.Key == System.Windows.Input.Key.System ? E.SystemKey : E.Key;
+        if (Key is Key.D0 or Key.NumPad0 && E.KeyboardDevice.Modifiers == ModifierKeys.Control
+            && this.ActiveTab.TryResetTerminalFont(E.OriginalSource as DependencyObject))
+        {
+            E.Handled = true;
+            return;
+        }
         if (this.HandleUiZoomKey(Key, E.KeyboardDevice.Modifiers)) { E.Handled = true; return; }
         if (Key == System.Windows.Input.Key.Escape && E.KeyboardDevice.Modifiers == ModifierKeys.None)
         {
@@ -620,7 +638,8 @@ public partial class MainWindow : Window
 
     private void WindowClosing(object? Sender, CancelEventArgs E)
     {
-        if (this.SessionIsEnding) return;
+        if (this.SessionIsEnding || this.Tabs.Count == 0) return;
+        if (this.TabWindowDragActive) { E.Cancel = true; return; }
         if (!this.ExitRequested && this.ActiveTab?.PageSettings.ExitOnClose != true)
         {
             E.Cancel = true;

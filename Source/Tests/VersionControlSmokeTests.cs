@@ -187,23 +187,32 @@ public partial class ExplorerTab
             Check(Icon?.VersionStatus.State == VersionState.Modified && Icon.ToolTip?.ToString()?.Contains(Modified.VersionStatus.Description, StringComparison.Ordinal) == true,
                 "file icon badges bind to verified status and expose a localized status tooltip");
             await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
-            var Decorated = new RenderTargetBitmap(16, 16, 96, 96, PixelFormats.Pbgra32); Decorated.Render(Icon!);
+            RenderTargetBitmap CaptureBadge()
+            {
+                // RenderTargetBitmap includes the layout offset reserved for the color mark.
+                var Offset = VisualTreeHelper.GetOffset(Icon!);
+                var Bitmap = new RenderTargetBitmap((int)Math.Ceiling(Offset.X + Icon!.ActualWidth),
+                    (int)Math.Ceiling(Offset.Y + Icon.ActualHeight), 96, 96, PixelFormats.Pbgra32);
+                Bitmap.Render(Icon);
+                return Bitmap;
+            }
+            var Decorated = CaptureBadge();
             var Status = Icon!.VersionStatus;
             Icon.SetCurrentValue(ShellIcon.VersionStatusProperty, VersionStatus.None);
             await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
-            var Plain = new RenderTargetBitmap(16, 16, 96, 96, PixelFormats.Pbgra32); Plain.Render(Icon);
+            var Plain = CaptureBadge();
             Icon.SetCurrentValue(ShellIcon.VersionStatusProperty, Status);
             await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
             Check(!IconPixelsEqual(Plain, Decorated), "verified status badges render separately from the base Shell bitmap");
             Icon.SetCurrentValue(ShellIcon.VersionStatusProperty, new VersionStatus(VersionState.Unknown, "Git"));
             await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
-            var PendingGit = new RenderTargetBitmap(16, 16, 96, 96, PixelFormats.Pbgra32); PendingGit.Render(Icon);
+            var PendingGit = CaptureBadge();
             Icon.SetCurrentValue(ShellIcon.VersionStatusProperty, new VersionStatus(VersionState.Unknown, "SVN"));
             await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
-            var PendingSvn = new RenderTargetBitmap(16, 16, 96, 96, PixelFormats.Pbgra32); PendingSvn.Render(Icon);
+            var PendingSvn = CaptureBadge();
             Icon.SetCurrentValue(ShellIcon.VersionStatusProperty, new VersionStatus(VersionState.Unknown, "Git", Error: "Owned query failure"));
             await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
-            var FailedIcon = new RenderTargetBitmap(16, 16, 96, 96, PixelFormats.Pbgra32); FailedIcon.Render(Icon);
+            var FailedIcon = CaptureBadge();
             Check(IconPixelsEqual(PendingGit, PendingSvn) && !IconPixelsEqual(PendingGit, FailedIcon) && !IconPixelsEqual(PendingGit, Plain),
                 "Git and SVN pending badges draw the same lower-right three dots and remain distinct from query failures and undecorated icons");
             Icon.SetCurrentValue(ShellIcon.VersionStatusProperty, Status);
@@ -410,15 +419,21 @@ public partial class ExplorerTab
                 async Task RunPairedAsync(IReadOnlyList<PairedFileIntegration.Transfer> Files, bool Confirm, bool? Force = null)
                 {
                     var ConfirmedDialog = false;
+                    var SeparateArrows = false;
                     var Answer = Dispatcher.InvokeAsync(() =>
                     {
                         var Dialog = this.HostWindow.OwnedWindows.OfType<PairedIntegrationConfirmDialog>().SingleOrDefault();
                         if (Dialog is null) return;
                         ConfirmedDialog = Dialog.IsVisible && Dialog.CancelButton.IsDefault;
+                        var Paths = FindVisualChild<TextBox>(Dialog);
+                        SeparateArrows = Paths is { IsReadOnly: true, TextWrapping: TextWrapping.Wrap }
+                            && Paths.Text.Split(Environment.NewLine).Count(Line => Line == "↓") == Files.Count;
+                        if (!Confirm) this.CaptureVersionControlPreview("PairedIntegrationConfirm.png", Dialog);
                         (Confirm ? Dialog.ConfirmButton : Dialog.CancelButton).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     }, DispatcherPriority.ContextIdle);
                     var Operation = this.IntegratePairedFilesAsync(Files);
                     await Answer.Task;
+                    Check(SeparateArrows, "Each paired integration arrow occupies a separate line between wrapping paths");
                     Check(ConfirmedDialog, "Paired integration asks for confirmation with cancel as the default");
                     if (Force is { } Choice)
                     {
@@ -739,12 +754,13 @@ public partial class ExplorerTab
         }
     }
 
-    private void CaptureVersionControlPreview(string Name)
+    private void CaptureVersionControlPreview(string Name, FrameworkElement? Target = null)
     {
         if (AppMain.ScreenshotPath is null) return;
-        UpdateLayout();
-        var Bitmap = new RenderTargetBitmap((int)ActualWidth, (int)ActualHeight, 96, 96, PixelFormats.Pbgra32);
-        Bitmap.Render(this);
+        Target ??= this;
+        Target.UpdateLayout();
+        var Bitmap = new RenderTargetBitmap((int)Target.ActualWidth, (int)Target.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+        Bitmap.Render(Target);
         var Encoder = new PngBitmapEncoder(); Encoder.Frames.Add(BitmapFrame.Create(Bitmap));
         using var Stream = File.Create(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(AppMain.ScreenshotPath)!, Name));
         Encoder.Save(Stream);

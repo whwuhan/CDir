@@ -61,28 +61,43 @@ public partial class ExplorerTab
             var Entries = this.TakeFileContextEntries(InvokedByKeyboard, Hit);
             var ContextEntry = InvokedByKeyboard ? this.FileGrid.CurrentItem as FileEntry : this.FileContextEntry(Hit);
             var Paths = Entries.Select(Entry => Entry.FullPath).ToArray();
-            var Source = HwndSource.FromHwnd(new WindowInteropHelper(this.HostWindow).Handle);
+            var Host = this.HostWindow;
+            var Source = HwndSource.FromHwnd(new WindowInteropHelper(Host).Handle);
             if (Source is null) return;
             Point Position;
             if (E.CursorLeft >= 0 && E.CursorTop >= 0) Position = this.ActiveFileControl.PointToScreen(Mouse.GetPosition(this.ActiveFileControl));
             else if (this.ActiveFileItems.ItemContainerGenerator.ContainerFromItem(this.FileGrid.SelectedItem) is FrameworkElement Row)
                 Position = Row.PointToScreen(new Point(Math.Min(80, Row.ActualWidth), Row.ActualHeight));
             else Position = this.ActiveFileControl.PointToScreen(new Point(16, 32));
+            var Extended = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+            // Let WPF finish the right-button release and pending focus work
+            // before starting the native menu's own modal input loop.
+            await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
+            bool MenuTargetIsCurrent() => !this.WindowClosed && !this.Loading && this.IsVisible
+                && ReferenceEquals(Host, this.HostWindow) && MenuNavigation == this.NavigationVersion;
+            if (!MenuTargetIsCurrent()) return;
             var History = Paths.Length == 0 && !this.IsRecycleBin ? this.ReadExplorerHistoryAsync() : null;
             using var Menu = new ShellContextMenu(Source.Handle, this.IsRecycleBin ? this.RecycleBinViewTarget : this.CurrentPath, Paths,
-                Extended: (Keyboard.Modifiers & ModifierKeys.Shift) != 0,
+                Extended: Extended,
                 ShellItemIds: this.IsRecycleBin ? Entries.Select(Entry => Entry.ShellId!).ToArray() : null,
                 ViewSettings: new(this.Settings.FileView, this.SortProperty, this.SortDirection == ListSortDirection.Descending, this.FileGroupProperty, this.FileGroupDescending, !this.IsComputer, this.CanPasteBackground(),
                     this.ExplorerGroupColumns()));
             if (History is not null) Menu.AddHistoryCommands(await History);
-            if (this.WindowClosed || this.Loading || MenuNavigation != this.NavigationVersion) return;
+            if (!MenuTargetIsCurrent()) return;
             var PairedBatches = this.GetPairedBatches(Entries, UseCurrentDirectory: true);
             var PairedFolders = GetPairedFolders(ContextEntry is { IsDirectory: false } && Entries.Length > 1 && Entries.Contains(ContextEntry)
                 ? this.GetPairedBatches([ContextEntry]) : PairedBatches);
             var UndoBatch = PairedBatches.Length > 0 && !this.HostWindow.OperationsBlockExit ? this.HostWindow.LastPairedIntegration : null;
             var PairedCommands = Menu.AddPairedFileCommands(PairedBatches.Select(Batch => Batch.Label).ToArray(),
                 PairedFolders.Select(Folder => Folder.Path).ToArray(), CanUndo: UndoBatch is not null);
+            if (Paths.Length > 0 && !this.IsRecycleBin)
+                Menu.AddMarkRow(System.Windows.Media.VisualTreeHelper.GetDpi(this).DpiScaleX);
             var Id = Menu.Show(Source, Position);
+            if (Menu.IsMarkCommand(Id))
+            {
+                this.ToggleMark(Paths, Menu.ClickedMark());
+                return;
+            }
             if (Id == 0) this.FocusMainFilePanel();
             if (PairedCommands.TryGetValue(Id, out var PairedCommand))
             {

@@ -11,7 +11,7 @@ namespace CDir.UI;
 
 public partial class ExplorerTab
 {
-    internal MainWindow HostWindow { get; }
+    internal MainWindow HostWindow { get; private set; }
     private readonly string? InitialPath;
     private readonly bool RunStartupChecks;
     private readonly AppSettings? InheritedSettings;

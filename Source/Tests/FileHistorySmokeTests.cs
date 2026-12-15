@@ -75,6 +75,9 @@ public partial class ExplorerTab
                 "Cancelling Windows undo clears busy status and retains the current folder contents");
             foreach (var Surface in new UIElement[] { this.FileGrid, this.SearchBox, this.AddressBox, this.FolderTree })
             {
+                // Idle Escape is a window command. Exercise cancellation with a live selection or editor.
+                if (Surface == this.FileGrid) this.SelectPath(FilePath);
+                if (Surface == this.AddressBox || Surface == this.FolderTree) this.BeginAddressEdit();
                 var Escape = new KeyEventArgs(this.UnmodifiedSmokeKeyboard, PresentationSource.FromVisual(Surface), 0, Key.Escape)
                     { RoutedEvent = Keyboard.PreviewKeyDownEvent };
                 Surface.RaiseEvent(Escape);

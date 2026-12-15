@@ -110,6 +110,18 @@ public partial class ExplorerTab
         return true;
     }
 
+    private bool IsTerminalInput(System.Windows.DependencyObject? Source) =>
+        Source is null ? this.TerminalSurface?.IsKeyboardFocusWithin == true
+            : FindAncestor<CDir.Controls.EmbeddedTerminalControl>(Source) is { } Terminal && ReferenceEquals(Terminal, this.TerminalSurface);
+
+    internal bool TryResetTerminalFont(System.Windows.DependencyObject? Source)
+    {
+        if (this.TerminalSurface is not { IsVisible: true } || !this.IsTerminalInput(Source)) return false;
+        var DefaultSize = DefaultSettings.Current.TerminalFontSize;
+        if (this.GetTerminalFontSize() != DefaultSize) this.ChangeTerminalFontSize(DefaultSize);
+        return true;
+    }
+
     private bool HandleTerminalFontGesture(string Gesture, int Steps = 1, bool RequireFocus = true)
     {
         if (this.TerminalSurface is not { IsVisible: true } Surface
@@ -117,8 +129,7 @@ public partial class ExplorerTab
         var Shortcut = KeyboardShortcut.All.FirstOrDefault(Item => Item.TerminalOnly && this.ShortcutBindings[Item.Id] == Gesture);
         if (Shortcut is null) return false;
         var Delta = Shortcut.Id.Contains("Increase", StringComparison.Ordinal) ? 1 : -1;
-        var Size = Shortcut.Id == "TerminalFontReset" ? DefaultSettings.Current.TerminalFontSize
-            : Math.Clamp(this.GetTerminalFontSize() + Delta * Steps, 8, 48);
+        var Size = Math.Clamp(this.GetTerminalFontSize() + Delta * Steps, 8, 48);
         if (Size != this.GetTerminalFontSize()) this.ChangeTerminalFontSize(Size);
         return true;
     }

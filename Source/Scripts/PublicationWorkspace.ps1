@@ -2,10 +2,15 @@
 function Assert-PublicationWorkspaceJson {
     param([Parameter(Mandatory)][string]$Json)
     $State = $Json | ConvertFrom-Json
-    if ($State.Version -ne 1 -or @($State.Tabs).Count -eq 0 -or $null -eq $State.ActiveTab -or
-        $State.ActiveTab -lt 0 -or $State.ActiveTab -ge @($State.Tabs).Count -or
-        @($State.Tabs | Where-Object { $null -eq $_ -or $null -eq $_.Settings }).Count -gt 0) {
-        throw 'The live workspace snapshot is incomplete; publication must not stop this instance.'
+    $Windows = @($State)
+    if ($null -ne $State.OtherWindows) { $Windows += @($State.OtherWindows) }
+    foreach ($Window in $Windows) {
+        if ($null -eq $Window -or $Window.Version -ne 1 -or $null -eq $Window.Tabs -or
+            @($Window.Tabs).Count -eq 0 -or $null -eq $Window.ActiveTab -or
+            $Window.ActiveTab -lt 0 -or $Window.ActiveTab -ge @($Window.Tabs).Count -or
+            @($Window.Tabs | Where-Object { $null -eq $_ -or $null -eq $_.Settings }).Count -gt 0) {
+            throw 'The live workspace snapshot is incomplete; publication must not stop this instance.'
+        }
     }
     return $State
 }

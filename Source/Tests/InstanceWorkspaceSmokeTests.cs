@@ -35,6 +35,26 @@ public partial class ExplorerTab
         {
             Check(InstanceWorkspaceService.Peers().Length == 0 && !InstanceWorkspaceService.IsUserInstance(Environment.ProcessId),
                 "UI checks do not enumerate user windows or advertise themselves as a user instance, even from the published executable");
+            var SlowRead = new TaskCompletionSource<WorkspaceState?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var FastReadStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var Latest = new WorkspaceState { LastActivatedUtc = DateTimeOffset.UtcNow, Tabs = [new()], OtherWindows = [new()] };
+            Task<WorkspaceState?> ReadPeer(int Id)
+            {
+                if (Id == 1) return SlowRead.Task;
+                FastReadStarted.SetResult();
+                return Task.FromResult<WorkspaceState?>(Latest);
+            }
+            var Startup = InstanceWorkspaceService.ReadStartupWorkspaceAsync([1, 2], CloneFrom: null, ReadPeer);
+            try
+            {
+                await FastReadStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                Check(!Startup.IsCompleted, "Startup queries a second peer while the first reply is pending");
+            }
+            finally { SlowRead.TrySetResult(new WorkspaceState { LastActivatedUtc = Latest.LastActivatedUtc.AddMinutes(-1), Tabs = [new()] }); }
+            Check(ReferenceEquals(await Startup, Latest) && Latest.OtherWindows is null,
+                "Concurrent replies still clone only the most recently active window");
+            Check(await InstanceWorkspaceService.ReadStartupWorkspaceAsync([1, 2], CloneFrom: 1, ReadPeer) == await SlowRead.Task,
+                "An explicit registered peer is queried by itself");
             using (var Forbidden = new InstanceWorkspaceService(() => Task.FromResult<WorkspaceState?>(null)))
             {
                 var Rejected = false;
@@ -76,7 +96,7 @@ public partial class ExplorerTab
             Check(!A.PersistWorkspaceNow() && File.ReadAllText(SettingsFile) == Baseline
                 && File.ReadAllText(SettingsFile + ".workspace.json") == BaselineWorkspace,
                 "Overlapping instances keep settings and recovery snapshots private until exit approval");
-            using (var Server = new InstanceWorkspaceService(() => Task.FromResult(A.CaptureWorkspace())))
+            using (var Server = new InstanceWorkspaceService(() => A.Dispatcher.InvokeAsync(() => A.CaptureWorkspace()).Task))
             {
                 Server.Start();
                 Check(!InstanceWorkspaceService.IsUserInstance(Environment.ProcessId),

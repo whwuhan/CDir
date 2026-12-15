@@ -27,7 +27,7 @@ internal sealed class PairedIntegrationConfirmDialog : DialogWindow
         Layout.Children.Add(new TextBox
         {
             Text = string.Join(Environment.NewLine + Environment.NewLine,
-                Files.Select(File => File.Source + Environment.NewLine + "↓ " + File.Target)),
+                Files.Select(File => File.Source + Environment.NewLine + "↓" + Environment.NewLine + File.Target)),
             IsReadOnly = true, TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             MaxHeight = Math.Min(260, SystemParameters.WorkArea.Height / 3), Margin = new Thickness(0, 10, 0, 10)
         });

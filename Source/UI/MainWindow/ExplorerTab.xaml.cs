@@ -52,6 +52,8 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
     private bool SuppressTreeSelectionScroll;
     private bool WindowClosed;
     private FileSystemWatcher? Watcher;
+    private int WatcherGeneration;
+    private Func<string, Task>? BeforeFolderWatcherForTests;
     private bool FolderRefreshPending;
     private string SortProperty = nameof(FileEntry.Name);
     private ListSortDirection SortDirection = ListSortDirection.Ascending;
@@ -128,7 +130,8 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
     {
         if (this.PageLoaded) return;
         this.PageLoaded = true;
-        await this.HostWindow.InitialPageReadGate.WaitAsync();
+        var ReadGate = this.HostWindow.InitialPageReadGate;
+        await ReadGate.WaitAsync();
         try
         {
         if (this.WindowClosed) { this.InitialLayoutReady.TrySetResult(); return; }
@@ -182,7 +185,7 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
         // New tabs can use known drive metadata immediately; discover device changes afterward.
         if (this.RefreshInheritedRoots && this.InitialRoots is { Length: > 0 } && !AppMain.SmokeTest) _ = this.RefreshRootsAsync();
         }
-        finally { this.HostWindow.InitialPageReadGate.Release(); }
+        finally { ReadGate.Release(); }
         if (!this.RunStartupChecks || this.LayoutProbeSettingsFile is not null) return;
         if (AppMain.ScreenshotPath is not null || AppMain.SmokeTest)
         {
@@ -362,7 +365,8 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
                 this.IsInitialContentReady = true;
                 this.HostWindow.TabReady(this);
             }
-            this.ConfigureWatcher();
+            await this.ConfigureWatcherAsync();
+            if (Version != this.NavigationVersion || this.WindowClosed) return false;
             this.ScheduleVersionRefresh();
             // Fit newly opened folders; explicit refresh commands refit after the filtered list is ready.
             if (!Computer && !PreserveFilter && this.Settings.AutoFitColumnsOnNavigation)
@@ -1036,8 +1040,7 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
         if (this.HandleInlineRenameKey(E)) return;
         System.Windows.Input.Key Key = E.Key == System.Windows.Input.Key.System ? E.SystemKey : E.Key;
         var InputSource = E.OriginalSource as DependencyObject;
-        var InTerminal = InputSource is null ? this.TerminalSurface?.IsKeyboardFocusWithin == true
-            : FindAncestor<CDir.Controls.EmbeddedTerminalControl>(InputSource) is { } Terminal && ReferenceEquals(Terminal, this.TerminalSurface);
+        var InTerminal = this.IsTerminalInput(InputSource);
         if (Key == Key.Escape)
         {
             this.DismissFileDragFeedback();
@@ -1076,21 +1079,53 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
         if ((Shortcut?.Id is "NewWindow" or "ToggleSidebar" or "Preferences" or "OpenWithDefault") && E.IsRepeat) return;
         await this.HandleShortcutAsync(Key, Modifiers, InText, InFileList);
     }
-    private void ConfigureWatcher()
+    private async Task ConfigureWatcherAsync()
     {
+        var Path = this.CurrentPath;
+        if (this.Watcher is { } Existing && SamePath(Existing.Path, Path)) return;
+        this.StopWatchingFolder();
+        if (this.IsVirtualLocation) return;
+        var Generation = this.WatcherGeneration;
+        var Probe = AppMain.SmokeTest ? this.BeforeFolderWatcherForTests : null;
+        void FolderChanged()
+        {
+            if (Volatile.Read(ref this.WatcherGeneration) == Generation) this.ScheduleRefresh();
+        }
+        // Opening the native directory handle can block on remote and removable
+        // drives. The file panel is already usable while this setup runs.
+        var Watch = await Task.Run(async () =>
+        {
+            FileSystemWatcher? Created = null;
+            try
+            {
+                if (Probe is not null) await Probe(Path);
+                Created = new FileSystemWatcher(Path)
+                {
+                    NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size
+                };
+                Created.Changed += (_, _) => FolderChanged();
+                Created.Created += (_, _) => FolderChanged();
+                Created.Deleted += (_, _) => FolderChanged();
+                Created.Renamed += (_, _) => FolderChanged();
+                Created.Error += (_, _) => FolderChanged();
+                Created.EnableRaisingEvents = true;
+                return Created;
+            }
+            catch (Exception Error) when (Error is IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                Created?.Dispose(); // Manual refresh still works when a watcher cannot be installed.
+                return null;
+            }
+        });
+        if (Generation == this.WatcherGeneration) this.Watcher = Watch;
+        else Watch?.Dispose();
+    }
+
+    private void StopWatchingFolder()
+    {
+        Interlocked.Increment(ref this.WatcherGeneration);
         this.Watcher?.Dispose();
         this.Watcher = null;
-        if (this.IsVirtualLocation) return;
-        try
-        {
-            this.Watcher = new FileSystemWatcher(this.CurrentPath) { NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size, IncludeSubdirectories = false };
-            FileSystemEventHandler Changed = (_, _) => this.ScheduleRefresh();
-            this.Watcher.Changed += Changed; this.Watcher.Created += Changed; this.Watcher.Deleted += Changed;
-            this.Watcher.Renamed += (_, _) => this.ScheduleRefresh();
-            this.Watcher.Error += (_, _) => this.ScheduleRefresh();
-            this.Watcher.EnableRaisingEvents = true;
-        }
-        catch (System.Exception Ex) when (Ex is IOException or UnauthorizedAccessException or ArgumentException) { /* F5 still refreshes unavailable watcher locations. */ }
     }
     private void ScheduleRefresh()
     {
@@ -1162,8 +1197,7 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
         this.NavigationReadCancellation?.Cancel();
         this.NavigationVersion++;
         this.CancelFolderSizes();
-        this.Watcher?.Dispose();
-        this.Watcher = null;
+        this.StopWatchingFolder();
         this.RefreshTimer.Stop();
         this.DriveUsageTimer.Stop();
         this.FileViewSaveTimer?.Stop();

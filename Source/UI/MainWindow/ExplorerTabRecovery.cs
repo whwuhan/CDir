@@ -57,17 +57,8 @@ public partial class ExplorerTab
         if (this.DeferredWorkspace is { } Saved)
             return Saved.WithCurrentHeader(Settings, this.TabAlias, this.IsTabPinned);
         Settings.LastPath = this.CurrentPath;
-        Settings.ShowSidebar = this.Settings.ShowSidebar;
-        Settings.SidebarWidth = this.Settings.ShowSidebar ? this.SidebarColumn.Width.Value : this.ExpandedSidebarWidth.Value;
-        Settings.SidebarScrollOffset = this.SidebarScroll.VerticalOffset;
-        Settings.NavigationTreeKey = this.NavigationTreeKey;
-        Settings.SidebarTreeLayouts = this.CaptureSidebarTreeLayouts();
-        Settings.CustomCategories = this.CustomCategories.Select(Category => Category.Clone()).ToList();
-        Settings.SidebarOrder = this.SidebarSections.Select(this.SidebarSectionKey).ToList();
-        Settings.ColumnOrder = this.Settings.ColumnOrder is { Count: > 0 } Order ? [.. Order]
-            : this.FileGrid.Columns.OrderBy(Column => Column.DisplayIndex).Select(Column => Column.SortMemberPath).ToList();
-        Settings.FavoritesExpanded = this.FavoritesSection.IsExpanded;
-        Settings.DirectoryTreeExpanded = this.DirectoryTreeSection.IsExpanded;
+        // CaptureSaveSettings already snapshots the sidebar tree, categories,
+        // column order and section expansion. Do not walk the loaded tree twice.
         var ColumnWidths = new Dictionary<string, double>(StringComparer.Ordinal);
         foreach (var Column in this.FileGrid.Columns)
             if (Column.Visibility == Visibility.Visible && double.IsFinite(Column.ActualWidth) && Column.ActualWidth >= 24)

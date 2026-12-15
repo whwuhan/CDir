@@ -22,6 +22,32 @@ internal sealed partial class ShellContextMenu
         Marshal.ThrowExceptionForHR(Result);
     }
 
+    private static Action<IntPtr, IntPtr, int> TrackMarkMoves(IEnumerable<string> Paths)
+    {
+        var Moved = PathMarks.PrepareMove(Paths);
+        return (Source, Target, Result) =>
+        {
+            if (Result < 0 || Source == IntPtr.Zero || Target == IntPtr.Zero) return;
+            try
+            {
+                if (Name(Source) is { } Old && Name(Target) is { } New && !File.Exists(Old) && !Directory.Exists(Old))
+                    Moved(Old, New);
+            }
+            catch (COMException) { }
+        };
+        static string? Name(IntPtr Pointer)
+        {
+            var Item = (IShellItem)Marshal.GetObjectForIUnknown(Pointer);
+            try
+            {
+                if (Item.GetDisplayName(0x80058000, out var Value) < 0) return null;
+                try { return Marshal.PtrToStringUni(Value); }
+                finally { Marshal.FreeCoTaskMem(Value); }
+            }
+            finally { Marshal.ReleaseComObject(Item); }
+        }
+    }
+
     internal static void Transfer(IntPtr Owner, string[] Paths, string Destination, bool Move, FileOperationHistory? History,
         bool SuppressPrompts = false, bool ReplaceConflicts = false, CancellationToken Cancellation = default, Action<string, uint, uint>? Progress = null,
         byte[][]? ShellItemIds = null)
@@ -61,7 +87,7 @@ internal sealed partial class ShellContextMenu
         IFileOperation? Operation = null;
         IShellItem? TargetFolder = null;
         var Items = new List<IShellItem>();
-        var Sink = new ShellTransferProgressSink(Cancellation, (_, _, _) => { }, (Total, Completed) => Progress?.Invoke("TransferringFiles", Total, Completed));
+        var Sink = new ShellTransferProgressSink(Cancellation, Move ? TrackMarkMoves(Sources) : (_, _, _) => { }, (Total, Completed) => Progress?.Invoke("TransferringFiles", Total, Completed));
         uint Cookie = 0;
         var Advised = false;
         Audit("Started");

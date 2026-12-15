@@ -21,14 +21,18 @@ public partial class AppMain : Application
 
     internal static readonly SvnRecursiveQueries SharedSvnQueries = new();
 
+    private InstanceWorkspaceService? InstanceService;
+
     protected override void OnExit(ExitEventArgs E)
     {
+        this.InstanceService?.Dispose();
         SharedSvnQueries.Stop();
         base.OnExit(E);
     }
 
-    protected override void OnStartup(StartupEventArgs E)
+    protected override async void OnStartup(StartupEventArgs E)
     {
+        TabExchange.Receipt? Incoming = null;
         try
         {
             // Apply test-only scheduling before constructing controls or starting background workers.
@@ -38,14 +42,16 @@ public partial class AppMain : Application
                     throw new InvalidOperationException("Run UI checks through Source/Scripts/Test.ps1 -UIGroup navigation.");
                 EnterSmokeBackgroundMode();
             }
-            else UserEnvironmentService.Apply();
+            else if (!E.Args.Contains("--take-tab", StringComparer.Ordinal)) UserEnvironmentService.Apply();
             TaskbarService.InitializeIdentity();
             base.OnStartup(E);
             var GroupSpecified = false;
             int? CloneFrom = null;
+            Guid? Ticket = null;
             for (var I = 0; I < E.Args.Length; I++)
             {
                 if (E.Args[I] == "--screenshot" && I + 1 < E.Args.Length) ScreenshotPath = System.IO.Path.GetFullPath(E.Args[++I]);
+                else if (E.Args[I] == "--take-tab" && I + 1 < E.Args.Length) Ticket = Guid.ParseExact(E.Args[++I], "N");
                 else if (E.Args[I] == "--clone-from" && I + 1 < E.Args.Length) CloneFrom = int.Parse(E.Args[++I]);
                 else if (E.Args[I] == "--smoke-test") SmokeTest = true;
                 else if (E.Args[I] == "--smoke-group")
@@ -59,24 +65,37 @@ public partial class AppMain : Application
             if (GroupSpecified && !SmokeTest) throw new ArgumentException("--smoke-group requires --smoke-test");
             if (SmokeGroup is not ("transfer" or "selection" or "lifecycle" or "tabs" or "panes" or "navigation" or "sidebar" or "address" or "operations" or "columns" or "view-zoom" or "grouping" or "fonts" or "search" or "language" or "shortcuts" or "shell-icons" or "version-control" or "terminal" or "all"))
                 throw new ArgumentException("Unknown smoke group: " + SmokeGroup);
-            if (!SmokeTest && ScreenshotPath is null && StartupPath is null)
+            if (!SmokeTest && ScreenshotPath is null && Ticket.HasValue)
             {
-                var Peers = InstanceWorkspaceService.Peers();
-                foreach (var Peer in CloneFrom is { } Id && Peers.Contains(Id) ? new[] { Id } : Peers)
-                {
-                    var Live = InstanceWorkspaceService.ReadAsync(Peer).GetAwaiter().GetResult();
-                    if (Live is { Version: 1, Tabs.Count: > 0 } && (StartupWorkspace is null || Live.LastActivatedUtc > StartupWorkspace.LastActivatedUtc))
-                        StartupWorkspace = Live;
-                }
+                var Receiving = TabExchange.ReceiveAsync(Ticket.Value);
+                UserEnvironmentService.Apply();
+                Incoming = await Receiving;
+                StartupWorkspace = Incoming.State;
+                StartupPath = null;
+            }
+            else if (!SmokeTest && Ticket.HasValue) UserEnvironmentService.Apply();
+            if (!SmokeTest && ScreenshotPath is null && StartupPath is null && !Ticket.HasValue)
+            {
+                var Peers = await Task.Run(InstanceWorkspaceService.Peers);
+                StartupWorkspace = await InstanceWorkspaceService.ReadStartupWorkspaceAsync(Peers, CloneFrom);
             }
             if (SmokeTest)
             {
                 RecordSmokeProgress("Preparing owned test scope");
                 PrepareSmokeScope();
+                if (Ticket.HasValue && int.TryParse(Environment.GetEnvironmentVariable("CDIR_TAB_TEST_PARENT"), out var Parent))
+                {
+                    // A child fixture receives the owned snapshot without discovering user windows.
+                    using var Receipt = TabExchange.ReceiveAsync(Ticket.Value, Parent).GetAwaiter().GetResult();
+                    if (Receipt.State.Tabs.Single().Alias != "A") throw new InvalidDataException();
+                    Receipt.ConfirmAsync().GetAwaiter().GetResult();
+                    Shutdown(0);
+                    return;
+                }
                 Exit += (_, _) => StartupService.CleanupSmokeRegistration();
             }
         }
-        catch (Exception Error) when (Error is ArgumentException or IOException or UnauthorizedAccessException or Win32Exception or InvalidOperationException)
+        catch (Exception Error) when (Error is ArgumentException or FormatException or OperationCanceledException or System.Text.Json.JsonException or InvalidDataException or IOException or UnauthorizedAccessException or Win32Exception or InvalidOperationException)
         {
             Console.Error.WriteLine("Cannot start UI checks: " + Error.Message);
             Shutdown(2);
@@ -87,6 +106,7 @@ public partial class AppMain : Application
             if (SmokeTest)
             {
                 if (ScreenshotPath is not null) System.IO.File.WriteAllText(ScreenshotPath + ".error.txt", Args.Exception.ToString());
+                else Console.Error.WriteLine(Args.Exception);
                 Shutdown(1);
             }
             else
@@ -116,14 +136,55 @@ public partial class AppMain : Application
                 Trace.TraceWarning("Could not apply the default sign-in preference: {0}", Error.Message);
             }
         }
-        this.MainWindow = new MainWindow();
+        var InitialWindow = new MainWindow();
+        this.MainWindow = InitialWindow;
         if (SmokeTest)
         {
             this.MainWindow.ShowActivated = false;
             this.MainWindow.ShowInTaskbar = false;
         }
         RecordSmokeProgress("Showing main window");
-        this.MainWindow.Show();
+        if (Incoming is not null) ConfirmTab(InitialWindow, Incoming);
+        if (!SmokeTest && ScreenshotPath is null)
+        {
+            this.InstanceService = new InstanceWorkspaceService(
+                () => this.Dispatcher.InvokeAsync(() => CDir.UI.MainWindow.CaptureUserWindows(PeerRequest: true)).Task,
+                (X, Y, State) => this.Dispatcher.InvokeAsync(() => CDir.UI.MainWindow.ReceiveNativeTabAsync(X, Y, State)).Task.Unwrap());
+            this.InstanceService.Start(RegisterUserInstance: true);
+        }
+        InitialWindow.Show();
+        foreach (var Saved in InitialWindow.RestoredOtherWindows)
+            new MainWindow(null, RestoreWorkspace: true, InitialWorkspace: Saved) { ShowActivated = false }.Show();
+    }
+
+    private static async void ConfirmTab(MainWindow Window, TabExchange.Receipt Receipt)
+    {
+        using (Receipt)
+        try
+        {
+            await WaitForTabWindowFrameAsync(Window);
+            await Window.WorkspaceRestored;
+            await Window.Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+            if (Window.ActiveTab is { } Page && Window.Tabs.Contains(Page) &&
+                string.Equals(Page.TabPath, Receipt.State.Tabs[0].Settings.LastPath, StringComparison.OrdinalIgnoreCase))
+                await Receipt.ConfirmAsync();
+        }
+        catch (Exception Error) { Window.ActiveTab?.ShowTabTransferError(Error); }
+    }
+
+    internal static async Task WaitForTabWindowFrameAsync(MainWindow Window)
+    {
+        var FirstFrame = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void Rendered(object? Sender, EventArgs Args) => FirstFrame.TrySetResult();
+        void Closed(object? Sender, EventArgs Args) => FirstFrame.TrySetCanceled();
+        Window.ContentRendered += Rendered;
+        Window.Closed += Closed;
+        try { await FirstFrame.Task.WaitAsync(TimeSpan.FromSeconds(30)); }
+        finally
+        {
+            Window.ContentRendered -= Rendered;
+            Window.Closed -= Closed;
+        }
     }
 
     internal static void RecordSmokeProgress(string Stage)

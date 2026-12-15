@@ -185,6 +185,20 @@ public partial class ExplorerTab
                 && ComputerState().SequenceEqual(Before) && !Other.Folders[0].Node.IsExpanded,
                 "Double-clicking a category root lazily expands its own tree without changing My Computer or another category");
             var RootLines = FindVisualChild<CDir.Controls.TreeBranchLines>(Container)!;
+            var Dot = FindVisualChild<CDir.Controls.PathMark>(Button)!;
+            var Icon = FindVisualChild<CDir.Controls.ShellIcon>(Button)!;
+            Check(Icon.TranslatePoint(new Point(), Button).X < 4,
+                "The category folder icon uses the space freed by the old left-hand marker");
+            var ChildContainer = (TreeViewItem)Tree.ItemContainerGenerator.ContainerFromIndex(0);
+            var ChildDot = FindVisualChild<CDir.Controls.PathMark>(ChildContainer)!;
+            var ChildRowFrame = (Border)ChildContainer.Template.FindName("PART_Header", ChildContainer);
+            Check(ChildRowFrame.Padding == new Thickness(3, 2, 3, 2) && Grid.GetColumnSpan(ChildRowFrame) == 1,
+                "Child rows retain the original padding and selection width");
+            var Right = Dot.TranslatePoint(new Point(Dot.ActualWidth, 0), this.SidebarScroll).X;
+            var ChildRight = ChildDot.TranslatePoint(new Point(ChildDot.ActualWidth, 0), this.SidebarScroll).X;
+            Check(Dot.ActualWidth == 12 && Math.Abs(Right - ChildRight) < 1
+                && Dot.TranslatePoint(new Point(Dot.ActualWidth, 0), Button).X > Button.ActualWidth - 5,
+                $"The category and child markers share a right-hand gutter across indentation levels (root {Right:F1}, child {ChildRight:F1}, root width {Button.ActualWidth:F1})");
             var LastRootLines = FindVisualChild<CDir.Controls.TreeBranchLines>(List.ItemContainerGenerator.ContainerFromIndex(1))!;
             var CachedGuideOwner = typeof(CDir.Controls.TreeBranchLines).GetField("Owner", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(RootLines) as ItemsControl;
             AppMain.RecordSmokeProgress($"Root guide owner: loaded={RootLines.IsLoaded}, template={RootLines.TemplatedParent?.GetType().Name}, owner={ItemsControl.ItemsControlFromItemContainer(RootLines.TemplatedParent)?.GetType().Name}, cached={CachedGuideOwner?.GetType().Name}, index={CachedGuideOwner?.ItemContainerGenerator.IndexFromContainer(RootLines.TemplatedParent)}");
@@ -257,7 +271,7 @@ public partial class ExplorerTab
             Menu.IsOpen = true;
             await Settle();
             Check(Menu.IsOpen && Menu.Items.OfType<MenuItem>().Select(Item => Item.Tag?.ToString())
-                .SequenceEqual(new[] { "ExpandAllSubfolders", "CollapseAllSubfolders", "NewFolder", "RemoveFromCategory" }),
+                .SequenceEqual(new[] { null, "ExpandAllSubfolders", "CollapseAllSubfolders", "NewFolder", "RemoveFromCategory" }),
                 "Category roots expose the same recursive folder commands as My Computer together with shortcut removal");
             Invoke(Menu, "CollapseAllSubfolders");
             Check(!Root.IsExpanded && !Child.IsExpanded && Section.IsExpanded && SamePath(this.CurrentPath, Alpha),

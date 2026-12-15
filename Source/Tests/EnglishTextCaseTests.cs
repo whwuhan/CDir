@@ -49,7 +49,7 @@ internal sealed partial class RegressionRunner
         "ServiceCopyFailed", "ServiceCopyRootDenied", "ServiceDeleteRootDenied", "ServiceDuplicateSelection", "ServiceFolderMissing",
         "ServiceInvalidName", "ServiceLinkUnsupported", "ServicePathRequired", "ServiceRecursiveCopyDenied", "ServiceRecycleUnsupported",
         "ServiceRenameRootDenied", "ServiceReservedName", "ServiceSameLocation", "ServiceSourceChanged", "ServiceTargetConflict",
-        "ServiceTargetMissing", "SettingsSaveError", "TreeAccessError", "TreeExpandHint", "UpTooltip",
+        "ServiceTargetMissing", "SettingsSaveError", "MarkSaveError", "TabTransferError", "TreeAccessError", "TreeExpandHint", "UpTooltip",
         "ZeroItems", "VcsUnavailable", "VcsContains",
         "TerminalToggleTooltip", "TerminalRestartTooltip", "TerminalVisible", "TerminalHidden", "TerminalExited", "TerminalStartError",
         "TerminalColorHint", "TerminalColorInvalid", "TabAliasHint",
@@ -96,4 +96,3 @@ internal sealed partial class RegressionRunner
         });
     }
 }
-

@@ -53,6 +53,9 @@
         <TextBlock Grid.Column="1" Text="{Binding Name}" FontSize="{Binding FontSize, RelativeSource={RelativeSource AncestorType=Button}}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
         <TextBlock x:Name="BookmarkPath" Grid.Column="2" Style="{StaticResource SidebarFolderPath}"
                    FontSize="{Binding FontSize, RelativeSource={RelativeSource AncestorType=Button}}" />
+        <Canvas Grid.ColumnSpan="3" Height="12" VerticalAlignment="Center" IsHitTestVisible="False">
+          <controls:PathMark Canvas.Right="2" Path="{Binding FullPath}" HorizontalAlignment="Center" />
+        </Canvas>
       </Grid>
 
     </DataTemplate>
@@ -260,6 +263,9 @@
               <ContentPresenter x:Name="HeaderHost" ContentSource="Header" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                                 VerticalAlignment="Center" RecognizesAccessKey="True" />
             </Border>
+            <Canvas Grid.Column="1" Grid.ColumnSpan="2" Height="12" VerticalAlignment="Center" IsHitTestVisible="False">
+              <controls:PathMark Canvas.Right="1" Path="{Binding FullPath}" HorizontalAlignment="Center" />
+            </Canvas>
             <controls:AnimatedDisclosure x:Name="ItemsReveal" Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2"
                                          IsExpanded="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}}">
               <ItemsPresenter x:Name="ItemsHost" />
@@ -401,20 +407,22 @@
     </Style>
     <DataTemplate x:Key="FileViewNameTemplate"><Grid><TextBlock Text="{Binding Name}" Style="{StaticResource RenameLabel}" TextTrimming="CharacterEllipsis" ToolTip="{Binding FullPath}" /><TextBox Style="{StaticResource RenameEditor}" FontSize="{DynamicResource UIFontFileList}" IsVisibleChanged="InlineRenameVisibleChanged" LostKeyboardFocus="InlineRenameLostFocus" /></Grid></DataTemplate>
     <DataTemplate x:Key="IconFileTemplate">
-      <StackPanel Margin="6,6,6,2"><controls:ShellIcon Path="{Binding FullPath}" VersionStatus="{Binding VersionStatus}" IsDirectory="{Binding IsDirectory}" ShowThumbnails="True" ThumbnailStamp="{Binding Modified.Ticks}" IconSize="{DynamicResource FileViewIconPixels}" Width="{DynamicResource FileViewIconSize}" Height="{DynamicResource FileViewIconSize}" VerticalAlignment="Center" />
+      <StackPanel Margin="6,6,6,2">
+        <controls:ShellIcon Path="{Binding FullPath}" VersionStatus="{Binding VersionStatus}" IsDirectory="{Binding IsDirectory}" ShowThumbnails="True" ThumbnailStamp="{Binding Modified.Ticks}" IconSize="{DynamicResource FileViewIconPixels}" Width="{DynamicResource FileViewIconSize}" Height="{DynamicResource FileViewIconSize}" VerticalAlignment="Center" />
         <Grid Margin="0,6,0,0">
           <TextBlock Text="{Binding Name}" TextWrapping="Wrap" TextAlignment="Center" MaxHeight="{DynamicResource FileViewNameHeight}" TextTrimming="CharacterEllipsis" Style="{StaticResource RenameLabel}" ToolTip="{Binding FullPath}" />
           <TextBox Style="{StaticResource RenameEditor}" TextAlignment="Center" FontSize="{DynamicResource UIFontFileList}" IsVisibleChanged="InlineRenameVisibleChanged" LostKeyboardFocus="InlineRenameLostFocus" />
         </Grid>
+        <controls:PathMark Path="{Binding FullPath}" Width="12" Height="12" HorizontalAlignment="Center" Margin="0,2,0,0" />
       </StackPanel>
     </DataTemplate>
     <DataTemplate x:Key="CompactFileTemplate">
-      <DockPanel Margin="4,2"><ContentControl DockPanel.Dock="Left" Content="{Binding}" Margin="0,0,6,0"><ContentControl.ContentTemplate><DataTemplate><controls:ShellIcon Path="{Binding FullPath}" VersionStatus="{Binding VersionStatus}" IsDirectory="{Binding IsDirectory}" ShowThumbnails="True" ThumbnailStamp="{Binding Modified.Ticks}" IconSize="{DynamicResource FileViewIconPixels}" Width="{DynamicResource FileViewIconSize}" Height="{DynamicResource FileViewIconSize}" VerticalAlignment="Center" /></DataTemplate></ContentControl.ContentTemplate></ContentControl>
+      <DockPanel Margin="4,2"><controls:PathMark Path="{Binding FullPath}" /><ContentControl DockPanel.Dock="Left" Content="{Binding}" Margin="0,0,6,0"><ContentControl.ContentTemplate><DataTemplate><controls:ShellIcon Path="{Binding FullPath}" VersionStatus="{Binding VersionStatus}" IsDirectory="{Binding IsDirectory}" ShowThumbnails="True" ThumbnailStamp="{Binding Modified.Ticks}" IconSize="{DynamicResource FileViewIconPixels}" Width="{DynamicResource FileViewIconSize}" Height="{DynamicResource FileViewIconSize}" VerticalAlignment="Center" /></DataTemplate></ContentControl.ContentTemplate></ContentControl>
         <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource FileViewNameTemplate}" VerticalAlignment="Center" />
       </DockPanel>
     </DataTemplate>
     <DataTemplate x:Key="TileFileTemplate">
-      <DockPanel Margin="6,4"><controls:ShellIcon Path="{Binding FullPath}" VersionStatus="{Binding VersionStatus}" IsDirectory="{Binding IsDirectory}" ShowThumbnails="True" ThumbnailStamp="{Binding Modified.Ticks}" IconSize="{DynamicResource FileViewIconPixels}" Width="{DynamicResource FileViewIconSize}" Height="{DynamicResource FileViewIconSize}" VerticalAlignment="Center" DockPanel.Dock="Left" Margin="0,0,10,0" />
+      <DockPanel Margin="6,4"><controls:PathMark Path="{Binding FullPath}" /><controls:ShellIcon Path="{Binding FullPath}" VersionStatus="{Binding VersionStatus}" IsDirectory="{Binding IsDirectory}" ShowThumbnails="True" ThumbnailStamp="{Binding Modified.Ticks}" IconSize="{DynamicResource FileViewIconPixels}" Width="{DynamicResource FileViewIconSize}" Height="{DynamicResource FileViewIconSize}" VerticalAlignment="Center" DockPanel.Dock="Left" Margin="0,0,10,0" />
         <StackPanel VerticalAlignment="Center"><ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource FileViewNameTemplate}" />
           <TextBlock Text="{Binding TypeName}" Style="{StaticResource TileMetadataText}" />
           <TextBlock Text="{Binding DisplaySize}" Style="{StaticResource TileMetadataText}" />
@@ -423,7 +431,7 @@
     </DataTemplate>
     <DataTemplate x:Key="ContentFileTemplate">
       <Border BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Padding="8,6">
-        <DockPanel><controls:ShellIcon Path="{Binding FullPath}" VersionStatus="{Binding VersionStatus}" IsDirectory="{Binding IsDirectory}" ShowThumbnails="True" ThumbnailStamp="{Binding Modified.Ticks}" IconSize="{DynamicResource FileViewIconPixels}" Width="{DynamicResource FileViewIconSize}" Height="{DynamicResource FileViewIconSize}" VerticalAlignment="Center" DockPanel.Dock="Left" Margin="0,0,14,0" />
+        <DockPanel><controls:PathMark Path="{Binding FullPath}" /><controls:ShellIcon Path="{Binding FullPath}" VersionStatus="{Binding VersionStatus}" IsDirectory="{Binding IsDirectory}" ShowThumbnails="True" ThumbnailStamp="{Binding Modified.Ticks}" IconSize="{DynamicResource FileViewIconPixels}" Width="{DynamicResource FileViewIconSize}" Height="{DynamicResource FileViewIconSize}" VerticalAlignment="Center" DockPanel.Dock="Left" Margin="0,0,14,0" />
           <StackPanel VerticalAlignment="Center"><ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource FileViewNameTemplate}" />
             <TextBlock Text="{Binding TypeName}" Style="{StaticResource TileMetadataText}" />
             <TextBlock Text="{Binding DisplayModified}" Style="{StaticResource TileMetadataText}" />
@@ -538,7 +546,7 @@
               <MenuItem Tag="AddCategory" Header="{DynamicResource TextAddCategory}" Click="AddCategoryClick" />
             </ContextMenu>
           </Border.ContextMenu>
-          <Grid ClipToBounds="True">
+          <Grid ClipToBounds="True" controls:PathMark.SidebarViewport="{Binding ElementName=SidebarScroll}">
             <ScrollViewer x:Name="SidebarScroll" Margin="12,16,10,12" ClipToBounds="True" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" ScrollChanged="SidebarScrollChanged" PreviewMouseWheel="SidebarPreviewMouseWheel">
               <ItemsControl x:Name="SidebarSectionsList">
                 <ItemsControl.Resources>
@@ -791,8 +799,9 @@
               <DataGrid.Columns>
                 <DataGridTemplateColumn Header="{DynamicResource TextNameColumn}" Width="*" MinWidth="230" SortMemberPath="Name" SortDirection="Ascending">
                   <DataGridTemplateColumn.CellTemplate><DataTemplate><Grid>
-                    <Grid.ColumnDefinitions><ColumnDefinition Width="26" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                    <controls:ShellIcon Path="{Binding FullPath}" VersionStatus="{Binding VersionStatus}" IsDirectory="{Binding IsDirectory}" Width="16" Height="16" HorizontalAlignment="Left" VerticalAlignment="Center" />
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="38" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                    <controls:PathMark Path="{Binding FullPath}" />
+                    <controls:ShellIcon Margin="12,0,0,0" Path="{Binding FullPath}" VersionStatus="{Binding VersionStatus}" IsDirectory="{Binding IsDirectory}" Width="16" Height="16" HorizontalAlignment="Left" VerticalAlignment="Center" />
                     <TextBlock Grid.Column="1" Text="{Binding Name}" Style="{StaticResource RenameLabel}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding FullPath}" />
                     <TextBox Grid.Column="1" Style="{StaticResource RenameEditor}" FontSize="{DynamicResource UIFontFileList}" IsVisibleChanged="InlineRenameVisibleChanged" LostKeyboardFocus="InlineRenameLostFocus" />
                     <Button x:Name="RowPinButton" Grid.Column="2" Style="{StaticResource FilePinButton}" Click="FilePinClick" />

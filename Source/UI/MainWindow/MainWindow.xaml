@@ -78,6 +78,7 @@
                     <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="22" /><ColumnDefinition Width="22" /></Grid.ColumnDefinitions>
                     <Button Click="SelectTabClick" Padding="6,2" MinWidth="78" HorizontalContentAlignment="Left" ToolTip="{Binding Page.TabPath}" AutomationProperties.Name="{Binding Page.TabTitle}">
                       <StackPanel Orientation="Horizontal">
+                        <controls:PathMark Path="{Binding Page.TabPath}" IncludeAncestors="True" />
                         <controls:ShellIcon Path="{Binding Page.TabPath}" IsDirectory="True" Width="14" Height="14" VerticalAlignment="Center" Margin="0,0,5,0" />
                         <TextBlock Text="{Binding Page.TabTitle}" FontSize="{DynamicResource UIFontTabs}" VerticalAlignment="Center" />
                       </StackPanel>

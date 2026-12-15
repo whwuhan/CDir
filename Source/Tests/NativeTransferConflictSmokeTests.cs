@@ -24,6 +24,24 @@ public partial class ExplorerTab
                 && (ShellContextMenu.TransferOperationFlags(true) & 0x20000040u) == 0
                 && (ShellContextMenu.TransferOperationFlags(false, RecordUndo: false) & 0x20000040u) == 0,
                 "Production enables Windows progress confirmation and undo while quiet checks never modify the user's global undo stack");
+            var OldRoot = Directory.CreateDirectory(Path.Combine(Fixture, "OldMarked")).FullName;
+            var OldChild = Path.Combine(OldRoot, "Child.txt");
+            File.WriteAllText(OldChild, "owned");
+            PathMarks.Toggle([OldRoot, OldChild], 5);
+            var OnMoved = PathMarks.PrepareMove([OldRoot]);
+            var NewRoot = Directory.CreateDirectory(Path.Combine(Fixture, "NewMarked")).FullName;
+            var NewChild = Path.Combine(NewRoot, "Child.txt");
+            File.Copy(OldChild, NewChild);
+            Check(PathMarks.Get(NewRoot) < 0 && PathMarks.Get(NewChild) < 0, "Copies do not inherit marks");
+            File.Delete(OldChild);
+            Directory.Delete(OldRoot);
+            OnMoved(OldRoot, NewRoot);
+            Directory.CreateDirectory(OldRoot);
+            File.WriteAllText(OldChild, "replacement");
+            PathMarks.Reload();
+            Check(PathMarks.Common([NewRoot, NewChild]) == 5 && PathMarks.Get(OldRoot) < 0 && PathMarks.Get(OldChild) < 0,
+                "A move that creates new filesystem identities carries folder and nested marks without marking replacements");
+            PathMarks.Toggle([NewRoot, NewChild], 5);
             foreach (var Move in new[] { false, true })
             {
                 var Root = Directory.CreateDirectory(Path.Combine(Fixture, Move ? "NativeMoveConflict" : "NativeCopyConflict")).FullName;
@@ -41,12 +59,17 @@ public partial class ExplorerTab
                 this.Files.OperationHistory = History;
                 await this.NavigateAsync(Target, RecordHistory: false);
                 this.ReplaceTransferConflictsInSmoke = true;
+                PathMarks.Toggle([Path.Combine(Source, "Same.txt")], 1);
                 Check(await this.TransferFilesAsync([Path.Combine(Source, "Same.txt"), SourceFolder], Target, Move)
                     && File.ReadAllText(Path.Combine(Target, "Same.txt")) == "New content"
                     && File.ReadAllText(Path.Combine(TargetFolder, "Replace.txt")) == "New nested content"
                     && File.ReadAllText(Path.Combine(TargetFolder, "Retained.txt")) == "Keep target-only item"
                     && File.Exists(Path.Combine(TargetFolder, "Added.txt")) && this.Entries.Any(Entry => Entry.Name == "Shared"),
                     "Windows " + (Move ? "move" : "copy") + " replaces chosen conflicts merges folders and refreshes the visible destination");
+                PathMarks.Reload();
+                Check(PathMarks.Get(Path.Combine(Target, "Same.txt")) == (Move ? 1 : -1),
+                    "Shell conflict resolution honors the move or copy mark policy");
+                PathMarks.Toggle([Path.Combine(Move ? Target : Source, "Same.txt")], 1);
                 Check(Move ? !Directory.EnumerateFileSystemEntries(Source).Any() : Directory.GetFileSystemEntries(Source).Length == 2,
                     "Windows conflict handling preserves or removes each original according to copy or move mode");
                 Check(!History.CanUndo && !History.CanRedo && !Directory.EnumerateDirectories(History.JournalRoot, "Data", SearchOption.AllDirectories).Any(),

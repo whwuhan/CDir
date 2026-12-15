@@ -56,6 +56,7 @@ public partial class MainWindow
         // Below the last positive ten-point step, continue with relative steps.
         var Zoom = Key switch
         {
+            Key.D0 or Key.NumPad0 => DefaultUiZoom,
             Key.OemPlus or Key.Add => Current < UiZoomStep ? Math.Min(UiZoomStep, Current / SmallZoomRatio) : Current + UiZoomStep,
             Key.OemMinus or Key.Subtract => Current > UiZoomStep ? Current - UiZoomStep : Current * SmallZoomRatio,
             _ => 0

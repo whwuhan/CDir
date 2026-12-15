@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text.Json;
@@ -37,9 +37,13 @@ public partial class ExplorerTab
         }
         static IEnumerable<ShellContextMenu.MenuEntry> Flatten(IEnumerable<ShellContextMenu.MenuEntry> Entries) =>
             Entries.SelectMany(Entry => new[] { Entry }.Concat(Flatten(Entry.Children)));
-        bool DismissMenu(Func<uint> Show)
+        bool DismissMenu(Func<uint> Show, bool RequireOpenAtTick = false) =>
+            DismissMenuAsync(() => Task.FromResult(Show()), RequireOpenAtTick).GetAwaiter().GetResult();
+
+        async Task<bool> DismissMenuAsync(Func<Task<uint>> Show, bool RequireOpenAtTick)
         {
             var WasNativeMenuVisible = false;
+            var StillOpenAtTick = false;
             var Ticks = 0;
             IntPtr ObserveMenuLoop(IntPtr Window, int Message, IntPtr WParam, IntPtr LParam, ref bool Handled)
             {
@@ -55,6 +59,7 @@ public partial class ExplorerTab
                 var Visible = GetShellSmokeGuiInfo(GetShellSmokeThreadId(), ref State)
                     && State.MenuOwner == Source.Handle && (State.Flags & 4) != 0;
                 WasNativeMenuVisible |= Visible;
+                StillOpenAtTick |= Visible;
                 // Shell extensions may initialize before TrackPopupMenu begins. Only
                 // dismiss the owned menu after observing it, with a bounded fallback.
                 if (Visible || ++Ticks >= 40) EndShellSmokeMenu();
@@ -62,13 +67,28 @@ public partial class ExplorerTab
             var Timer = SetShellSmokeTimer(Source.Handle, 0xCD17, 250, Cancel);
             if (Timer == 0) throw new System.ComponentModel.Win32Exception();
             Source.AddHook(ObserveMenuLoop);
-            try { Check(Show() == 0, "Dismissing an owned native popup returns no command"); }
+            try { Check(await Show() == 0, "Dismissing an owned native popup returns no command"); }
             finally { Source.RemoveHook(ObserveMenuLoop); KillShellSmokeTimer(Source.Handle, Timer); GC.KeepAlive(Cancel); }
-            return WasNativeMenuVisible;
+            return RequireOpenAtTick ? StillOpenAtTick : WasNativeMenuVisible;
         }
         try
         {
             Check(this.FileGrid.ContextMenu.Items.Count == 0, "The file list keeps the native menu host without a separate WPF fallback menu");
+            var Original = Directory.CreateDirectory(Path.Combine(Fixture, "Marked")).FullName;
+            var Document = Path.Combine(Original, "Marked.txt");
+            File.WriteAllText(Document, "keep");
+            PathMarks.Toggle([Original, Document], 2);
+            var RenamedMarkFolder = Path.Combine(Fixture, "RenamedMarkFolder");
+            Directory.Move(Original, RenamedMarkFolder);
+            Directory.CreateDirectory(Original);
+            File.WriteAllText(Document, "new");
+            var Moved = Path.Combine(OtherFolder, "Moved.txt");
+            File.Move(Path.Combine(RenamedMarkFolder, "Marked.txt"), Moved);
+            PathMarks.Reload();
+            Check(PathMarks.Common([RenamedMarkFolder, Moved]) == 2 && PathMarks.Get(Original) == -1 && PathMarks.Get(Document) == -1,
+                "RenamedMarkFolder folders and moved files retain identity after reload while replacements stay unmarked");
+            PathMarks.Toggle([RenamedMarkFolder, Moved], 2);
+            File.Delete(Moved);
             var Cases = new (string Name, string Current, string[] Paths)[]
             {
                 ("File", Folder, [FilePath]), ("Folder", Fixture, [Folder]),
@@ -168,6 +188,37 @@ public partial class ExplorerTab
             }
             finally { if (WatcherEnabled && ReferenceEquals(Watcher, this.Watcher)) Watcher!.EnableRaisingEvents = true; }
             this.SelectPath(FilePath);
+            using (var Colors = new ShellContextMenu(Source.Handle, Folder, [FilePath, Subfolder]))
+            {
+                const int Cell = 36;
+                var Pixels = ShellContextMenu.RenderMarkRow(Cell, 0);
+                Check(Pixels.Chunk(4).Select(Pixel => BitConverter.ToUInt32(Pixel)).Distinct().Count() > 20,
+                    "The selected ring and dots use blended edge pixels at 150 percent DPI");
+                if (AppMain.ScreenshotPath is { } Output)
+                {
+                    var Width = Cell * PathMarks.Palette.Length;
+                    var Image = System.Windows.Media.Imaging.BitmapSource.Create(Width, Cell, 96, 96,
+                        System.Windows.Media.PixelFormats.Pbgra32, null, Pixels, Width * 4);
+                    var Encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                    Encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(Image));
+                    using var Stream = File.Create(Path.Combine(Path.GetDirectoryName(Output)!, "NativeMarks.png"));
+                    Encoder.Save(Stream);
+                }
+                Check(Pixels[3] == 0, "The color layer leaves the native menu background transparent");
+                Colors.AddMarkRow(1);
+                Check(Colors.NativeMarkRow, "The mark command preserves system menu styling without owner draw");
+                var Anchor = this.FileGrid.PointToScreen(new Point(24, 32));
+                Check(DismissMenu(() => Colors.Show(Source, Anchor), RequireOpenAtTick: true),
+                    "The native popup stays open after showing its color overlay");
+                var (X, Y) = Colors.FirstMarkCenter;
+                Check(Colors.MarkDraws > 0 && X >= Anchor.X && Math.Abs(Y - Anchor.Y - 12) < 10
+                    && Enumerable.Range(0, 7).All(I => Colors.MarkAt(X + I * 24, Y) == I)
+                    && Colors.MarkAt(X - 24, Y) == -1, $"Native menu draws seven distinct color targets ({X},{Y}, anchor={Anchor}, drawn={Colors.MarkDraws})");
+                PathMarks.Toggle([FilePath, Subfolder], 3);
+                Check(PathMarks.Common([FilePath.ToUpperInvariant(), Subfolder + Path.DirectorySeparatorChar]) == 3,
+                    "Files and folders share normalized marks");
+                PathMarks.Toggle([FilePath, Subfolder], 3);
+            }
             using (var Menu = new ShellContextMenu(Source.Handle, Folder, [FilePath]))
             {
                 var Rename = Flatten(Menu.ReadEntries()).Single(Entry => string.Equals(Menu.DescribeCommand(Entry.Id), "rename", StringComparison.OrdinalIgnoreCase));
@@ -205,9 +256,17 @@ public partial class ExplorerTab
             var BeforeVersion = this.NavigationVersion;
             var Opening = (ContextMenuEventArgs)Activator.CreateInstance(typeof(ContextMenuEventArgs),
                 BindingFlags.Instance | BindingFlags.NonPublic, null, [this.FileGrid, true, -1d, -1d], null)!;
-            var NativeMenuShown = DismissMenu(() => { this.FileGrid.RaiseEvent(Opening); return 0; });
-            Check(NativeMenuShown && Opening.Handled && !this.FileGrid.ContextMenu.IsOpen,
-                "The real file-list context-menu event opens only the native Windows menu"
+            var DeferredUntilAfterInput = false;
+            var NativeMenuShown = await DismissMenuAsync(async () =>
+            {
+                this.FileGrid.RaiseEvent(Opening);
+                DeferredUntilAfterInput = this.ShellMenuOpen && Opening.Handled;
+                var PopupDeadline = Environment.TickCount64 + 15000;
+                while (this.ShellMenuOpen && Environment.TickCount64 < PopupDeadline) await Task.Delay(20);
+                return 0u;
+            }, RequireOpenAtTick: true);
+            Check(NativeMenuShown && DeferredUntilAfterInput && !this.ShellMenuOpen && !this.FileGrid.ContextMenu.IsOpen,
+                "The file-list context-menu event returns before the native popup opens and waits for dismissal"
                 + $" (native={NativeMenuShown}, handled={Opening.Handled}, fallback={this.FileGrid.ContextMenu.IsOpen}, loading={this.Loading}, busy={this.OperationBusy}, menuOpen={this.ShellMenuOpen}, status={this.StatusText.Text})");
             Check(this.NavigationVersion == BeforeVersion && this.History.SequenceEqual(BeforeHistory)
                 && this.SelectedEntries().Select(Entry => Entry.FullPath).SequenceEqual(Selected) && SamePath(this.CurrentPath, Folder)

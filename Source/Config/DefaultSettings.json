@@ -712,8 +712,7 @@
     "TerminalFontIncrease": "",
     "TerminalFontDecrease": "",
     "TerminalFontIncreaseWheel": "Ctrl+WheelUp",
-    "TerminalFontDecreaseWheel": "Ctrl+WheelDown",
-    "TerminalFontReset": "Ctrl+0"
+    "TerminalFontDecreaseWheel": "Ctrl+WheelDown"
   },
   "ShowSidebar": true,
   "SidebarWidth": 514,

@@ -5,7 +5,9 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using CDir.Controls;
 using CDir.Localization;
+using CDir.Services;
 
 namespace CDir.UI;
 
@@ -59,14 +61,27 @@ public partial class ExplorerTab
             await Page.WaitUntilReadyAsync();
             return Page;
         }
+        PathMark HeaderMark(ExplorerTab Page)
+        {
+            Probe!.UpdateLayout();
+            var Header = Probe.Headers.Single(Header => ReferenceEquals(Header.Page, Page));
+            var Items = Probe.PinnedHeaders.Contains(Header) ? Probe.PinnedTabHeaders : Probe.TabHeaders;
+            return FindVisualChild<PathMark>((ContentPresenter)Items.ItemContainerGenerator.ContainerFromItem(Header))!;
+        }
+        async Task WaitForMark(ExplorerTab Page, int Color, string Message)
+        {
+            var Deadline = Environment.TickCount64 + 5000;
+            while (HeaderMark(Page).MarkColor != Color && Environment.TickCount64 < Deadline) await Task.Delay(15);
+            Check(HeaderMark(Page).MarkColor == Color, Message);
+        }
         void CheckCompact(ContextMenu Menu, double FontSize)
         {
-            var Items = Menu.Items.OfType<MenuItem>().ToArray();
+            var Items = Menu.Items.OfType<MenuItem>().Where(Item => Item.Tag is string).ToArray();
             var Width = Items.Max(Item => new FormattedText(Item.Header.ToString()!, LanguageService.Culture, Item.FlowDirection,
                 new Typeface(Item.FontFamily, Item.FontStyle, Item.FontWeight, Item.FontStretch), Item.FontSize,
                 Item.Foreground, VisualTreeHelper.GetDpi(Item).PixelsPerDip).WidthIncludingTrailingWhitespace);
             Check(Items.All(Item => Item.FontSize == FontSize && Item.ActualHeight <= FontSize * 1.4 + 8)
-                && Menu.ActualWidth <= Width + 25,
+                && Menu.ActualWidth <= Math.Max(140, Width) + 25,
                 "Compact tab menu preserves the configured font and removes excess row padding and icon gutters: " + FontSize);
             Check(Menu.Items.OfType<Separator>().All(Separator => Separator.Margin.Left == 2 && Separator.Margin.Right == 2
                 && Separator.ActualWidth >= Items.Max(Item => Item.ActualWidth) - 5),
@@ -83,13 +98,55 @@ public partial class ExplorerTab
             var C = await Add();
             var D = await Add();
             var E = await Add();
+            var MarkMenu = await Open(C);
+            var Colors = (UniformGrid)((MenuItem)MarkMenu.Items[0]).Header;
+            Check(Colors.Children.Count == 7 && Colors.ActualHeight <= 24, "The tab menu has one compact color row");
+            ((Button)Colors.Children[2]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(Services.PathMarks.Get(C.TabPath) == 2 && AppMain.IsInsideSmokeScope(Services.PathMarks.FileName)
+                && File.Exists(Services.PathMarks.FileName), "Tab marks persist inside the owned test directory");
+            MarkMenu = await Open(C);
+            ((Button)((UniformGrid)((MenuItem)MarkMenu.Items[0]).Header).Children[2]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(Services.PathMarks.Get(C.TabPath) == -1, "Choosing the active tab color clears the mark");
+            var Root = Directory.CreateDirectory(Path.Combine(AppMain.SmokeRoot!, "Tab mark " + Guid.NewGuid().ToString("N"))).FullName;
+            var Parent = Directory.CreateDirectory(Path.Combine(Root, "Parent")).FullName;
+            var Child = Directory.CreateDirectory(Path.Combine(Parent, "Intermediate", "Child")).FullName;
+            var Sibling = Directory.CreateDirectory(Parent + " Other").FullName;
+            try
+            {
+                await A.NavigateAsync(Child, SyncNavigationTree: false);
+                await C.NavigateAsync(Sibling, SyncNavigationTree: false);
+                PathMarks.Toggle([Root], 1);
+                PathMarks.Toggle([Parent], 4);
+                await WaitForMark(A, 4, "An inactive tab shows its nearest marked ancestor across an unmarked intermediate folder");
+                await WaitForMark(C, 1, "A similarly named sibling only inherits from its actual ancestor");
+                Check(PathMarks.Get(Child) == -1, "The inherited tab color does not write a direct mark to the child");
+                Probe.SetTabPinned(A, true);
+                PathMarks.Toggle([Child], 6);
+                await WaitForMark(A, 6, "A pinned tab displays its direct mark ahead of inherited colors");
+                PathMarks.Toggle([Child], 6);
+                await WaitForMark(A, 4, "Clearing the tab's direct mark restores its nearest ancestor's color");
+                PathMarks.Toggle([Parent], 4);
+                await WaitForMark(A, 1, "Clearing the nearest ancestor falls back to the next marked ancestor");
+                PathMarks.Toggle([Root], 1);
+                await WaitForMark(A, -1, "Clearing the last ancestor removes the inherited tab color");
+                PathMarks.Toggle([Parent], 4);
+                await WaitForMark(A, 4, "Adding an ancestor mark updates the open tab");
+                await A.NavigateAsync(Sibling, SyncNavigationTree: false);
+                await WaitForMark(A, -1, "Navigating outside a marked subtree clears the inherited color");
+            }
+            finally
+            {
+                Probe.SetTabPinned(A, false);
+                foreach (var Path in new[] { Child, Parent, Root })
+                    if (PathMarks.Get(Path) is var Color && Color >= 0) PathMarks.Toggle([Path], Color);
+            }
             foreach (var Language in LanguageService.SupportedLanguages)
             {
                 E.ChangeLanguage(Language.Code, Persist: false);
                 var Menu = await Open(C);
-                Check(Menu.Items.Cast<object>().Select(Item => Item is MenuItem Action ? Action.Tag?.ToString() : "Separator")
+                Check(Menu.Items.Cast<object>().Skip(1).Select(Item => Item is MenuItem Action ? Action.Tag?.ToString() : "Separator")
                     .SequenceEqual(new[] { "RenameTab", "Separator", "CloseRightTabs", "CloseLeftTabs", "CloseOtherTabs", "Separator", "CloseTab" })
-                    && Menu.Items.OfType<MenuItem>().All(Item => Item.Header?.ToString() == LanguageService.Text((string)Item.Tag)),
+                    && Menu.Items.OfType<MenuItem>().Skip(1).All(Item => Item.Header?.ToString() == LanguageService.Text((string)Item.Tag)),
                     Language.Code + " displays Rename, separator, Close Right, Close Left, Close Others, separator and Close in order: "
                     + string.Join(" | ", Menu.Items.OfType<MenuItem>().Select(Item => Item.Tag + "=" + Item.Header)));
                 CheckCompact(Menu, InitialFonts["Menus"]);

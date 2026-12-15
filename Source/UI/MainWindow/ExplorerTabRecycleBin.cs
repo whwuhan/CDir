@@ -66,8 +66,7 @@ public partial class ExplorerTab
         string? FailureNotice = null;
         try
         {
-            this.Watcher?.Dispose();
-            this.Watcher = null;
+            this.StopWatchingFolder();
             this.RefreshTimer.Stop();
             this.VersionCancellation?.Cancel();
             this.CurrentPath = ShellLocations.RecycleBin;

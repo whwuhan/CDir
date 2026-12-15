@@ -91,7 +91,7 @@ public partial class ExplorerTab
                 "The fit menu keeps readable menu fonts and compact item spacing");
             Capture("ColumnFitMenu", Menu, Menu.ActualWidth, Menu.ActualHeight);
             Menu.IsOpen = false; Fit.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); await Settle();
-            var NameCellAllowance = 42 + FilePinButtonWidth;
+            var NameCellAllowance = 42 + 12 + FilePinButtonWidth;
             var ContentWidth = TextWidth(A, LongName, A.FileGrid.FontSize) + NameCellAllowance;
             Check(Name.Width.IsAbsolute && Name.ActualWidth >= ContentWidth && Name.ActualWidth <= ContentWidth + 5,
                 "Fitting measures the longest off-screen Unicode filename including its icon, pin button and cell padding");

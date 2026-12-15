@@ -248,6 +248,9 @@ public partial class ExplorerTab
             }
             var NativeGuides = (CDir.Controls.TreeBranchLines)FirstItem.Template.FindName("BranchLines", FirstItem);
             var NativePen = Strokes(VisualTreeHelper.GetDrawing(NativeGuides)).First(Stroke => Stroke.Pen is not null).Pen;
+            Check(NativePen.Thickness == 1 && NativePen.Brush is SolidColorBrush { Color: var GuideColor }
+                && GuideColor == Color.FromRgb(0xA0, 0xA0, 0xA0) && NativePen.DashStyle.Dashes.SequenceEqual(new[] { 1d, 2d }),
+                "Folder guides use the original one-DIP gray dashed stroke");
             Check(Strokes(VisualTreeHelper.GetDrawing(PinnedGuides(Parent))).All(Stroke => Stroke.Pen is { } Pen
                 && Pen.Thickness == NativePen.Thickness && Pen.Brush.ToString() == NativePen.Brush.ToString()
                 && Pen.DashStyle.Dashes.SequenceEqual(NativePen.DashStyle.Dashes)),

@@ -7,7 +7,8 @@ using CDir.Models;
 namespace CDir.Services;
 
 // Live snapshots travel over a per-user pipe, independently of the shared settings files.
-internal sealed class InstanceWorkspaceService(Func<Task<WorkspaceState?>> Capture) : IDisposable
+internal sealed class InstanceWorkspaceService(Func<Task<WorkspaceState?>> Capture,
+    Func<int, int, WorkspaceTabState, Task<bool>>? ImportDetachedTab = null) : IDisposable
 {
     private readonly CancellationTokenSource Stop = new();
     private Mutex? UserRegistration;
@@ -20,6 +21,8 @@ internal sealed class InstanceWorkspaceService(Func<Task<WorkspaceState?>> Captu
         {
             if (AppMain.SmokeTest) throw new InvalidOperationException("UI checks cannot register as a user instance.");
             this.UserRegistration = new Mutex(false, RegistrationName(Environment.ProcessId));
+            if (ImportDetachedTab is not null)
+                _ = TabExchange.ListenForDetachedDropsAsync(ImportDetachedTab, this.Stop.Token);
         }
         _ = this.ServeAsync();
     }
@@ -75,6 +78,21 @@ internal sealed class InstanceWorkspaceService(Func<Task<WorkspaceState?>> Captu
         catch (Exception Error) when (Error is IOException or OperationCanceledException or JsonException or UnauthorizedAccessException) { return null; }
     }
 
+    internal static async Task<WorkspaceState?> ReadStartupWorkspaceAsync(int[] Peers, int? CloneFrom,
+        Func<int, Task<WorkspaceState?>>? Read = null)
+    {
+        Read ??= ReadAsync;
+        // Every pipe has its own timeout. Start them together so an unresponsive
+        // peer cannot delay requests to the other instances.
+        var Targets = CloneFrom is { } Id && Peers.Contains(Id) ? [Id] : Peers;
+        var Snapshots = await Task.WhenAll(Targets.Select(Read)).ConfigureAwait(false);
+        var Latest = Snapshots.Where(State => State is { Version: 1, Tabs.Count: > 0 }
+                && State.Tabs.All(Tab => Tab is not null && Tab.Settings is not null))
+            .MaxBy(State => State!.LastActivatedUtc);
+        if (Latest is not null) Latest.OtherWindows = null; // Clone only the active window.
+        return Latest;
+    }
+
     private async Task ServeAsync()
     {
         while (!this.Stop.IsCancellationRequested)
@@ -83,16 +101,16 @@ internal sealed class InstanceWorkspaceService(Func<Task<WorkspaceState?>> Captu
             {
                 using var Pipe = new NamedPipeServerStream(PipeName(Environment.ProcessId), PipeDirection.Out, 1,
                     PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-                await Pipe.WaitForConnectionAsync(this.Stop.Token);
+                await Pipe.WaitForConnectionAsync(this.Stop.Token).ConfigureAwait(false);
                 using var Timeout = CancellationTokenSource.CreateLinkedTokenSource(this.Stop.Token);
                 Timeout.CancelAfter(TimeSpan.FromSeconds(3));
-                var State = await Capture().WaitAsync(Timeout.Token);
-                await JsonSerializer.SerializeAsync(Pipe, State, cancellationToken: Timeout.Token);
+                var State = await Capture().WaitAsync(Timeout.Token).ConfigureAwait(false);
+                await JsonSerializer.SerializeAsync(Pipe, State, cancellationToken: Timeout.Token).ConfigureAwait(false);
             }
             catch (Exception Error) when (Error is IOException or OperationCanceledException or UnauthorizedAccessException or InvalidOperationException)
             {
                 // A failed pipe creation must not spin on the UI thread.
-                if (!this.Stop.IsCancellationRequested) await Task.Delay(100);
+                if (!this.Stop.IsCancellationRequested) await Task.Delay(100).ConfigureAwait(false);
             }
         }
     }

@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -48,8 +48,8 @@ public partial class ExplorerTab
             await Settle();
             Menu.IsOpen = true;
             await Settle();
-            Check(Menu.IsOpen && Menu.Items[1] is MenuItem { Tag: "CollapseAllSubfolders" }
-                && Menu.Items[2] is Separator && Menu.Items[3] is MenuItem { Tag: "NewFolder" } Action
+            Check(Menu.IsOpen && Menu.Items[0] is MenuItem { Header: System.Windows.Controls.Primitives.UniformGrid } && Menu.Items[2] is MenuItem { Tag: "CollapseAllSubfolders" }
+                && Menu.Items[3] is Separator && Menu.Items[4] is MenuItem { Tag: "NewFolder" } Action
                 && Action.Header?.ToString() == LanguageService.Text("NewFolder"),
                 "A directory menu places localized New Folder after a separator below Collapse All Subfolders"
                 + $" (open={Menu.IsOpen}, context={Menu.DataContext?.GetType().Name}, target={Target.DataContext?.GetType().Name}, items={string.Join(',', Menu.Items.OfType<MenuItem>().Select(Item => Item.Tag))})");

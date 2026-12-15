@@ -82,7 +82,7 @@ public partial class ExplorerTab
                 Dialog.Categories.SelectedItem = Dialog.ShortcutsCategory;
                 Dialog.UpdateLayout();
                 Check(Dialog.ShortcutsPanel.IsVisible && !Dialog.GeneralPanel.IsVisible && !Dialog.UIPanel.IsVisible
-                    && Dialog.ShortcutEditors.Count == 26 && Dialog.ShortcutRows.Values.All(Row => Row.IsVisible)
+                    && Dialog.ShortcutEditors.Count == 25 && Dialog.ShortcutRows.Values.All(Row => Row.IsVisible)
                     && Dialog.ShortcutGroups.Count == 5,
                     "The keyboard shortcuts page lists twenty-six customizable bindings in five groups");
                 foreach (var Language in LanguageService.SupportedLanguages)
@@ -122,7 +122,7 @@ public partial class ExplorerTab
                 Check(this.ShortcutBindings["ToggleSidebar"] == "", "The sidebar shortcut can be unassigned");
                 Dialog.ShortcutResetButtons["ToggleSidebar"].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Check(this.ShortcutBindings["ToggleSidebar"] == "Alt+Q", "Reset restores the sidebar shortcut to Alt+Q");
-                foreach (var Id in new[] { "Copy", "Cut", "Paste", "NewWindow", "TerminalFontIncreaseWheel", "TerminalFontDecreaseWheel", "UiZoomIn", "UiZoomOut" })
+                foreach (var Id in new[] { "Copy", "Cut", "Paste", "NewWindow", "TerminalFontIncreaseWheel", "TerminalFontDecreaseWheel", "UiZoomIn", "UiZoomOut", "UiZoomReset" })
                 {
                     Check(!Dialog.ShortcutRows.ContainsKey(Id) && !Dialog.ShortcutEditors.ContainsKey(Id)
                         && !Dialog.ShortcutClearButtons.ContainsKey(Id) && !Dialog.ShortcutResetButtons.ContainsKey(Id)
@@ -173,8 +173,8 @@ public partial class ExplorerTab
                 Check(!Dialog.SetShortcut("Search", "Ctrl++") && !Dialog.SetShortcut("TerminalFontDecrease", "Ctrl+-")
                     && !this.ChangeShortcut("Search", "Ctrl+Add"), "UI zoom keys and their aliases are reserved");
                 var Legacy = KeyboardShortcut.Resolve(new Dictionary<string, string>
-                    { ["TerminalFontIncrease"] = "Ctrl++", ["TerminalFontDecrease"] = "F7", ["Search"] = "F8" });
-                Check(Legacy["TerminalFontIncrease"] == "" && Legacy["TerminalFontDecrease"] == "F7"
+                    { ["TerminalFontIncrease"] = "Ctrl++", ["TerminalFontReset"] = "Ctrl+0", ["TerminalFontDecrease"] = "F7", ["Search"] = "F8" });
+                Check(!Legacy.ContainsKey("TerminalFontReset") && Legacy["UiZoomReset"] == "Ctrl+0" && Legacy["TerminalFontIncrease"] == "" && Legacy["TerminalFontDecrease"] == "F7"
                     && Legacy["Search"] == "F8", "Legacy shortcut conflicts are cleared without dropping personal bindings");
                 Check(!Dialog.RecordShortcutWheel("TerminalFontIncreaseWheel", 120, ModifierKeys.Alt)
                     && !Dialog.SetShortcut("TerminalFontIncreaseWheel", "Alt+WheelUp")
@@ -182,11 +182,11 @@ public partial class ExplorerTab
                     && !Dialog.SetShortcut("TerminalFontIncrease", "Alt+WheelUp")
                     && Dialog.SetShortcut("TerminalFontIncrease", "F6"),
                     "Wheel zoom is fixed while keyboard font shortcuts remain customizable");
-                Check(Dialog.ShortcutEditors["TerminalFontReset"].Text == "Ctrl+0"
-                    && Dialog.SetShortcut("TerminalFontReset", "Ctrl+R")
-                    && KeyboardShortcut.Match(this.ShortcutBindings, Key.R, ModifierKeys.Control)?.Id == "TerminalFontReset",
-                    "The terminal font reset shortcut is listed and can be rebound");
-                Dialog.ShortcutResetButtons["TerminalFontReset"].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(!Dialog.ShortcutEditors.ContainsKey("TerminalFontReset")
+                    && !Dialog.SetShortcut("TerminalFontReset", "Ctrl+R")
+                    && !Dialog.SetShortcut("Search", "Ctrl+0")
+                    && !this.ChangeShortcut("Search", "Ctrl+NumPad0"),
+                    "Both zero keys are reserved for the fixed focus-dependent reset");
                 Check(Dialog.SetShortcut("NewFolder", "Ctrl+Shift+K")
                     && Application.Current.Resources["TextNewFolderTooltip"].ToString()!.Contains("Ctrl+Shift+K")
                     && this.ShortcutHelpBody().Contains("Ctrl+Shift+K"), "Tooltips and help reflect changed shortcuts without changing Windows Shell menus");
@@ -261,7 +261,7 @@ public partial class ExplorerTab
                 Check(this.Settings.Shortcuts is null && KeyboardShortcut.All.All(Item => this.ShortcutBindings[Item.Id] == Item.DefaultGesture)
                     && KeyboardShortcut.All.Where(Item => !Item.IsFixed).All(Item => Dialog.ShortcutEditors[Item.Id].Text
                         == (Item.DefaultGesture.Length > 0 ? Item.DefaultGesture : LanguageService.Text("ShortcutUnassigned")))
-                    && Dialog.ShortcutEditors.Count == 26, "Restore Default Settings resets every shortcut and only refreshes customizable rows");
+                    && Dialog.ShortcutEditors.Count == 25, "Restore Default Settings resets every shortcut and only refreshes customizable rows");
                 Check(Dialog.CopyOnDropCheck.IsChecked == DefaultSettings.Current.CopyOnDrop
                     && this.Settings.CopyOnDrop == DefaultSettings.Current.CopyOnDrop,
                     "Restore Default Settings restores the bundled drag mode");

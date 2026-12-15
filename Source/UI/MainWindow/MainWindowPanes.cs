@@ -200,8 +200,7 @@ public partial class MainWindow
 
     private void WindowPaneDragOver(object Sender, DragEventArgs E)
     {
-        // External file managers need only standard file formats; do not query
-        // private tab formats unless this window owns a live tab-drag session.
+        if (this.RouteLocalWindowTab(E, false) || this.RouteIncomingTab(E, false)) return;
         if (this.ActiveTabDrag is null || !E.Data.GetDataPresent(TabDragFormat, false)) return;
         var Pane = this.SplitTargetAt(E.GetPosition(this));
         if (Pane is null || E.GetPosition(Pane).Y <= Pane.TabBar.ActualHeight) { this.ClearSplitFeedback(); return; }
@@ -212,11 +211,18 @@ public partial class MainWindow
 
     private void WindowPaneDrop(object Sender, DragEventArgs E)
     {
+        if (this.RouteLocalWindowTab(E, true) || this.RouteIncomingTab(E, true)) return;
         if (this.ActiveTabDrag is null || !E.Data.GetDataPresent(TabDragFormat, false)) return;
         var Pane = this.SplitTargetAt(E.GetPosition(this));
-        if (Pane is null || E.GetPosition(Pane).Y <= Pane.TabBar.ActualHeight) return;
+        if (Pane is null) return;
+        if (E.GetPosition(Pane).Y <= Pane.TabBar.ActualHeight)
+        {
+            this.LocalTabDrop = true;
+            return;
+        }
         E.Effects = (E.AllowedEffects & DragDropEffects.Move) != 0 && this.CompleteSplitDrop(E.Data, Pane, E.GetPosition(Pane))
             ? DragDropEffects.Move : DragDropEffects.None;
+        this.LocalTabDrop = E.Effects == DragDropEffects.Move;
         E.Handled = true;
     }
 

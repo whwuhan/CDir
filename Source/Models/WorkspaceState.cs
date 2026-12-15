@@ -2,6 +2,8 @@ namespace CDir.Models;
 
 internal sealed class WorkspaceState
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public List<WorkspaceState>? OtherWindows { get; set; }
     public int Version { get; set; } = 1;
     public DateTimeOffset LastActivatedUtc { get; set; }
     public double Left { get; set; }

@@ -126,7 +126,7 @@ public partial class ExplorerTab
     }
 
     private double ColumnTextPadding(string Key) => Key == nameof(FileEntry.Name)
-        ? 43 + (this.IsVirtualLocation ? 0 : FilePinButtonWidth) : 21;
+        ? 55 + (this.IsVirtualLocation ? 0 : FilePinButtonWidth) : 21;
 
     private static string ColumnText(FileEntry Entry, string Key) => Key switch
     {

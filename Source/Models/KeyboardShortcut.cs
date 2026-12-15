@@ -5,7 +5,7 @@ namespace CDir.Models;
 internal sealed record KeyboardShortcut(string Id, string ResourceKey, bool WorksInText = false, bool FileListOnly = false, bool TerminalOnly = false, string? FixedGesture = null)
 {
     internal bool IsFixed => this.FixedGesture is not null;
-    internal bool IsUiZoom => this.Id is "UiZoomIn" or "UiZoomOut";
+    internal bool IsUiZoom => this.Id is "UiZoomIn" or "UiZoomOut" or "UiZoomReset";
     internal string DefaultGesture => this.FixedGesture ?? DefaultSettings.Current.Shortcuts[this.Id];
     internal static IReadOnlyList<string> Groups { get; } = Array.AsReadOnly<string>(
         ["ShortcutWindowsAndTabs", "ShortcutNavigation", "ShortcutFileOperations", "ShortcutInterface", "Terminal"]);
@@ -13,7 +13,7 @@ internal sealed record KeyboardShortcut(string Id, string ResourceKey, bool Work
     {
         "NewWindow" or "NewTab" or "ToggleTabPin" or "CloseTab" or "NextTab" or "PreviousTab" => "ShortcutWindowsAndTabs",
         "Back" or "Forward" or "Up" or "Refresh" or "EditPath" or "EditPathAlternate" or "Search" or "CopyCurrentFolderPath" => "ShortcutNavigation",
-        "Preferences" or "ToggleSidebar" or "AutoFitColumns" or "DistributePanesEvenly" or "UiZoomIn" or "UiZoomOut" => "ShortcutInterface",
+        "Preferences" or "ToggleSidebar" or "AutoFitColumns" or "DistributePanesEvenly" or "UiZoomIn" or "UiZoomOut" or "UiZoomReset" => "ShortcutInterface",
         _ when this.TerminalOnly || this.Id == "ToggleTerminal" => "Terminal",
         _ => "ShortcutFileOperations"
     };
@@ -52,11 +52,11 @@ internal sealed record KeyboardShortcut(string Id, string ResourceKey, bool Work
         new("DistributePanesEvenly", "DistributePanesEvenly", true),
         new("UiZoomIn", "UiZoomIn", FixedGesture: "Ctrl++"),
         new("UiZoomOut", "UiZoomOut", FixedGesture: "Ctrl+-"),
+        new("UiZoomReset", "UiZoomReset", FixedGesture: "Ctrl+0"),
         new("TerminalFontIncrease", "TerminalFontIncrease", TerminalOnly: true),
         new("TerminalFontDecrease", "TerminalFontDecrease", TerminalOnly: true),
         new("TerminalFontIncreaseWheel", "TerminalFontIncreaseWheel", TerminalOnly: true, FixedGesture: "Ctrl+WheelUp"),
-        new("TerminalFontDecreaseWheel", "TerminalFontDecreaseWheel", TerminalOnly: true, FixedGesture: "Ctrl+WheelDown"),
-        new("TerminalFontReset", "TerminalFontReset", TerminalOnly: true)
+        new("TerminalFontDecreaseWheel", "TerminalFontDecreaseWheel", TerminalOnly: true, FixedGesture: "Ctrl+WheelDown")
     ]);
 
     internal static string Format(Key Key, ModifierKeys Modifiers)
