@@ -18,7 +18,6 @@ internal sealed partial class NativeShellView : HwndHost
     private TaskCompletionSource? Navigation;
     internal string? NavigationTarget { get; private set; }
     internal Func<Key, ModifierKeys, bool>? Shortcut { get; set; }
-    internal bool HasNativeView => this.Browser is not null && this.Host != IntPtr.Zero;
 
     protected override HandleRef BuildWindowCore(HandleRef Parent)
     {
@@ -64,52 +63,6 @@ internal sealed partial class NativeShellView : HwndHost
     {
         if (Success) this.Navigation?.TrySetResult();
         else this.Navigation?.TrySetException(new IOException("Windows could not open this Shell folder."));
-    }
-
-    internal int ItemCount => this.ReadItemCount(2);
-    internal int SelectedItemCount => this.ReadItemCount(1);
-
-    private int ReadItemCount(uint Flags)
-    {
-            if (this.Browser is null) return -1;
-            object? View = null;
-            try
-            {
-                var Id = typeof(IFolderView).GUID;
-                this.Browser.GetCurrentView(ref Id, out View);
-                ((IFolderView)View).ItemCount(Flags, out var Count);
-                return Count;
-            }
-            catch (COMException) { return -1; }
-            finally { if (View is not null) Marshal.ReleaseComObject(View); }
-    }
-
-    internal void SelectAllItems()
-    {
-        if (this.Browser is null) return;
-        object? View = null;
-        try
-        {
-            var Id = typeof(IFolderView).GUID;
-            this.Browser.GetCurrentView(ref Id, out View);
-            var Folder = (IFolderView)View;
-            Folder.ItemCount(2, out var Count);
-            for (var Index = 0; Index < Count; Index++) Folder.SelectItem(Index, 1);
-        }
-        finally { if (View is not null) Marshal.ReleaseComObject(View); }
-    }
-
-    internal void RefreshContents()
-    {
-        if (this.Browser is null) return;
-        object? View = null;
-        try
-        {
-            var Id = typeof(IShellView).GUID;
-            this.Browser.GetCurrentView(ref Id, out View);
-            ((IShellView)View).Refresh();
-        }
-        finally { if (View is not null) Marshal.ReleaseComObject(View); }
     }
 
     protected override void OnWindowPositionChanged(Rect Bounds)
@@ -161,24 +114,6 @@ internal sealed partial class NativeShellView : HwndHost
         void RemoveAll();
         void GetCurrentView(ref Guid Interface, [MarshalAs(UnmanagedType.IUnknown)] out object View);
     }
-    [ComImport, Guid("CDE725B0-CCC9-4519-917E-325D72FAB4CE"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IFolderView
-    {
-        void GetCurrentViewMode(out uint Mode);
-        void SetCurrentViewMode(uint Mode);
-        void GetFolder(ref Guid Interface, [MarshalAs(UnmanagedType.IUnknown)] out object Folder);
-        void Item(int Index, out IntPtr IdList);
-        void ItemCount(uint Flags, out int Count);
-        void Items(uint Flags, ref Guid Interface, [MarshalAs(UnmanagedType.IUnknown)] out object Items);
-        void GetSelectionMarkedItem(out int Index);
-        void GetFocusedItem(out int Index);
-        void GetItemPosition(IntPtr Item, out NativeItemPoint Position);
-        void GetSpacing(ref NativeItemPoint Spacing);
-        void GetDefaultSpacing(out NativeItemPoint Spacing);
-        void GetAutoArrange();
-        void SelectItem(int Index, uint Flags);
-    }
-    [StructLayout(LayoutKind.Sequential)] private struct NativeItemPoint { public int X, Y; }
     [ComImport, Guid("000214E3-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IShellView
     {

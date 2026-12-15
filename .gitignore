@@ -4,3 +4,4 @@
 .vs/
 .idea/
 *.user
+/Source/*_wpftmp.csproj

@@ -188,8 +188,8 @@ public partial class ExplorerTab
                     && !this.ChangeShortcut("Search", "Ctrl+NumPad0"),
                     "Both zero keys are reserved for the fixed focus-dependent reset");
                 Check(Dialog.SetShortcut("NewFolder", "Ctrl+Shift+K")
-                    && Application.Current.Resources["TextNewFolderTooltip"].ToString()!.Contains("Ctrl+Shift+K")
-                    && this.ShortcutHelpBody().Contains("Ctrl+Shift+K"), "Tooltips and help reflect changed shortcuts without changing Windows Shell menus");
+                    && Application.Current.Resources["TextNewFolderTooltip"].ToString()!.Contains("Ctrl+Shift+K"),
+                    "Tooltips reflect changed shortcuts without changing Windows Shell menus");
                 Check(!await this.HandleShortcutAsync(Key.K, ModifierKeys.Control | ModifierKeys.Shift, true, false),
                     "File-operation shortcuts preserve native editing while a text field has focus");
                 foreach (var Language in LanguageService.SupportedLanguages)

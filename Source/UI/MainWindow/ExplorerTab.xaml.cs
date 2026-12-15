@@ -827,7 +827,6 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
         if (this.Loading || this.IsVirtualLocation) return;
         foreach (var Entry in this.SelectedEntries().Where(Entry => !Entry.IsDirectory)) this.OpenFileWithDefaultApp(Entry);
     }
-    private async void OpenClick(object Sender, RoutedEventArgs E) => await this.OpenSelectedAsync();
     private async void FileGridMouseDoubleClick(object Sender, MouseButtonEventArgs E)
     {
         if (FindAncestor<TextBoxBase>(E.OriginalSource as DependencyObject) is not null) return;
@@ -853,10 +852,7 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
         return null;
     }
     private void CopyCurrentPathClick(object Sender, RoutedEventArgs E) => this.CopyText(this.CurrentPath, LanguageService.Text("CurrentPathCopied"));
-    private void CopySelectedPathsClick(object Sender, RoutedEventArgs E) => this.CopyText(string.Join(Environment.NewLine, this.SelectedEntries().Select(X => X.FullPath)), LanguageService.Text("SelectedPathsCopied"));
     private void CopyText(string Text, string Message) { if (string.IsNullOrEmpty(Text)) return; try { this.WriteClipboardText(Text); this.ShowNotice(Message); } catch (System.Exception Ex) { this.ShowNotice(LanguageService.Text("ClipboardError", Ex.Message), true); } }
-    private void CopyClick(object Sender, RoutedEventArgs E) => this.CopySelection(false);
-    private void CutClick(object Sender, RoutedEventArgs E) => this.CopySelection(true);
     private void CopySelection(bool Cut)
     {
         if (this.IsComputer && Cut) return;
@@ -890,7 +886,6 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
             this.ShowNotice(LanguageService.Text("ClipboardError", Ex.Message), true);
         }
     }
-    private async void PasteClick(object Sender, RoutedEventArgs E) => await this.PasteAsync();
     private async Task PasteAsync()
     {
         if (this.Loading || this.IsVirtualLocation || this.CurrentPath.Length == 0) return;
@@ -926,7 +921,6 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
         }
         catch (System.Exception Ex) { this.ShowNotice(LanguageService.Text("PasteError", FriendlyError(Ex)), true); }
     }
-    private async void NewFolderClick(object Sender, RoutedEventArgs E) => await this.NewFolderAsync();
     private async Task NewFolderAsync()
     {
         if (this.Loading || this.IsVirtualLocation || this.CurrentPath.Length == 0) return;
@@ -937,14 +931,12 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
         if (await this.RunOperationAsync(LanguageService.Text("CreatingFolder"), () => NewPath = this.CreateDefaultFolder(Parent), LanguageService.Text("FolderCreated"), RequiresSta: true)
             && NewPath is not null && Navigation == this.NavigationVersion) this.BeginFileRename(NewPath);
     }
-    private async void RenameClick(object Sender, RoutedEventArgs E) => await this.RenameAsync();
     private Task RenameAsync()
     {
         if (!this.IsVirtualLocation && !this.Loading && this.SelectedEntries() is { Length: 1 } Entries)
             this.BeginFileRename(Entries[0].FullPath);
         return Task.CompletedTask;
     }
-    private async void DeleteClick(object Sender, RoutedEventArgs E) => await this.DeleteAsync();
     private async Task DeleteAsync()
     {
         if (this.IsComputer) return;
@@ -1018,14 +1010,6 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
         finally { ShowResult(); }
         return Failure is null;
     }
-    private void TerminalClick(object Sender, RoutedEventArgs E) { try { this.Files.OpenTerminal(this.CurrentPath); } catch (System.Exception Ex) { this.ShowNotice(FriendlyError(Ex), true); } }
-    private void ExplorerClick(object Sender, RoutedEventArgs E)
-    {
-        try { var Info = new ProcessStartInfo(System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe")) { UseShellExecute = true }; Info.ArgumentList.Add(this.CurrentPath); Process.Start(Info); }
-        catch (System.Exception Ex) { this.ShowNotice(FriendlyError(Ex), true); }
-    }
-    private void HelpClick(object Sender, RoutedEventArgs E) => MessageBox.Show(this.HostWindow,
-        this.ShortcutHelpBody(), LanguageService.Text("HelpTitle"), MessageBoxButton.OK, MessageBoxImage.Information);
     private void ShowNotice(string Text, bool Error = false) { if (this.WindowClosed) return; this.StatusText.Text = Text; this.StatusText.Foreground = Error ? new SolidColorBrush(Color.FromRgb(176, 81, 61)) : (Brush)this.FindResource("Muted"); }
     private static string FriendlyError(System.Exception Exception) => Exception switch
     {

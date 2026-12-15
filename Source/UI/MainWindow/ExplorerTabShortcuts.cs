@@ -65,10 +65,6 @@ public partial class ExplorerTab
             : LanguageService.Text("AddressEditCustom", AddressKeys.Length > 0 ? AddressKeys : LanguageService.Text("ShortcutUnassigned"));
     }
 
-    private string ShortcutHelpBody() => LanguageService.Text("HelpOverview") + "\n\n"
-        + string.Join("\n", KeyboardShortcut.All.Select(Item => LanguageService.Text(Item.ResourceKey) + ": "
-            + (this.ShortcutBindings[Item.Id] is { Length: > 0 } Gesture ? Gesture : LanguageService.Text("ShortcutUnassigned"))));
-
     private async Task<bool> HandleShortcutAsync(Key Key, ModifierKeys Modifiers, bool InText, bool InFileList)
     {
         var Shortcut = KeyboardShortcut.Match(this.ShortcutBindings, Key, Modifiers);

@@ -236,22 +236,6 @@ internal sealed class FileOperationHistory(string Root)
                 JsonSerializer.Serialize(new { Time = DateTimeOffset.Now, Operation, Status, Paths, Error }) + Environment.NewLine);
     }
 
-    internal string ReadJournal()
-    {
-        lock (this.JournalGate)
-        {
-            if (!Directory.Exists(Root)) return "";
-            var Lines = new List<string>();
-            foreach (var SessionPath in Directory.EnumerateDirectories(Root))
-            {
-                if ((File.GetAttributes(SessionPath) & FileAttributes.ReparsePoint) != 0) continue;
-                var FilePath = Path.Combine(SessionPath, "Operations.jsonl");
-                if (File.Exists(FilePath)) Lines.AddRange(File.ReadLines(FilePath));
-            }
-            return string.Join(Environment.NewLine, Lines.OrderDescending(StringComparer.Ordinal));
-        }
-    }
-
     private sealed class Scope(FileOperationHistory Owner) : IDisposable
     {
         public void Dispose()

@@ -448,21 +448,6 @@ public sealed class FileSystemService
         catch (Win32Exception Error) when (Error.NativeErrorCode == 1223) { } // The user cancelled the Windows picker.
     }
 
-    public void OpenTerminal(string Directory)
-    {
-        var Normalized = this.NormalizePath(Directory);
-        if (!System.IO.Directory.Exists(Normalized)) throw new DirectoryNotFoundException(LanguageService.Text("ServiceFolderMissing"));
-        var SystemDirectory = Environment.GetFolderPath(Environment.SpecialFolder.System);
-        var StartInfo = new ProcessStartInfo(System.IO.Path.Combine(SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"))
-        {
-            WorkingDirectory = Normalized,
-            UseShellExecute = false
-        };
-        StartInfo.ArgumentList.Add("-NoLogo");
-        StartInfo.ArgumentList.Add("-NoExit");
-        System.Diagnostics.Process.Start(StartInfo);
-    }
-
     private static void CopyStaged(TransferPlan Plan, CancellationToken Ct)
     {
         var Parent = System.IO.Path.GetDirectoryName(Plan.Target)!;

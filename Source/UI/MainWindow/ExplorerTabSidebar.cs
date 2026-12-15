@@ -14,12 +14,6 @@ public partial class ExplorerTab
     private readonly ObservableCollection<SidebarCategory> CustomCategories = [];
     private readonly ObservableCollection<object> SidebarSections = [];
     private GridLength ExpandedSidebarWidth = new(238);
-    private async void RecycleBinClick(object Sender, RoutedEventArgs E)
-    {
-        E.Handled = true;
-        if (!this.Loading) await this.NavigateAsync(CDir.Services.ShellLocations.RecycleBin, TreeKey: "quick-access");
-    }
-
     private void ToggleSidebarClick(object Sender, RoutedEventArgs E)
     {
         this.Settings.ShowSidebar = !this.Settings.ShowSidebar;

@@ -26,7 +26,7 @@ internal sealed partial class RegressionRunner
         "FolderViewApplied", "FolderViewsReset", "PasteShortcutComplete", "PasteShortcutUnavailable", "ResizeAddressSearchHint",
         "OriginalLocationColumnHint", "DateDeletedColumnHint", "DateCreatedColumnHint", "RecycleColumnHint", "AudioColumnHint", "VideoColumnHint",
         "ImageColumnHint", "DocumentColumnHint", "ContactColumnHint", "MessageColumnHint", "VersionControlColumnHint", "WindowsColumnHint",
-        "ResetScopeQuestion", "RestoringFiles", "RestoreComplete", "DeletingFiles", "DeleteComplete", "HistoryStorageProtected", "HistoryHint", "HistoryEmpty", "HistoryChanged", "NothingToUndo", "NothingToRedo", "Undoing", "Redoing", "UndoComplete", "RedoComplete",
+        "ResetScopeQuestion", "RestoringFiles", "RestoreComplete", "DeletingFiles", "DeleteComplete", "HistoryStorageProtected", "HistoryChanged", "NothingToUndo", "NothingToRedo", "Undoing", "Redoing", "UndoComplete", "RedoComplete",
         "DriveUsageFormat", "DriveUsageTooltip", "DriveUsageUnavailable", "DriveUsageUnavailableTooltip",
         "HideSidebarTooltip", "ShowSidebarTooltip", "OpenRecycleBin", "ShellMenuError", "NewWindowError",
         "ExitOnCloseTooltip", "TrayUnavailable", "CopyOnDropTooltip", "CalculateFolderSizesTooltip", "ShowBookmarkPathsTooltip", "ShowSidebarDriveUsageTooltip", "AutoFitColumnsOnNavigationTooltip", "StartOnLoginTooltip", "StartOnLoginError", "TerminalFontHint", "TerminalFontWheelHint", "FileDropCopyTo", "FileDropMoveTo",
@@ -55,7 +55,7 @@ internal sealed partial class RegressionRunner
         "TerminalColorHint", "TerminalColorInvalid", "TabAliasHint",
         "TerminalFontStatus", "TerminalBackgroundStatus",
         "MultiInstanceSaveQuestion", "PreparingTransfer", "TransferringFiles", "FinalizingTransfer", "HistoryBackupUnverified",
-        "ShortcutHint", "ShortcutRecordHint", "ShortcutFixedHint", "ShortcutInvalid", "ShortcutConflict", "ShortcutSaveError", "NoShortcutResults", "HelpOverview", "AddressEditCustom",
+        "ShortcutHint", "ShortcutRecordHint", "ShortcutFixedHint", "ShortcutInvalid", "ShortcutConflict", "ShortcutSaveError", "NoShortcutResults", "AddressEditCustom",
     ];
 
     private void RunEnglishTextCaseChecks()
