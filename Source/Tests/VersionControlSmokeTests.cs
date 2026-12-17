@@ -37,6 +37,8 @@ public partial class ExplorerTab
         var Marker = System.IO.Path.Combine(Fixture, ".CDirVcsOwner");
         File.WriteAllText(Marker, FixtureId);
         var Hooks = Directory.CreateDirectory(System.IO.Path.Combine(Fixture, "EmptyHooks")).FullName;
+        // Fixture commands and refreshes run at idle priority on the shared desktop.
+        var FixtureTimeout = TimeSpan.FromMinutes(2);
 
         void Check(bool Condition, string Name)
         {
@@ -51,9 +53,14 @@ public partial class ExplorerTab
             foreach (var Argument in Arguments) Info.ArgumentList.Add(Argument);
             using var Process = System.Diagnostics.Process.Start(Info) ?? throw new InvalidOperationException("Cannot launch VCS fixture command");
             var Output = Process.StandardOutput.ReadToEndAsync(); var Errors = Process.StandardError.ReadToEndAsync();
-            using var Timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            using var Timeout = new CancellationTokenSource(FixtureTimeout);
             try { await Process.WaitForExitAsync(Timeout.Token); }
-            catch (OperationCanceledException) { Process.Kill(true); await Process.WaitForExitAsync(); throw; }
+            catch (OperationCanceledException)
+            {
+                Process.Kill(true);
+                await Process.WaitForExitAsync();
+                throw new TimeoutException($"VCS fixture command timed out: {Tool} {string.Join(' ', Arguments)}");
+            }
             await Task.WhenAll(Output, Errors);
             if (Process.ExitCode != 0) throw new InvalidOperationException("VCS fixture command failed: " + Errors.Result + Output.Result);
         }
@@ -65,7 +72,7 @@ public partial class ExplorerTab
         FolderNode TreeNode(string Path) => this.AllVersionNodes().First(Node => SamePath(Node.FullPath, Path));
         async Task WaitUntil(Func<bool> Condition)
         {
-            var End = Environment.TickCount64 + 20000;
+            var End = Environment.TickCount64 + (long)FixtureTimeout.TotalMilliseconds;
             while (!Condition())
             {
                 if (Environment.TickCount64 > End) throw new TimeoutException("VCS UI refresh timed out: " + string.Join("; ", this.Entries.Select(Entry => Entry.Name + "=" + Entry.VersionStatus.Description)));
@@ -416,24 +423,65 @@ public partial class ExplorerTab
                 File.AppendAllText(TargetFile, "target edit\n");
                 var OriginalTarget = File.ReadAllText(TargetFile);
 
-                async Task RunPairedAsync(IReadOnlyList<PairedFileIntegration.Transfer> Files, bool Confirm, bool? Force = null)
+                async Task RunPairedAsync(IReadOnlyList<PairedFileIntegration.Transfer> Files, bool Confirm, bool? Force = null,
+                    bool CheckLongPaths = false)
                 {
                     var ConfirmedDialog = false;
-                    var SeparateArrows = false;
+                    var PairedRows = false;
+                    var LongPathsScroll = false;
+                    var CanResize = false;
                     var Answer = Dispatcher.InvokeAsync(() =>
                     {
                         var Dialog = this.HostWindow.OwnedWindows.OfType<PairedIntegrationConfirmDialog>().SingleOrDefault();
                         if (Dialog is null) return;
                         ConfirmedDialog = Dialog.IsVisible && Dialog.CancelButton.IsDefault;
-                        var Paths = FindVisualChild<TextBox>(Dialog);
-                        SeparateArrows = Paths is { IsReadOnly: true, TextWrapping: TextWrapping.Wrap }
-                            && Paths.Text.Split(Environment.NewLine).Count(Line => Line == "↓") == Files.Count;
-                        if (!Confirm) this.CaptureVersionControlPreview("PairedIntegrationConfirm.png", Dialog);
+                        var Paths = FindVisualChild<DataGrid>(Dialog);
+                        PairedRows = Paths is { IsReadOnly: true } && Paths.Columns.Count == 3
+                            && Equals(Paths.Columns[0].Header, LanguageService.Text("PairSourcePath"))
+                            && Equals(Paths.Columns[2].Header, LanguageService.Text("PairDestinationPath"))
+                            && Paths.Items.Cast<PairedFileIntegration.Transfer>().SequenceEqual(Files)
+                            && Files.All(File =>
+                                Paths.Columns[0].GetCellContent(File) is ScrollViewer { Content: TextBlock { TextWrapping: TextWrapping.NoWrap } Source }
+                                && Source.Text == File.Source
+                                && Paths.Columns[1].GetCellContent(File) is TextBlock { Text: "=>" }
+                                && Paths.Columns[2].GetCellContent(File) is ScrollViewer { Content: TextBlock { TextWrapping: TextWrapping.NoWrap } Target }
+                                && Target.Text == File.Target);
+                        if (CheckLongPaths && Paths is not null && FindVisualChild<ScrollViewer>(Paths) is { } TableScroll)
+                        {
+                            var Source = Paths.Columns[0].GetCellContent(Files[0]) as ScrollViewer;
+                            var Destination = Paths.Columns[2].GetCellContent(Files[0]) as ScrollViewer;
+                            Source?.ScrollToRightEnd();
+                            Destination?.ScrollToRightEnd();
+                            Paths.UpdateLayout();
+                            LongPathsScroll = TableScroll.ScrollableWidth == 0
+                                && AtRightEnd(Source) && AtRightEnd(Destination);
+                            Source?.ScrollToLeftEnd();
+                            Destination?.ScrollToLeftEnd();
+                            var OriginalWidth = Paths.ActualWidth;
+                            var OriginalHeight = Paths.ActualHeight;
+                            var OriginalSourceWidth = Paths.Columns[0].ActualWidth;
+                            var OriginalTargetWidth = Paths.Columns[2].ActualWidth;
+                            Dialog.Width = Dialog.MinWidth;
+                            Dialog.Height = Math.Min(Dialog.MaxHeight, Dialog.ActualHeight + 160);
+                            // The DataGrid redistributes star column widths in a queued layout pass.
+                            Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+                            CanResize = Dialog.ResizeMode == ResizeMode.CanResize && Dialog.SizeToContent == SizeToContent.Manual
+                                && Paths.ActualWidth < OriginalWidth && Paths.ActualHeight > OriginalHeight
+                                && Paths.Columns[0].ActualWidth < OriginalSourceWidth && Paths.Columns[2].ActualWidth < OriginalTargetWidth;
+                            Dialog.Width = Math.Min(Dialog.MaxWidth, 1040);
+                            Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+                            this.CaptureVersionControlPreview("PairedIntegrationConfirm.png", Dialog);
+                        }
                         (Confirm ? Dialog.ConfirmButton : Dialog.CancelButton).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     }, DispatcherPriority.ContextIdle);
                     var Operation = this.IntegratePairedFilesAsync(Files);
                     await Answer.Task;
-                    Check(SeparateArrows, "Each paired integration arrow occupies a separate line between wrapping paths");
+                    Check(PairedRows, "Each integration row displays its source, => and destination in separate columns");
+                    if (CheckLongPaths)
+                    {
+                        Check(LongPathsScroll, "Long integration paths can scroll horizontally to the end");
+                        Check(CanResize, "The integration dialog can resize in both directions and its table follows the window");
+                    }
                     Check(ConfirmedDialog, "Paired integration asks for confirmation with cancel as the default");
                     if (Force is { } Choice)
                     {
@@ -445,6 +493,14 @@ public partial class ExplorerTab
                     }
                     await Operation;
                 }
+                static bool AtRightEnd(ScrollViewer? Scroll) =>
+                    Scroll is { ScrollableWidth: > 0 } && Scroll.HorizontalOffset == Scroll.ScrollableWidth;
+
+                var LongFolder = @"UnrealEngineProject\Engine\Source\Runtime\Renderer\Private\PostProcess";
+                await RunPairedAsync(Batch.Select(File => new PairedFileIntegration.Transfer(
+                    System.IO.Path.Combine(System.IO.Path.GetDirectoryName(File.Source)!, LongFolder, System.IO.Path.GetFileName(File.Source)),
+                    System.IO.Path.Combine(System.IO.Path.GetDirectoryName(File.Target)!, LongFolder, System.IO.Path.GetFileName(File.Target))))
+                    .ToArray(), Confirm: false, CheckLongPaths: true);
                 await RunPairedAsync(Batch, Confirm: false);
                 Check(File.ReadAllText(TargetFile) == OriginalTarget && File.ReadAllText(OtherTarget) == OriginalOther
                     && this.HostWindow.LastPairedIntegration is null, "Cancelling confirmation does not modify either target");

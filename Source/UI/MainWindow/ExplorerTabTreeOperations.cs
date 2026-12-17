@@ -33,13 +33,20 @@ public partial class ExplorerTab
     {
         if (Node is null || Node.IsPlaceholder || this.WindowClosed || this.Loading) return;
         var Parent = Node.FullPath;
+        if (SamePath(this.CurrentPath, Parent))
+        {
+            Node.IsExpanded = true;
+            await this.NewFolderAsync();
+            return;
+        }
         this.CancelInlineRename();
+        var Navigation = this.NavigationVersion;
         string? NewPath = null;
         if (!await this.RunOperationAsync(LanguageService.Text("CreatingFolder"),
             () => NewPath = this.CreateDefaultFolder(Parent), LanguageService.Text("FolderCreated"), RequiresSta: true) || NewPath is null || this.WindowClosed) return;
 
         await this.EnsureChildrenAsync(Node);
-        if (this.WindowClosed) return;
+        if (this.WindowClosed || Navigation != this.NavigationVersion) return;
         // A loaded tree may not have been refreshed (for example while the
         // main panel shows the Recycle Bin), or its pending read may predate creation.
         if (Node.IsLoaded && !Node.Children.Any(Child => SamePath(Child.FullPath, NewPath)))
@@ -50,7 +57,7 @@ public partial class ExplorerTab
             Node.Children.Insert(Index, Child);
         }
         Node.IsExpanded = true;
-        if (SamePath(this.CurrentPath, Parent)) this.BeginFileRename(NewPath);
-        else this.BeginInlineRename(Node.Children.Single(Child => SamePath(Child.FullPath, NewPath)));
+        if (Node.Children.FirstOrDefault(Child => SamePath(Child.FullPath, NewPath)) is { } Target)
+            this.BeginInlineRename(Target);
     }
 }

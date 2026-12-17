@@ -888,7 +888,7 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
     }
     private async Task PasteAsync()
     {
-        if (this.Loading || this.IsVirtualLocation || this.CurrentPath.Length == 0) return;
+        if (this.WindowClosed || this.Loading || this.IsVirtualLocation || this.CurrentPath.Length == 0) return;
         try
         {
             if (FailedFileClipboard is { } Failed && this.ReadClipboardVersion() == Failed.Version)
@@ -928,8 +928,12 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
         var Parent = this.CurrentPath;
         var Navigation = this.NavigationVersion;
         string? NewPath = null;
-        if (await this.RunOperationAsync(LanguageService.Text("CreatingFolder"), () => NewPath = this.CreateDefaultFolder(Parent), LanguageService.Text("FolderCreated"), RequiresSta: true)
-            && NewPath is not null && Navigation == this.NavigationVersion) this.BeginFileRename(NewPath);
+        await this.RunOperationAsync(LanguageService.Text("CreatingFolder"), () => NewPath = this.CreateDefaultFolder(Parent),
+            LanguageService.Text("FolderCreated"), RequiresSta: true, OnSuccessBeforeRefresh: () =>
+            {
+                if (NewPath is not null && !this.WindowClosed && Navigation == this.NavigationVersion)
+                    this.BeginCreatedFolderRename(NewPath);
+            });
     }
     private Task RenameAsync()
     {
@@ -947,7 +951,8 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
         await this.DeleteShellSelectionAsync(Entries.Select(Entry => Entry.FullPath).ToArray(), Permanently: false);
     }
     private long OperationVersion;
-    private async Task<bool> RunOperationAsync(string Progress, System.Action Action, string Success, bool RequiresSta = false, bool RefreshTabs = true)
+    private async Task<bool> RunOperationAsync(string Progress, System.Action Action, string Success,
+        bool RequiresSta = false, bool RefreshTabs = true, System.Action? OnSuccessBeforeRefresh = null)
     {
         var Version = ++this.OperationVersion;
         ++this.FolderRefreshVersion;
@@ -994,6 +999,7 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
         }
         // End progress before any slow folder/tree refresh, including after Cancel.
         ShowResult();
+        if (Failure is null) OnSuccessBeforeRefresh?.Invoke();
         if (!RefreshTabs) return Failure is null;
         try
         {

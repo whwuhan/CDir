@@ -124,6 +124,13 @@ public partial class ExplorerTab
                     && ClonedRoot.Children.Single(Node => Node.Name == "Expanded").IsExpanded,
                     "A new instance restores tabs, configuration, column widths and expanded descendants inside collapsed tree branches");
             }
+            var LiveQuestions = 0;
+            B.ConfirmWorkspaceSave = () => { LiveQuestions++; return MessageBoxResult.Cancel; };
+            B.ActiveTab!.ChangeGridLines(true);
+            await B.ConfirmExitWithPeersAsync([1], _ => Task.FromResult(A.CaptureWorkspace()));
+            Check(B.IsVisible && LiveQuestions == 1 && File.ReadAllText(SettingsFile) == Baseline
+                && File.ReadAllText(SettingsFile + ".workspace.json") == BaselineWorkspace,
+                "Different live layouts prompt even if neither instance has changed the shared files");
             // A peer has now saved a genuinely different configuration while both windows were open.
             var External = ReadSettings(SettingsFile);
             External.CopyOnDrop = !B.ActiveTab!.Settings.CopyOnDrop;

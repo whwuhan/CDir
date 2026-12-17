@@ -113,6 +113,43 @@ public partial class ExplorerTab
             Check(!Probe.CompleteSplitDrop(Single, Original, At(Original, MainWindow.PaneDock.Left)) && Probe.Panes.Count == 1,
                 "The only tab cannot split its own pane into an empty workspace");
             Probe.ActiveTabDrag = null;
+            var TabPoint = Original.NormalTabRow.TranslatePoint(new Point(35, 8), Probe);
+            var Strip = Probe.IncomingTabTargetAt(TabPoint);
+            Probe.ShowIncomingTabFeedback(Strip, Pinned: false);
+            Check(Strip is { Dock: null } && Original.NormalTabDropMarker.IsVisible && !Original.SplitPreview.IsVisible,
+                "An incoming tab highlights its insertion point on the destination tab strip");
+            var ForeignTicket = new DataObject();
+            ForeignTicket.SetData(TabExchange.Format, new MemoryStream(Guid.NewGuid().ToByteArray()), false);
+            var Leave = (DragEventArgs)Activator.CreateInstance(typeof(DragEventArgs), System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic,
+                binder: null, args: [ForeignTicket, DragDropKeyStates.None, DragDropEffects.Move, Probe, TabPoint], culture: null)!;
+            Leave.RoutedEvent = DragDrop.PreviewDragLeaveEvent;
+            Probe.RaiseEvent(Leave);
+            Check(!Original.NormalTabDropMarker.IsVisible,
+                "Cancelling an incoming drag clears its highlight even while the pointer is on the strip");
+            var BodyCenter = A.SplitDropBounds(Original);
+            var CenterPoint = Original.TranslatePoint(new Point(BodyCenter.Left + BodyCenter.Width / 2,
+                BodyCenter.Top + BodyCenter.Height / 2), Probe);
+            Check(Probe.IncomingTabTargetAt(CenterPoint) is null,
+                "An incoming tab cannot merge or split when dropped in the middle of the pane");
+            foreach (var Dock in Enum.GetValues<MainWindow.PaneDock>())
+            {
+                var Edge = Original.TranslatePoint(At(Original, Dock), Probe);
+                var Incoming = Probe.IncomingTabTargetAt(Edge);
+                Probe.ShowIncomingTabFeedback(Incoming, Pinned: false);
+                Check(Incoming?.Dock == Dock && Original.SplitPreview.IsVisible && !Original.NormalTabDropMarker.IsVisible,
+                    "An incoming tab previews the " + Dock + " split instead of a tab insertion marker");
+            }
+            Probe.ShowIncomingTabFeedback(null, Pinned: false);
+            Check(!Original.SplitPreview.IsVisible && !Original.NormalTabDropMarker.IsVisible,
+                "Leaving the destination removes all incoming drop highlights");
+            var Remote = A.CaptureWorkspaceTab();
+            Remote.Alias = "Incoming";
+            var RightEdge = Original.TranslatePoint(At(Original, MainWindow.PaneDock.Right), Probe);
+            Check(await Probe.ImportTabAsync(Remote, Probe.IncomingTabTargetAt(RightEdge))
+                && Probe.Panes.Count == 2 && Probe.ActiveTab!.TabAlias == "Incoming" && Original.Selected == A,
+                "A received tab splits a pane even when the destination has only one tab");
+            Probe.CloseTab(Probe.ActiveTab!);
+            await Settle();
             foreach (var Dock in Enum.GetValues<MainWindow.PaneDock>())
             {
                 var B = await Add("Split " + Dock); var Pane = Probe.ActivePane;
@@ -222,6 +259,15 @@ public partial class ExplorerTab
             Check(Probe.CompleteSplitDrop(Drag, Left, At(Left, MainWindow.PaneDock.Bottom)), "An existing pane can split vertically inside a horizontal layout");
             Probe.ActiveTabDrag = null; await Settle();
             Check(Probe.Panes.Count == 3 && Probe.Panes.All(Pane => Pane.Selected!.IsVisible), "A nested layout presents three independently selected tabs");
+            Brush? TabColor(WorkspacePaneView Pane)
+            {
+                var Header = Probe.Headers.Single(Item => Item.Page == Pane.Selected);
+                var Container = (FrameworkElement)Pane.TabHeaders.ItemContainerGenerator.ContainerFromItem(Header);
+                return FindVisualChild<Button>(Container)?.Background;
+            }
+            var FocusFill = (Brush)Probe.FindResource("SurfaceSelected");
+            Check(Probe.Panes.Count(Pane => Equals(TabColor(Pane), FocusFill)) == 1
+                && Equals(TabColor(Probe.ActivePane), FocusFill), "Only the active pane fills the selected tab's title with the focus color");
             var Outer = (Grid)((Grid)Left.Parent).Parent;
             Check(Outer.ColumnDefinitions[0].MinWidth >= 440 && ((Grid)Left.Parent).RowDefinitions[0].MinHeight >= 180,
                 "Nested branches reserve the minimum size of their complete child workspaces");
@@ -232,6 +278,9 @@ public partial class ExplorerTab
             A.AddressBar.RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice, Environment.TickCount, System.Windows.Input.MouseButton.Left)
                 { RoutedEvent = System.Windows.Input.Mouse.PreviewMouseDownEvent });
             Check(ReferenceEquals(Probe.ActiveTab, A), "Pointer input in a visible pane selects its command target");
+            Check(Equals(TabColor(Left), FocusFill) && !Equals(TabColor(Right), FocusFill)
+                && Probe.Panes.Count(Pane => Equals(TabColor(Pane), FocusFill)) == 1,
+                "Focusing another pane moves the tab title highlight with it");
             await Probe.ExecuteTabCommandAsync("NewTab"); var Extra = Probe.ActiveTab!;
             await Extra.WaitUntilReadyAsync(); await Settle();
             Check(ReferenceEquals(Extra.Parent, A.Parent) && Right.Selected == C, "New-tab shortcuts affect the active pane only");

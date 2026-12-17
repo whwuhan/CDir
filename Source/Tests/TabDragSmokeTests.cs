@@ -132,12 +132,12 @@ public partial class ExplorerTab
             Check(new Rect(Probe.RenderSize).Contains(BeyondStrip)
                 && !Probe.IsTabDetachPosition(A, NearStrip) && Probe.IsTabDetachPosition(A, BeyondStrip),
                 "A lone tab can move its window as soon as it leaves the strip without crossing the window edge");
-            Check(ReferenceEquals(Probe.TabStripAt(NearStrip), Probe.ActivePane) && Probe.TabStripAt(BeyondStrip) is null,
-                "The receiving strip accepts the edge of a returning drag within the vertical attachment margin");
-            Check(!DetachedTabWindow.MoveWasCanceled(EscapePressed: false, ReleaseSeen: false, ButtonDown: false, Attached: false)
-                && !DetachedTabWindow.MoveWasCanceled(EscapePressed: false, ReleaseSeen: false, ButtonDown: true, Attached: true)
-                && DetachedTabWindow.MoveWasCanceled(EscapePressed: true, ReleaseSeen: true, ButtonDown: false, Attached: true),
-                "The native loop accepts a physical release or strip handoff even if it did not see mouse-up, while Escape wins");
+            Check(Probe.TabStripAt(NearStrip) is null && Probe.TabStripAt(BeyondStrip) is null,
+                "The detach margin below the strip does not accept cross-window drops");
+            Check(!DetachedTabWindow.MoveWasCanceled(EscapePressed: false, ReleaseSeen: false, ButtonDown: false)
+                && DetachedTabWindow.MoveWasCanceled(EscapePressed: false, ReleaseSeen: false, ButtonDown: true)
+                && DetachedTabWindow.MoveWasCanceled(EscapePressed: true, ReleaseSeen: true, ButtonDown: false),
+                "The native loop requires a physical release and cancels on Escape");
             var Grab = new Point(38, 15);
             var DropBounds = DetachedTabWindow.AtPointer(Pointer, Grab, 48, Probe.RenderSize, Dpi);
             Check(DropBounds.X == (int)Pointer.X - (int)Math.Round(39 * Dpi.DpiScaleX)
@@ -163,6 +163,14 @@ public partial class ExplorerTab
                 Check(await Sending, "Only an acknowledged tab transfer succeeds");
                 Probe.CloseTab(Probe.ActiveTab!);
             }
+            State.Tabs[0].Sort = nameof(FileEntry.Modified);
+            State.Tabs[0].Descending = true;
+            State.Tabs[0].Group = nameof(FileEntry.TypeName);
+            State.Tabs[0].GroupDescending = true;
+            State.Tabs[0].Search = "Example";
+            State.Tabs[0].IsPinned = true;
+            State.Tabs[0].Settings.AutoFitColumnsOnNavigation = true;
+            State.Tabs[0].ColumnWidths[nameof(FileEntry.Name)] = 311;
             var ChildTicket = Guid.NewGuid();
             var Start = new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false };
             Start.ArgumentList.Add("--smoke-test");
@@ -180,18 +188,19 @@ public partial class ExplorerTab
             });
             var DispatchTime = Timer.Elapsed.TotalMilliseconds;
             Check(await Transfer && LaunchThread != UiThread,
-                "An isolated CDir child acknowledges the single tab with launch off the UI thread"
+                "An isolated CDir child restores sorting, grouping, filtering and column widths before acknowledging the tab"
                 + $" (dispatch={DispatchTime:F2} ms, child acknowledgement={Timer.Elapsed.TotalMilliseconds:F2} ms)");
             using (Peer) await Peer!.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
             using (var DropServerStop = new CancellationTokenSource())
             {
-                var DropServer = TabExchange.ListenForDetachedDropsAsync(async (X, Y, Tab) =>
-                    await Dispatcher.InvokeAsync(() => X == 40 && Y == 50 && Tab.Alias == "A"), DropServerStop.Token);
+                var DropServer = TabExchange.ListenForDetachedDropsAsync(async (Handle, X, Y, Tab) =>
+                    await Dispatcher.InvokeAsync(() => Handle == 123 && X == 40 && Y == 50 && Tab.Alias == "A"),
+                    DropServerStop.Token);
                 try
                 {
-                    Check(await TabExchange.TryMergeDetachedTabAsync(Environment.ProcessId, 40, 50, State),
-                        "A drop onto another process can still be acknowledged over the owned pipe");
-                    Check(!await TabExchange.TryMergeDetachedTabAsync(Environment.ProcessId, 0, 0, State),
+                    Check(await TabExchange.TrySendDetachedTabAsync(Environment.ProcessId, 40, 50, State.Tabs[0], Handle: 123),
+                        "The owned cross-process drop pipe includes the exact destination window and acknowledges ownership");
+                    Check(!await TabExchange.TrySendDetachedTabAsync(Environment.ProcessId, 0, 0, State.Tabs[0]),
                         "A rejected cross-process drop does not transfer ownership");
                 }
                 finally
@@ -250,16 +259,32 @@ public partial class ExplorerTab
                         && Application.Current.Windows.OfType<MainWindow>().Count() == WindowCount + 1,
                         "Dragging a lone tab moves its existing window instead of creating another");
                     var RowPoint = At(Other);
-                    var ReturnPoint = Probe.NormalTabRow.TranslatePoint(new Point(RowPoint.X, Probe.NormalTabRow.ActualHeight + 6), Probe);
-                    Merge.AttachAt(Probe, ReturnPoint);
+                    var ReturnPoint = Probe.NormalTabRow.TranslatePoint(RowPoint, Probe);
+                    var BelowStrip = Probe.NormalTabRow.TranslatePoint(new Point(RowPoint.X, Probe.NormalTabRow.ActualHeight + 6), Probe);
+                    Check(!Merge.TryAttachAt(Probe, BelowStrip) && ReferenceEquals(A.HostWindow, Shell) && Shell.IsVisible,
+                        "Releasing over the content area keeps the detached tab in its own window");
+                    Check(Merge.TryAttachAt(Probe, ReturnPoint), "Releasing on the normal tab row accepts the detached tab");
                     Check(Probe.Tabs.SequenceEqual(new[] { A, Other }) && !Shell.IsVisible && ReferenceEquals(A.HostWindow, Probe),
-                        "The returning live tab immediately takes its insertion slot at the edge of the receiving strip");
+                        "The returning live tab takes its insertion slot in the receiving strip");
                     Merge.Finish(Commit: false);
                     Check(Shell.IsVisible && ReferenceEquals(Shell.ActiveTab, A) && Probe.Tabs.SequenceEqual(new[] { Other })
                         && new System.Windows.Interop.WindowInteropHelper(Shell).Handle == Handle,
                         "Escape after attachment restores the original one-tab window and the receiving tab order");
+                    var Receiver = Probe.ActivePane;
+                    var ReceiverBody = Other.SplitDropBounds(Receiver);
+                    var Edge = Receiver.TranslatePoint(new Point(12, ReceiverBody.Top + ReceiverBody.Height / 2), Probe);
+                    var SplitTarget = Probe.IncomingTabTargetAt(Edge);
+                    var SplitMove = new MainWindow.TabWindowMove(A);
+                    Check(SplitTarget is { Dock: MainWindow.PaneDock.Left } && SplitMove.DropAt(Probe, SplitTarget)
+                        && Probe.Panes.Count == 2 && ReferenceEquals(A.Entries, InitialEntries) && !Shell.IsVisible,
+                        "A live tab from another window splits the destination while keeping the original loaded page");
+                    SplitMove.Finish(Commit: false);
+                    Check(Probe.Panes.Count == 1 && Shell.IsVisible && ReferenceEquals(Shell.ActiveTab, A),
+                        "Rolling back a cross-window split restores both windows and removes the empty pane");
+                    Probe.UpdateLayout();
+                    ReturnPoint = Probe.NormalTabRow.TranslatePoint(At(Other), Probe);
                     var Return = new MainWindow.TabWindowMove(A);
-                    Return.AttachAt(Probe, ReturnPoint);
+                    Check(Return.TryAttachAt(Probe, ReturnPoint), "The receiving strip accepts the returning tab again");
                     Return.Finish(Commit: true);
                     Check(!Shell.IsVisible && Probe.Tabs.SequenceEqual(new[] { A, Other }) && ReferenceEquals(A.HostWindow, Probe)
                         && ReferenceEquals(A.Entries, InitialEntries), "Merging windows reparents the same tab and closes the empty window");
@@ -340,6 +365,16 @@ public partial class ExplorerTab
             Probe.ActiveTabDrag = null;
             foreach (var Page in Probe.Tabs) Page.Settings.SeparatePinnedTabs = true;
             Probe.UpdatePinnedTabLayout(true);
+            Check(ReferenceEquals(Probe.TabStripAt(Probe.PinnedTabRow.TranslatePoint(At(C), Probe)), Probe.ActivePane)
+                && ReferenceEquals(Probe.TabStripAt(Probe.NormalTabRow.TranslatePoint(At(E), Probe)), Probe.ActivePane),
+                "Both pinned and ordinary rows accept cross-window drops");
+            Probe.ShowIncomingTabFeedback(Probe.IncomingTabTargetAt(Probe.PinnedTabRow.TranslatePoint(At(C), Probe)), Pinned: false);
+            Check(Probe.PinnedTabDropMarker.IsVisible && !Probe.NormalTabDropMarker.IsVisible,
+                "Dragging in from another window highlights the pinned insertion point");
+            Probe.ShowIncomingTabFeedback(Probe.IncomingTabTargetAt(Probe.NormalTabRow.TranslatePoint(At(E), Probe)), Pinned: true);
+            Check(!Probe.PinnedTabDropMarker.IsVisible && Probe.NormalTabDropMarker.IsVisible,
+                "Moving to the ordinary row replaces the pinned insertion highlight");
+            Probe.ShowIncomingTabFeedback(null, Pinned: false);
             Drop(B, true, At(C), "BCAED");
             Drop(D, false, At(E), "BCADE");
             Drop(D, true, At(C), "BDCAE");

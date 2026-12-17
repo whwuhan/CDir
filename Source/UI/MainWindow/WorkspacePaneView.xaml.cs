@@ -9,6 +9,13 @@ public partial class WorkspacePaneView : UserControl
 {
     public ObservableCollection<MainWindow.TabHeader> VisibleHeaders { get; } = [];
     public ObservableCollection<MainWindow.TabHeader> PinnedHeaders { get; } = [];
+    public static readonly DependencyProperty IsActivePaneProperty =
+        DependencyProperty.Register(nameof(IsActivePane), typeof(bool), typeof(WorkspacePaneView));
+    public bool IsActivePane
+    {
+        get => (bool)this.GetValue(IsActivePaneProperty);
+        internal set => this.SetValue(IsActivePaneProperty, value);
+    }
     internal MainWindow Host = null!;
     internal ExplorerTab? Selected;
     internal ExplorerTab? Presented;

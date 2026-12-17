@@ -13,6 +13,7 @@ namespace CDir.Services;
 internal static partial class TabExchange
 {
     internal const string Format = "CDir.WorkspaceTab.v1";
+    internal const string PinnedFormat = "CDir.WorkspaceTab.Pinned.v1";
     private static string Name(Guid Ticket) => (AppMain.SmokeTest ? "CDir.TestTab." : "CDir.Tab.") + Ticket.ToString("N");
 
     [DllImport("kernel32.dll")] private static extern bool GetNamedPipeClientProcessId(SafePipeHandle Pipe, out int Id);
@@ -34,6 +35,20 @@ internal static partial class TabExchange
     // executable verification and serialization must not stall the drag source.
     internal static Task<bool> SendAsync(Guid Ticket, WorkspaceState State, Func<int>? Launch = null) =>
         Task.Run(() => SendCoreAsync(Ticket, State, Launch));
+
+    internal static Task<bool> OpenWindowAsync(WorkspaceState State)
+    {
+        var Ticket = Guid.NewGuid();
+        return SendAsync(Ticket, State, () =>
+        {
+            var Start = new ProcessStartInfo(Environment.ProcessPath ?? throw new InvalidOperationException("The application path is unavailable."))
+                { UseShellExecute = false, WorkingDirectory = AppContext.BaseDirectory };
+            Start.ArgumentList.Add("--take-tab");
+            Start.ArgumentList.Add(Ticket.ToString("N"));
+            using var Child = Process.Start(Start) ?? throw new InvalidOperationException("The new window could not be started.");
+            return Child.Id;
+        });
+    }
 
     private static async Task<bool> SendCoreAsync(Guid Ticket, WorkspaceState State, Func<int>? Launch)
     {

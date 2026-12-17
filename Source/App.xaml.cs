@@ -85,10 +85,25 @@ public partial class AppMain : Application
                 PrepareSmokeScope();
                 if (Ticket.HasValue && int.TryParse(Environment.GetEnvironmentVariable("CDIR_TAB_TEST_PARENT"), out var Parent))
                 {
-                    // A child fixture receives the owned snapshot without discovering user windows.
-                    using var Receipt = TabExchange.ReceiveAsync(Ticket.Value, Parent).GetAwaiter().GetResult();
-                    if (Receipt.State.Tabs.Single().Alias != "A") throw new InvalidDataException();
-                    Receipt.ConfirmAsync().GetAwaiter().GetResult();
+                    using var Receipt = await TabExchange.ReceiveAsync(Ticket.Value, Parent);
+                    var Saved = Receipt.State.Tabs.Single();
+                    // Restore the received view against the child's own fixture.
+                    Saved.Settings.LastPath = StartupPath;
+                    var Window = new MainWindow(Path.Combine(SmokeRoot!, "TabTransferSettings.json"),
+                        RestoreWorkspace: true, InitialWorkspace: Receipt.State, IncomingTab: true)
+                        { ShowActivated = false, ShowInTaskbar = false };
+                    this.MainWindow = Window;
+                    Window.Show();
+                    await Window.WorkspaceRestored;
+                    var Current = Window.ActiveTab!.CaptureWorkspaceTab();
+                    if (!Window.RestoredIncomingTab || Current.Alias != "A" || Current.IsPinned != Saved.IsPinned
+                        || Current.Sort != Saved.Sort || Current.Descending != Saved.Descending || Current.Group != Saved.Group
+                        || Current.GroupDescending != Saved.GroupDescending || Current.Search != Saved.Search
+                        || Current.Settings.FileView != Saved.Settings.FileView
+                        || !Current.ColumnWidths.TryGetValue(nameof(Models.FileEntry.Name), out var Width)
+                        || Math.Abs(Width - Saved.ColumnWidths[nameof(Models.FileEntry.Name)]) > 1)
+                        throw new InvalidDataException("The child window did not restore the received tab view.");
+                    await Receipt.ConfirmAsync();
                     Shutdown(0);
                     return;
                 }
@@ -136,7 +151,7 @@ public partial class AppMain : Application
                 Trace.TraceWarning("Could not apply the default sign-in preference: {0}", Error.Message);
             }
         }
-        var InitialWindow = new MainWindow();
+        var InitialWindow = new MainWindow(null, RestoreWorkspace: true, IncomingTab: Incoming is not null);
         this.MainWindow = InitialWindow;
         if (SmokeTest)
         {
@@ -149,7 +164,7 @@ public partial class AppMain : Application
         {
             this.InstanceService = new InstanceWorkspaceService(
                 () => this.Dispatcher.InvokeAsync(() => CDir.UI.MainWindow.CaptureUserWindows(PeerRequest: true)).Task,
-                (X, Y, State) => this.Dispatcher.InvokeAsync(() => CDir.UI.MainWindow.ReceiveNativeTabAsync(X, Y, State)).Task.Unwrap());
+                (Handle, X, Y, State) => this.Dispatcher.InvokeAsync(() => CDir.UI.MainWindow.ReceiveNativeTabAsync(Handle, X, Y, State)).Task.Unwrap());
             this.InstanceService.Start(RegisterUserInstance: true);
         }
         InitialWindow.Show();
@@ -165,11 +180,16 @@ public partial class AppMain : Application
             await WaitForTabWindowFrameAsync(Window);
             await Window.WorkspaceRestored;
             await Window.Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background);
-            if (Window.ActiveTab is { } Page && Window.Tabs.Contains(Page) &&
+            if (Window.RestoredIncomingTab && Window.ActiveTab is { } Page && Window.Tabs.Contains(Page) &&
                 string.Equals(Page.TabPath, Receipt.State.Tabs[0].Settings.LastPath, StringComparison.OrdinalIgnoreCase))
                 await Receipt.ConfirmAsync();
+            else Window.DiscardIncomingTab();
         }
-        catch (Exception Error) { Window.ActiveTab?.ShowTabTransferError(Error); }
+        catch (Exception Error)
+        {
+            Trace.TraceWarning("Could not finish receiving the tab: {0}", Error.Message);
+            Window.DiscardIncomingTab();
+        }
     }
 
     internal static async Task WaitForTabWindowFrameAsync(MainWindow Window)

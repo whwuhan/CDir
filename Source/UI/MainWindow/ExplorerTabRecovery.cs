@@ -78,11 +78,11 @@ public partial class ExplorerTab
         };
     }
 
-    internal async Task RestoreWorkspaceTabAsync(WorkspaceTabState State)
+    internal async Task<bool> RestoreWorkspaceTabAsync(WorkspaceTabState State, bool PreserveColumnWidths = false)
     {
         await this.InitialLayoutReady.Task.WaitAsync(TimeSpan.FromSeconds(30));
         // Early interaction may already have navigated away from the saved view.
-        if (this.WindowClosed || this.StartupInteraction || this.NavigationVersion != this.InitialNavigationVersion) return;
+        if (this.WindowClosed || this.StartupInteraction || this.NavigationVersion != this.InitialNavigationVersion) return false;
         if (State.History is { Count: > 0 } History && State.HistoryTreeKeys?.Count == History.Count
             && State.HistoryIndex >= 0 && State.HistoryIndex < History.Count
             && string.Equals(History[State.HistoryIndex], this.CurrentPath, StringComparison.OrdinalIgnoreCase))
@@ -92,17 +92,18 @@ public partial class ExplorerTab
             this.HistoryIndex = State.HistoryIndex;
             this.UpdateActions();
         }
+        if (!string.IsNullOrEmpty(State.Search)) { this.SearchBox.Text = State.Search; await this.SearchTask; }
+        if (this.WindowClosed || this.StartupInteraction || this.NavigationVersion != this.InitialNavigationVersion) return false;
         foreach (var Column in this.FileGrid.Columns)
             if (State.ColumnWidths?.TryGetValue(Column.SortMemberPath, out var Width) == true && double.IsFinite(Width) && Width >= 24 && Width <= 10000)
             {
                 if (Width < Column.MinWidth) Column.MinWidth = 0;
                 Column.Width = new DataGridLength(Width);
             }
-        if (!string.IsNullOrEmpty(State.Search)) { this.SearchBox.Text = State.Search; await this.SearchTask; }
         // An enabled automatic fit takes precedence over saved widths when reopening a folder.
-        if (this.Settings.AutoFitColumnsOnNavigation && !this.IsVirtualLocation)
+        if (!PreserveColumnWidths && this.Settings.AutoFitColumnsOnNavigation && !this.IsVirtualLocation)
             await this.FitVisibleColumnsAsync(this.InitialNavigationVersion);
-        if (this.WindowClosed || this.StartupInteraction || this.NavigationVersion != this.InitialNavigationVersion) return;
+        if (this.WindowClosed || this.StartupInteraction || this.NavigationVersion != this.InitialNavigationVersion) return false;
         this.FileGroupProperty = State.Group is { } Group && this.IsColumnKey(Group) ? Group : "";
         this.FileGroupDescending = State.GroupDescending;
         this.AppliedFileView = null; this.ApplyFileView();
@@ -112,12 +113,13 @@ public partial class ExplorerTab
         this.UpdateComputerSorting();
         foreach (var Path in State.SelectedPaths ?? []) this.SelectPath(Path, Append: true);
         await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
-        if (this.WindowClosed || this.StartupInteraction || this.NavigationVersion != this.InitialNavigationVersion) return;
+        if (this.WindowClosed || this.StartupInteraction || this.NavigationVersion != this.InitialNavigationVersion) return false;
         if (double.IsFinite(State.ScrollOffset) && State.ScrollOffset >= 0)
             FindVisualChild<ScrollViewer>(this.ActiveFileControl)?.ScrollToVerticalOffset(State.ScrollOffset);
         if (double.IsFinite(State.HorizontalScrollOffset) && State.HorizontalScrollOffset >= 0)
             FindVisualChild<ScrollViewer>(this.ActiveFileControl)?.ScrollToHorizontalOffset(State.HorizontalScrollOffset);
         this.SavedTerminalHeight = double.IsFinite(State.TerminalHeight) ? Math.Clamp(State.TerminalHeight, 96, 2000) : 240;
         if (State.TerminalVisible) await this.ToggleTerminalAsync(RestoreFocus: false);
+        return !this.WindowClosed && this.NavigationVersion == this.InitialNavigationVersion;
     }
 }

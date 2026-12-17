@@ -10,9 +10,9 @@ internal static partial class TabExchange
 {
     private static string DropName(int ProcessId) => AppMain.SmokeTest
         ? $"CDir.TestTabDrop.{ProcessId}" : $"CDir.TabDrop.{ProcessId}";
-    private sealed record NativeDrop(int X, int Y, WorkspaceTabState Tab);
+    private sealed record NativeDrop(int X, int Y, WorkspaceTabState Tab, long Handle = 0);
 
-    internal static async Task<bool> TryMergeDetachedTabAsync(int Target, int X, int Y, WorkspaceState State)
+    internal static async Task<bool> TrySendDetachedTabAsync(int Target, int X, int Y, WorkspaceTabState Tab, long Handle = 0)
     {
         if (AppMain.SmokeTest ? Target != Environment.ProcessId : !InstanceWorkspaceService.IsUserInstance(Target)) return false;
         using var Timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
@@ -22,7 +22,7 @@ internal static partial class TabExchange
         {
             await Pipe.ConnectAsync(750, Timeout.Token).ConfigureAwait(false);
             Verify(Pipe, false, Target);
-            var Bytes = JsonSerializer.SerializeToUtf8Bytes(new NativeDrop(X, Y, State.Tabs.Single()));
+            var Bytes = JsonSerializer.SerializeToUtf8Bytes(new NativeDrop(X, Y, Tab, Handle));
             await Pipe.WriteAsync(BitConverter.GetBytes(Bytes.Length), Timeout.Token).ConfigureAwait(false);
             await Pipe.WriteAsync(Bytes, Timeout.Token).ConfigureAwait(false);
             var Reply = new byte[1];
@@ -31,12 +31,12 @@ internal static partial class TabExchange
         catch (Exception Error) when (Error is IOException or TimeoutException or OperationCanceledException
             or UnauthorizedAccessException or ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
         {
-            Trace.TraceWarning("Could not merge the detached tab into the target window: {0}", Error.Message);
+            Trace.TraceWarning("Could not transfer the detached tab into the target window: {0}", Error.Message);
             return false;
         }
     }
 
-    internal static async Task ListenForDetachedDropsAsync(Func<int, int, WorkspaceTabState, Task<bool>> Import, CancellationToken Stop)
+    internal static async Task ListenForDetachedDropsAsync(Func<long, int, int, WorkspaceTabState, Task<bool>> Import, CancellationToken Stop)
     {
         while (!Stop.IsCancellationRequested)
         {
@@ -55,7 +55,7 @@ internal static partial class TabExchange
                 var Bytes = new byte[Size];
                 await Pipe.ReadExactlyAsync(Bytes, Request.Token).ConfigureAwait(false);
                 var Drop = JsonSerializer.Deserialize<NativeDrop>(Bytes);
-                var Accepted = Drop?.Tab?.Settings is not null && await Import(Drop.X, Drop.Y, Drop.Tab).ConfigureAwait(false);
+                var Accepted = Drop?.Tab?.Settings is not null && await Import(Drop.Handle, Drop.X, Drop.Y, Drop.Tab).ConfigureAwait(false);
                 await Pipe.WriteAsync(new byte[] { Accepted ? (byte)1 : (byte)0 }, Stop).ConfigureAwait(false);
             }
             catch (Exception Error) when (Error is IOException or UnauthorizedAccessException or ArgumentException

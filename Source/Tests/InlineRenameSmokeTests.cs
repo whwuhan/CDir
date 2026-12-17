@@ -121,7 +121,21 @@ public partial class ExplorerTab
             await this.AcceptSmokeInlineRenameAsync(this.NewFolderAsync, "Created While Filtered");
             Check(Directory.Exists(Path.Combine(Fixture, "Created While Filtered")) && this.Entries.Any(Entry => Entry.Name == "Created While Filtered"),
                 "Creating a folder while filtering reveals its row for inline editing");
-            await this.NewFolderAsync();
+            Task Creation;
+            await this.FolderRefreshGate.WaitAsync();
+            try
+            {
+                Creation = this.NewFolderAsync();
+                var Deadline = Environment.TickCount64 + 10000;
+                while (this.InlineRenameBox is null && !Creation.IsCompleted && Environment.TickCount64 < Deadline)
+                    await Task.Delay(20);
+                Check(this.InlineRenameTarget is FileEntry { IsDirectory: true } Created
+                    && this.InlineRenameBox is { IsVisible: true } Editor && Editor.SelectedText == Created.Name
+                    && this.SelectedEntries().Contains(Created),
+                    "New Folder selects the new row and its editable name before a blocked folder refresh can finish");
+            }
+            finally { this.FolderRefreshGate.Release(); }
+            await Creation;
             var DefaultPath = RenamePath(this.InlineRenameTarget!);
             await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
             this.UpdateLayout();

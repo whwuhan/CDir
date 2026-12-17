@@ -5,6 +5,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using CDir.Models;
+using CDir.Services;
 
 namespace CDir.UI;
 
@@ -66,9 +67,16 @@ public partial class MainWindow
     {
         if (!this.Panes.Contains(Pane) || ReferenceEquals(this.ActivePane, Pane)) return;
         this.ActiveTab?.DismissSearchTips();
-        this.ActivePane = Pane;
+        this.SetActivePane(Pane);
         this.ActiveTab = Pane.Selected;
         this.ActiveTab?.RefreshActiveActions();
+    }
+
+    private void SetActivePane(WorkspacePaneView Pane)
+    {
+        if (this.ActivePane is { } Previous) Previous.IsActivePane = false;
+        this.ActivePane = Pane;
+        Pane.IsActivePane = true;
     }
 
     private PaneNode? FindNode(PaneNode Node, WorkspacePaneView Pane)
@@ -163,13 +171,18 @@ public partial class MainWindow
         if (!this.Panes.Contains(Pane) || !this.ValidTabPayload(Data, out var Page)
             || ReferenceEquals(this.PaneFor(Page), Pane) && this.PaneTabs(Pane).Length < 2
             || this.SplitDockAt(Pane, Position) is not { } Dock) return DragDropEffects.None;
+        ShowSplitFeedback(Pane, Dock);
+        return DragDropEffects.Move;
+    }
+
+    private static void ShowSplitFeedback(WorkspacePaneView Pane, PaneDock Dock)
+    {
         var Preview = Pane.SplitPreview;
         Preview.HorizontalAlignment = Dock == PaneDock.Left ? HorizontalAlignment.Left : Dock == PaneDock.Right ? HorizontalAlignment.Right : HorizontalAlignment.Stretch;
         Preview.VerticalAlignment = Dock == PaneDock.Top ? VerticalAlignment.Top : Dock == PaneDock.Bottom ? VerticalAlignment.Bottom : VerticalAlignment.Stretch;
         Preview.Width = Dock is PaneDock.Left or PaneDock.Right ? (Pane.ActualWidth - 5) / 2 - 6 : double.NaN;
         Preview.Height = Dock is PaneDock.Top or PaneDock.Bottom ? (Pane.ActualHeight - 5) / 2 - 6 : double.NaN;
         Preview.Visibility = Visibility.Visible;
-        return DragDropEffects.Move;
     }
 
     private void ClearSplitFeedback()
@@ -194,13 +207,15 @@ public partial class MainWindow
         this.PreviewDrop += this.WindowPaneDrop;
         this.PreviewDragLeave += (_, E) =>
         {
-            if (this.ActiveTabDrag is not null && !new Rect(this.RenderSize).Contains(E.GetPosition(this))) this.ClearSplitFeedback();
+            if (!new Rect(this.RenderSize).Contains(E.GetPosition(this))
+                || this.ActiveTabDrag is null && E.Data.GetDataPresent(TabExchange.Format, false))
+                this.ClearIncomingTabFeedback();
         };
     }
 
     private void WindowPaneDragOver(object Sender, DragEventArgs E)
     {
-        if (this.RouteLocalWindowTab(E, false) || this.RouteIncomingTab(E, false)) return;
+        if (this.RouteWindowTab(E, false)) return;
         if (this.ActiveTabDrag is null || !E.Data.GetDataPresent(TabDragFormat, false)) return;
         var Pane = this.SplitTargetAt(E.GetPosition(this));
         if (Pane is null || E.GetPosition(Pane).Y <= Pane.TabBar.ActualHeight) { this.ClearSplitFeedback(); return; }
@@ -211,7 +226,7 @@ public partial class MainWindow
 
     private void WindowPaneDrop(object Sender, DragEventArgs E)
     {
-        if (this.RouteLocalWindowTab(E, true) || this.RouteIncomingTab(E, true)) return;
+        if (this.RouteWindowTab(E, true)) return;
         if (this.ActiveTabDrag is null || !E.Data.GetDataPresent(TabDragFormat, false)) return;
         var Pane = this.SplitTargetAt(E.GetPosition(this));
         if (Pane is null) return;
@@ -238,8 +253,18 @@ public partial class MainWindow
 
     private bool SplitPane(ExplorerTab Page, WorkspacePaneView Target, PaneDock Dock)
     {
-        var Node = this.FindNode(this.LayoutRoot, Target)!;
         var Source = this.PaneFor(Page);
+        var NewPane = this.CreateSplitPane(Target, Dock);
+        this.TransferTab(Page, Source, NewPane);
+        this.UpdatePaneMinimums();
+        this.SelectTab(Page);
+        this.PersistWorkspaceNow();
+        return true;
+    }
+
+    private WorkspacePaneView CreateSplitPane(WorkspacePaneView Target, PaneDock Dock)
+    {
+        var Node = this.FindNode(this.LayoutRoot, Target)!;
         var Parent = (Grid)Target.Parent;
         var Row = Grid.GetRow(Target); var Column = Grid.GetColumn(Target);
         Parent.Children.Remove(Target);
@@ -252,11 +277,7 @@ public partial class MainWindow
         Node.Second = ReferenceEquals(Node.First, New) ? Old : New;
         this.BuildBranch(Node);
         Grid.SetRow(Node.View, Row); Grid.SetColumn(Node.View, Column); Parent.Children.Add(Node.View);
-        this.TransferTab(Page, Source, NewPane);
-        this.UpdatePaneMinimums();
-        this.SelectTab(Page);
-        this.PersistWorkspaceNow();
-        return true;
+        return NewPane;
     }
 
     private void TransferTab(ExplorerTab Page, WorkspacePaneView Source, WorkspacePaneView Target)
@@ -347,7 +368,7 @@ public partial class MainWindow
         this.LayoutRoot = Restore(Saved!);
         this.WorkspaceSurface.Children.Add(this.LayoutRoot.View);
         this.UpdatePaneMinimums();
-        this.ActivePane = this.Panes[0]; this.ActiveTab = this.ActivePane.Selected;
+        this.SetActivePane(this.Panes[0]); this.ActiveTab = this.ActivePane.Selected;
         this.RefreshTabHeaders();
         return true;
     }

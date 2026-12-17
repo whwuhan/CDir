@@ -75,7 +75,7 @@ public partial class MainWindow : Window
     public MainWindow() : this(null, RestoreWorkspace: true) { }
 
     internal MainWindow(string? LayoutSettingsFile, bool RestoreWorkspace = false, CDir.Models.WorkspaceState? InitialWorkspace = null,
-        MainWindow? DragSource = null)
+        MainWindow? DragSource = null, bool IncomingTab = false)
     {
         this.TrackInstances = LayoutSettingsFile is null && !AppMain.SmokeTest && AppMain.ScreenshotPath is null;
         this.TabWindowDragActive = DragSource is not null;
@@ -92,7 +92,7 @@ public partial class MainWindow : Window
         }
         InitializeComponent();
         this.InitializeUiZoom(DragSource?.UiZoomPercent ?? Workspace?.UiZoomPercent ?? DefaultUiZoom);
-        this.ActivePane = this.CreatePane();
+        this.SetActivePane(this.CreatePane());
         this.LayoutRoot = new PaneNode { Pane = this.ActivePane };
         this.WorkspaceSurface.Children.Add(this.ActivePane);
         this.InitializePaneDropRouting();
@@ -137,7 +137,7 @@ public partial class MainWindow : Window
         this.UpdateCaption();
         if (this.WorkspacePath is not null) Loaded += async (_, _) =>
         {
-            this.WorkspaceRestored = this.RestoreWorkspaceAsync(Workspace);
+            this.WorkspaceRestored = this.RestoreWorkspaceAsync(Workspace, IncomingTab);
             try { await this.WorkspaceRestored; }
             catch (Exception Error) when (Error is System.IO.IOException or UnauthorizedAccessException or InvalidOperationException)
             { this.ActiveTab?.ShowRecoveryError(); }
@@ -145,7 +145,10 @@ public partial class MainWindow : Window
         SourceInitialized += (_, _) =>
         {
             if (System.Windows.PresentationSource.FromVisual(this) is System.Windows.Interop.HwndSource Source)
+            {
                 Source.AddHook(this.BrowserAppCommand);
+                if (this.TrackInstances) Source.AddHook(this.NativeTabPreviewMessage);
+            }
             this.WorkAreaBounds = new WindowWorkArea(this);
             WindowAppearance.UseNeutralShadowFrame(this);
             if (!this.TabWindowDragActive) this.EnsureTrayIcon();
@@ -654,7 +657,7 @@ public partial class MainWindow : Window
             (Busy ?? this.ActiveTab)?.ShowBusyCloseNotice();
             return;
         }
-        if (!this.ChooseExitPersistence()) { E.Cancel = true; return; }
+        if (this.CheckExitPeers() || !this.ChooseExitPersistence()) { E.Cancel = true; return; }
         this.ActiveTab?.PersistPageSettings();
         this.PersistWorkspaceNow();
     }

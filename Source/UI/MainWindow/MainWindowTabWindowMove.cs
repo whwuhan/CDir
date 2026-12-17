@@ -1,9 +1,7 @@
 using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Input;
 using System.Windows.Interop;
-using System.Windows.Media;
 using CDir.Services;
 
 namespace CDir.UI;
@@ -25,6 +23,7 @@ public partial class MainWindow
         private readonly HashSet<MainWindow> Windows = [];
         private readonly HashSet<MainWindow> NewWindows = [];
         private bool Finished;
+        private bool SentToAnotherProcess;
 
         internal TabWindowMove(ExplorerTab Page)
         {
@@ -92,22 +91,28 @@ public partial class MainWindow
             else if (Source.IsVisible) Source.Hide();
         }
 
-        internal void AttachAt(MainWindow Window, Point Position)
+        internal bool TryAttachAt(MainWindow Window, Point Position)
         {
-            var Strip = Window.TabStripAt(Position);
-            var Pane = Strip ?? Window.SplitTargetAt(Position) ?? Window.ActivePane;
-            var Pinned = Strip is not null && Window.SeparatePinnedTabs
-                ? Window.TabRowAt(Pane, Position) == Pane.PinnedTabRow : this.Page.IsTabPinned;
-            var Row = Window.SeparatePinnedTabs && Pinned ? Pane.PinnedTabRow : Pane.NormalTabRow;
-            var Items = Window.SeparatePinnedTabs && Pinned ? Pane.PinnedTabHeaders : Pane.TabHeaders;
-            var Tabs = Window.PaneTabs(Pane);
-            var Local = Window.TranslatePoint(Position, Row);
-            var Index = Window.IncomingTabIndex(Tabs, Row, Items, Pinned, Strip is not null ? Local.X : double.PositiveInfinity);
+            if (Window.TabStripAt(Position) is not { } Pane) return false;
+            var (Index, Pinned, _) = Window.IncomingTabPlacement(Pane, Position, this.Page.IsTabPinned);
             this.Attach(Window, Pane, Index, Pinned);
+            return true;
         }
+
+        internal bool DropAt(MainWindow Window, IncomingTabTarget Target)
+        {
+            if (Target.Dock is not { } Dock) return this.TryAttachAt(Window, Target.Position);
+            var Pane = Window.CreateSplitPane(Target.Pane, Dock);
+            this.Attach(Window, Pane, Window.Tabs.Count);
+            Window.UpdatePaneMinimums();
+            return true;
+        }
+
+        internal bool CreatedWindow(MainWindow Window) => this.NewWindows.Contains(Window);
 
         internal void AcceptExternalTransfer()
         {
+            this.SentToAnotherProcess = true;
             this.Page.HostWindow.RemoveTab(this.Page, Dispose: true, KeepEmptyPane: true);
         }
 
@@ -148,6 +153,11 @@ public partial class MainWindow
                 Window.RefreshTabHeaders();
                 if (this.NewWindows.Contains(Window) && !AppMain.SmokeTest) Window.StartDetachedWindowPersistence();
             }
+            if (this.SentToAnotherProcess)
+            {
+                if (!this.Origin.WorkspaceClosed) this.Origin.PersistWorkspaceNow();
+                return;
+            }
             var Final = this.Page.HostWindow;
             if (Final.WorkspaceClosed) Final = UserWindows().FirstOrDefault() ?? Final;
             if (Final.WorkspaceClosed) return;
@@ -167,10 +177,39 @@ public partial class MainWindow
             var Bar = Pane.TabBar;
             if (!Bar.IsVisible) continue;
             var Local = this.TranslatePoint(Position, Bar);
-            if (new Rect(0, -TabStripMargin, Bar.ActualWidth, Bar.ActualHeight + 2 * TabStripMargin).Contains(Local))
+            if (Local.X >= 0 && Local.X < Bar.ActualWidth && Local.Y >= 0 && Local.Y < Bar.ActualHeight)
                 return Pane;
         }
         return null;
+    }
+
+    private (int Index, bool Pinned, double MarkerX) IncomingTabPlacement(WorkspacePaneView Pane, Point Position, bool WasPinned)
+    {
+        var Pinned = this.SeparatePinnedTabs ? this.TabRowAt(Pane, Position) == Pane.PinnedTabRow : WasPinned;
+        var Row = this.SeparatePinnedTabs && Pinned ? Pane.PinnedTabRow : Pane.NormalTabRow;
+        var Items = this.SeparatePinnedTabs && Pinned ? Pane.PinnedTabHeaders : Pane.TabHeaders;
+        Items.UpdateLayout();
+        var X = this.TranslatePoint(Position, Row).X;
+        var Tabs = this.PaneTabs(Pane);
+        var MarkerX = this.SeparatePinnedTabs && Pinned ? 0 : Pane.NewTabButton.TranslatePoint(new Point(), Row).X;
+        ExplorerTab? Last = null;
+        foreach (var Tab in Tabs.Where(Tab => Tab.IsTabPinned == Pinned))
+        {
+            var Header = this.Headers.Single(Item => ReferenceEquals(Item.Page, Tab));
+            if (Items.ItemContainerGenerator.ContainerFromItem(Header) is FrameworkElement Container)
+            {
+                var Left = Container.TranslatePoint(new Point(), Row).X;
+                if (X < Left + Container.ActualWidth / 2) return (this.Tabs.IndexOf(Tab), Pinned, Left);
+                MarkerX = Left + Container.ActualWidth;
+            }
+            Last = Tab;
+        }
+        if (Last is not null) return (this.Tabs.IndexOf(Last) + 1, Pinned, MarkerX);
+        if (Tabs.Length == 0) return (this.Tabs.Count, Pinned, MarkerX);
+        if (Pinned && !this.SeparatePinnedTabs && Items.ItemContainerGenerator.ContainerFromItem(
+            this.Headers.Single(Header => ReferenceEquals(Header.Page, Tabs[0]))) is FrameworkElement First)
+            MarkerX = First.TranslatePoint(new Point(), Row).X;
+        return (Pinned ? this.Tabs.IndexOf(Tabs[0]) : this.Tabs.IndexOf(Tabs[^1]) + 1, Pinned, MarkerX);
     }
 
     private Border TabRowAt(WorkspacePaneView Pane, Point Position)
@@ -180,21 +219,6 @@ public partial class MainWindow
             ? Pinned : Pane.NormalTabRow;
     }
 
-    private int IncomingTabIndex(ExplorerTab[] Tabs, Border Row, ItemsControl Items, bool Pinned, double X)
-    {
-        var Group = Tabs.Where(Tab => Tab.IsTabPinned == Pinned).ToArray();
-        foreach (var Tab in Group)
-        {
-            var Header = this.Headers.Single(Item => ReferenceEquals(Item.Page, Tab));
-            if (Items.ItemContainerGenerator.ContainerFromItem(Header) is FrameworkElement Container
-                && X < Container.TranslatePoint(new Point(), Row).X + Container.ActualWidth / 2)
-                return this.Tabs.IndexOf(Tab);
-        }
-        if (Group.LastOrDefault() is { } Last) return this.Tabs.IndexOf(Last) + 1;
-        if (Tabs.Length == 0) return this.Tabs.Count;
-        return Pinned ? this.Tabs.IndexOf(Tabs[0]) : this.Tabs.IndexOf(Tabs[^1]) + 1;
-    }
-
     private static MainWindow? FindLocalTabWindow(DetachedTabWindow.Drop Hit)
     {
         if (Hit.Process != Environment.ProcessId) return null;
@@ -202,149 +226,54 @@ public partial class MainWindow
             && Window.Tabs.Count > 0 && new WindowInteropHelper(Window).Handle == Hit.Window);
     }
 
-    private async Task<TabDragResult> TrackAttachedTabAsync(ExplorerTab Page, Point Grab)
+    private async void MoveTabBetweenWindows(ExplorerTab Page, TabDragResult Result)
     {
-        var Completion = new TaskCompletionSource<TabDragResult>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var Payload = new TabDragPayload(this, Page);
-        var Data = new DataObject(TabDragFormat, Payload);
-        this.ActiveTabDrag = Payload;
-        var Handle = new WindowInteropHelper(this).Handle;
-        var Captured = false;
-
-        void Update(Point Position, bool Released)
-        {
-            if (Completion.Task.IsCompleted) return;
-            var Screen = this.PointToScreen(Position);
-            if (this.IsTabDetachPosition(Page, Position) && this.CanSendTab(Page))
-            {
-                if (DetachedTabWindow.FindDrop(new System.Drawing.Point((int)Screen.X, (int)Screen.Y)) is { } Hit
-                    && Hit.Window != Handle && FindLocalTabWindow(Hit) is { } Local
-                    && Local.TabStripAt(Local.PointFromScreen(Screen)) is not null)
-                    Completion.TrySetResult(new(Attachment: Hit with { Hover = !Released }));
-                else Completion.TrySetResult(new(this.TabBoundsAt(Screen, Grab), TakeOver: !Released));
-                return;
-            }
-            if (this.TabStripAt(Position) is { } Pane)
-            {
-                this.ActivatePane(Pane);
-                var Row = this.TabRowAt(Pane, Position);
-                var Local = this.TranslatePoint(Position, Row);
-                var Pinned = ReferenceEquals(Row, Pane.PinnedTabRow);
-                if (Released) this.CompleteTabDrop(Data, Pinned, Local);
-                else this.UpdateTabDragFeedback(Data, Pinned, Local, EnsureLayout: false);
-            }
-            else if (this.SplitTargetAt(Position) is { } Split)
-            {
-                var Local = this.TranslatePoint(Position, Split);
-                if (Released) this.CompleteSplitDrop(Data, Split, Local);
-                else this.UpdateSplitFeedback(Data, Split, Local);
-            }
-            if (Released) Completion.TrySetResult(new());
-        }
-        void Moved(object Sender, MouseEventArgs E)
-        {
-            Update(E.GetPosition(this), !DetachedTabWindow.IsLeftButtonDown);
-            E.Handled = true;
-        }
-        void Released(object Sender, MouseButtonEventArgs E)
-        {
-            if (E.ChangedButton != MouseButton.Left) return;
-            Update(E.GetPosition(this), Released: true);
-            E.Handled = true;
-        }
-        void Lost(object Sender, MouseEventArgs E)
-        {
-            if (Captured && ReferenceEquals(E.OriginalSource, this))
-            {
-                if (DetachedTabWindow.IsLeftButtonDown) Completion.TrySetResult(new(Canceled: true));
-                else Update(E.GetPosition(this), Released: true);
-            }
-        }
-        void KeyPressed(object Sender, KeyEventArgs E)
-        {
-            if (E.Key != Key.Escape) return;
-            Completion.TrySetResult(new(Canceled: true));
-            E.Handled = true;
-        }
-        void ClosedWindow(object? Sender, EventArgs E) => Completion.TrySetResult(new(Canceled: true));
-
-        this.AddHandler(Mouse.PreviewMouseMoveEvent, new MouseEventHandler(Moved), true);
-        this.AddHandler(Mouse.PreviewMouseUpEvent, new MouseButtonEventHandler(Released), true);
-        this.AddHandler(Mouse.LostMouseCaptureEvent, new MouseEventHandler(Lost), true);
-        this.AddHandler(Keyboard.PreviewKeyDownEvent, new KeyEventHandler(KeyPressed), true);
-        this.Closed += ClosedWindow;
-        try
-        {
-            this.Activate();
-            Page.RestoreTabFocus();
-            if (!DetachedTabWindow.IsLeftButtonDown) return new();
-            Captured = Mouse.Capture(this, CaptureMode.Element);
-            if (!Captured) return new(); // The already attached page can stay in this tab strip.
-            if (!DetachedTabWindow.IsLeftButtonDown) Update(Mouse.GetPosition(this), Released: true);
-            return await Completion.Task;
-        }
-        finally
-        {
-            this.RemoveHandler(Mouse.PreviewMouseMoveEvent, new MouseEventHandler(Moved));
-            this.RemoveHandler(Mouse.PreviewMouseUpEvent, new MouseButtonEventHandler(Released));
-            this.RemoveHandler(Mouse.LostMouseCaptureEvent, new MouseEventHandler(Lost));
-            this.RemoveHandler(Keyboard.PreviewKeyDownEvent, new KeyEventHandler(KeyPressed));
-            this.Closed -= ClosedWindow;
-            if (ReferenceEquals(Mouse.Captured, this)) Mouse.Capture(null);
-            this.ActiveTabDrag = null;
-            this.ClearTabDropFeedback();
-            this.ClearSplitFeedback();
-        }
-    }
-
-    private async void MoveTabBetweenWindows(ExplorerTab Page, Point Grab, TabDragResult Result)
-    {
+        var State = this.CaptureTabForTransfer(Page);
         var Move = new TabWindowMove(Page);
         var Commit = false;
         try
         {
-            while (Result.Bounds is not null || Result.Attachment is not null)
+            var Window = Page.HostWindow;
+            var Drop = Result.Attachment;
+            if (Result.Bounds is { } Bounds)
             {
-                var Window = Page.HostWindow;
-                var Drop = Result.Attachment;
-                if (Result.Bounds is { } Bounds)
+                Window = Move.Detach(Bounds);
+                if (Result.TakeOver)
                 {
-                    Window = Move.Detach(Bounds);
-                    if (!Result.TakeOver) break;
-                    var Targets = UserWindows().Where(Target => !ReferenceEquals(Target, Window) && Target.IsVisible
-                        && !Target.RestoringWorkspace && !Target.SessionIsEnding).ToArray();
-                    var Strips = Targets.SelectMany(Target => Target.Panes.Where(Pane => Pane.TabBar.IsVisible).Select(Pane =>
-                    {
-                        var Bar = Pane.TabBar;
-                        var Area = new Rect(Bar.PointToScreen(new Point()), Bar.PointToScreen(new Point(Bar.ActualWidth, Bar.ActualHeight)));
-                        Area.Inflate(0, TabStripMargin * VisualTreeHelper.GetDpi(Bar).DpiScaleY);
-                        return Area;
-                    })).ToArray();
-                    Drop = DetachedTabWindow.RunNativeMove(Window, Point => Strips.Any(Area => Area.Contains(new Point(Point.X, Point.Y))),
-                        Hit => FindLocalTabWindow(Hit) is { } Target && Target.TabStripAt(Target.PointFromScreen(new Point(Hit.X, Hit.Y))) is not null);
+                    Drop = DetachedTabWindow.RunNativeMove(Window, Page.IsTabPinned);
                     if (Drop is null) return;
                 }
-                if (Drop is not { } Destination) break;
-                if (FindLocalTabWindow(Destination) is { } Local && !ReferenceEquals(Local, Window))
+            }
+            if (Drop is { } Destination)
+            {
+                if (FindLocalTabWindow(Destination) is { } Local && !ReferenceEquals(Local, Window)
+                    && Local.IncomingTabTargetAt(Local.PointFromScreen(new Point(Destination.X, Destination.Y)), AllowDuringTabMove: ReferenceEquals(Local, this)) is { } Target
+                    && Move.DropAt(Local, Target))
                 {
-                    Move.AttachAt(Local, Local.PointFromScreen(new Point(Destination.X, Destination.Y)));
-                    if (Destination.Hover && DetachedTabWindow.IsLeftButtonDown)
-                    {
-                        Result = await Local.TrackAttachedTabAsync(Page, Grab);
-                        if (Result.Canceled) return;
-                        continue;
-                    }
+                    Commit = true;
+                    return;
                 }
-                else if (Destination.Process > 0 && Destination.Process != Environment.ProcessId
-                    && InstanceWorkspaceService.IsUserInstance(Destination.Process)
-                    && await TabExchange.TryMergeDetachedTabAsync(Destination.Process, Destination.X, Destination.Y,
-                        Window.CaptureTabForTransfer(Page)))
+                if (Destination.Process > 0 && Destination.Process != Environment.ProcessId
+                    && await TabExchange.TrySendDetachedTabAsync(Destination.Process, Destination.X, Destination.Y, State.Tabs[0], Destination.Window.ToInt64()))
+                {
                     Move.AcceptExternalTransfer();
-                break;
+                    Commit = true;
+                    return;
+                }
+            }
+            if (Move.CreatedWindow(Window))
+            {
+                var Placement = Window.CapturePersistenceBounds();
+                State.Left = Placement.Left; State.Top = Placement.Top;
+                State.Width = Placement.Width; State.Height = Placement.Height;
+                if (!await TabExchange.OpenWindowAsync(State))
+                    throw new InvalidOperationException("The new window did not confirm the tab transfer.");
+                Move.AcceptExternalTransfer();
             }
             Commit = true;
         }
-        catch (Exception Error) when (Error is InvalidOperationException or System.IO.IOException or Win32Exception)
+        catch (Exception Error) when (Error is InvalidOperationException or System.IO.IOException or Win32Exception
+            or UnauthorizedAccessException or OperationCanceledException)
         {
             Page.ShowTabTransferError(Error);
         }

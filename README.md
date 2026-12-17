@@ -10,7 +10,7 @@ Built with C#, WPF, and .NET 10, CDir supports English, 简体中文, 日本語,
 
 Select files in the main panel and press Space to open them with their Windows default apps. If no app is associated, Windows shows its app picker. Customize, clear, or reset Open With Default App under Preferences > Keyboard Shortcuts. The built-in text editor has been removed. F5 keeps the selected sidebar tree when a folder and its parent are both bookmarked, and scrolls the exact selected folder header into view below pinned category and ancestor headers. Shortcut preferences remain grouped by function and searchable by action, key, or group.
 
-![CDir v3.6.85 interface preview](Docs/Images/CDirPreview.png)
+![CDir v3.6.89 interface preview](Docs/Images/CDirPreview.png)
 
 ### Opening CDir
 
@@ -36,7 +36,7 @@ The target platforms are **Windows 10 / Windows 11, 64-bit**. Builds and automat
 - Reopening a saved workspace shows the last active folder first. Other panes and tabs restore with bounded background reads, retain their saved order and layout, and reuse the initial drive list.
 - Press Alt+R to distribute all panes in the current window as evenly as their minimum sizes allow. Columns share the window width evenly, then rows share the height within each column; split directions, tabs and the active pane stay in place. Customize this shortcut in Keyboard Shortcuts.
 - Right-click any file-list header and choose Size All Columns To Fit, or press Alt+E in the current tab. Each displayed column fits the wider of its header and current file/folder values, including off-screen rows. Only that tab changes. Customize, clear, or reset the shortcut in Keyboard Shortcuts.
-- Drag a tab to the left, right, top, or bottom edge of a pane’s directory tree or file panel. A translucent preview shows the full workspace area before release. Each pane has its own tab strip, address bar, search, tree, file panel, status bar, and terminal. Split panes again, resize their dividers with live content updates, or move tabs between strips; empty panes merge automatically. Layout and selections restore on restart. Tab shortcuts and bulk-close commands act within the current pane.
+- Drag a tab to the left, right, top, or bottom edge of a pane’s directory tree or file panel. A translucent preview shows the full workspace area before release. Each pane has its own tab strip, address bar, search, tree, file panel, status bar, and terminal. Split panes again, resize their dividers with live content updates, or move tabs between strips; empty panes merge automatically. Layout and selections restore on restart. Tab shortcuts and bulk-close commands act within the current pane. When dragging a tab into another window, the tab strip highlights the insertion point and the content edge previews a split. Dragging a tab out to a new CDir instance preserves its view, including sorting, grouping, and filtering. The active pane fills the selected tab title in blue.
 - Drag any edge or corner of a restored window to resize it. Quick Access includes My Computer and Recycle Bin, and uses the fixed order Home, Desktop, Documents, Downloads, Pictures, My Computer, Recycle Bin. My Computer opens a drive overview in the current tab. Close Other Tabs preserves every pinned tab and closes only the other unpinned tabs, with one final workspace save for the batch.
 
 - Folder size calculation is off by default. Enable Preferences > General > Calculate Folder Sizes In The Background to show recursive totals in the Size column, including hidden descendants. Unchecking stops calculation and clears folder totals; file sizes remain visible. One throttled background scan runs at a time; changing folders or tabs and hiding Size cancel pending work. `—` means unknown, `≥` marks a partial total, and links are not traversed. Press `F5` to recalculate after changes inside subfolders.
@@ -78,7 +78,7 @@ The target platforms are **Windows 10 / Windows 11, 64-bit**. Builds and automat
 - A Windows notification-area icon remains visible until CDir exits. Press Esc during normal browsing to hide the window, and double-click the icon to restore the same window and tabs. Esc first handles interactions such as menus, editing, and file selection. By default, closing the window or its last tab (including Ctrl+W) also hides it. Right-click the icon to open or exit. Enable Exit CDir On Close in Preferences > General to make Close exit instead; the choice saves immediately.
 - For new profiles, Windows sign-in startup is on by default. Manage this copy’s registration under Preferences > General. Cut (Ctrl+X) and terminal wheel zoom (Ctrl+wheel) are fixed and omitted from shortcut customization.
 - Normal windows use the native Windows compositor shadow with neutral thin edges. Maximizing keeps the workspace flush with the monitor work area; no blue activation border or software blur is applied to the main content.
-- With a single instance, the current workspace is saved automatically about once per second. Multiple instances keep changes private. On exit, confirmation is needed only if another instance saved a different layout or configuration; otherwise the current state is saved automatically. Ctrl+N clones the current window’s full workspace and tree expansion; launching another instance from its icon clones the most recently active window. Preferences and workspace snapshots use flushed atomic writes with a previous-version backup. Startup restores tabs, active folder, tab names, navigation history, search, sorting, selection, column widths, sidebar layout, window bounds, and terminal panel state. After a crash or sudden power loss, recovery uses the latest completed save; terminal panels open fresh PowerShell sessions.
+- With a single instance, the current workspace is saved automatically about once per second. Multiple instances keep changes private. When closing an instance, CDir asks which layout to keep if another open instance has a different layout or configuration, or if another instance saved conflicting changes. Ctrl+N clones the current window’s full workspace and tree expansion; launching another instance from its icon clones the most recently active window. Preferences and workspace snapshots use flushed atomic writes with a previous-version backup. Startup restores tabs, active folder, tab names, navigation history, search, sorting, selection, column widths, sidebar layout, window bounds, and terminal panel state. After a crash or sudden power loss, recovery uses the latest completed save; terminal panels open fresh PowerShell sessions.
 - Horizontal and vertical scrollbars are 12 DIP. Sidebar tree scrollbars appear during scrolling, hover or dragging, then hide about one second after scrolling stops outside their area. Fixed `Shift+Wheel` horizontally scrolls the area beneath the pointer and is not customizable; the ordinary wheel scrolls vertically.
 - Quick Access, My Computer, and each custom category support independent horizontal scrolling. Use Shift+Wheel, a horizontal wheel, or the horizontal scrollbar to view full names, paths, and drive capacity. Bookmark roots and expanded descendants move together while category titles stay fixed; the ordinary wheel continues to scroll vertically.
 - The column dropdown ends with Show Hidden Files And Folders, synchronized with Preferences > General. Turning off file-list grid lines also removes separators beneath file rows.
@@ -269,7 +269,7 @@ CDir 使用 C#、WPF 和 .NET 10 构建，支持 English、简体中文、日本
 
 在主面板选中文件后按空格，使用 Windows 默认程序打开；没有关联程序时显示系统的打开方式选择器。可在“偏好设置 → 快捷键 → 使用默认程序打开”中自定义、清除或恢复快捷键。内置文本编辑器已移除。同一分类同时收藏父目录和子目录时，F5 保持之前点击的目录树，不再展开其他同路径入口，并滚动到具体选中节点，避免被固定的分类和祖先标题遮挡。快捷键页继续按功能分组，支持按动作、组合键或分组名称搜索。
 
-![CDir v3.6.85 界面预览](Docs/Images/CDirPreview.png)
+![CDir v3.6.89 界面预览](Docs/Images/CDirPreview.png)
 
 ### 打开 CDir
 
@@ -296,7 +296,7 @@ CDir 使用 C#、WPF 和 .NET 10 构建，支持 English、简体中文、日本
 - Alt+R 尽可能均匀分布当前窗口内的所有分割窗格，先按列均分宽度，再按每列的行数均分高度，兼容更多列、更多行及连续嵌套分割，并遵守最小尺寸，保留分割方向、Tab 和活动窗格。快捷键可在 Keyboard Shortcuts 自定义。
 - 右键任一文件列表表头，选择“调整所有列宽至合适大小”，或在当前 Tab 按 Alt+E，一次调整所有显示列；每列取表头和当前列表内容（含屏幕外项目）的最大宽度，仅影响当前 Tab。可在 Keyboard Shortcuts 修改、清除或恢复快捷键。
 - 将文件或文件夹拖回原目录时不执行任何操作，复制和移动模式均适用；另一个窗格显示同一目录时也不会生成副本。
-- 将 Tab 拖到窗格目录树或主面板的左、右、上、下边缘，半透明预览会显示松开后的完整工作区范围。每个窗格独立拥有 Tab 栏、地址栏、搜索框、目录树、主面板、状态栏和终端；支持继续嵌套分割、拖动分隔条实时调整两侧完整内容、跨窗格移动 Tab，空窗格自动合并。重启恢复布局与选中 Tab；标签快捷键和批量关闭仅作用于当前窗格。
+- 将 Tab 拖到窗格目录树或主面板的左、右、上、下边缘，半透明预览会显示松开后的完整工作区范围。每个窗格独立拥有 Tab 栏、地址栏、搜索框、目录树、主面板、状态栏和终端；支持继续嵌套分割、拖动分隔条实时调整两侧完整内容、跨窗格移动 Tab，空窗格自动合并。重启恢复布局与选中 Tab；标签快捷键和批量关闭仅作用于当前窗格。跨窗口拖入标签时，置顶或普通标签栏显示插入位置，内容区边缘显示分屏预览。拖出标签新建 CDir 实例时保留原来的排序、分组和筛选等视图状态。当前活动窗格用蓝色填充选中标签的标题区域。
 - 普通窗口支持拖动四边或四角调整大小。Quick Access 加入“我的电脑”，入口固定依次为 Home、Desktop、Documents、Downloads、Pictures、My Computer、Recycle Bin；“我的电脑”在当前标签显示磁盘列表。“关闭其他标签页”保留所有置顶标签，只关闭其他未置顶标签，整批结束后仅保存一次最终工作区。
 
 - 置顶标签和普通标签均可在各自分组中拖拽排序。置顶标签单独一行且已显示时，跨行拖拽可切换置顶状态，并按释放位置插入；拖拽时显示插入标记，行边缘支持自动横向滚动，排序会保存。
@@ -347,7 +347,7 @@ CDir 使用 C#、WPF 和 .NET 10 构建，支持 English、简体中文、日本
 - 快捷访问、我的电脑和每个自定义类别均支持独立横向滚动。通过 Shift + 滚轮、横向滚轮或拖动横向滚动条可查看完整名称、路径和容量信息；每个类别的根文件夹与展开后代一起移动，类别标题保持固定，普通滚轮继续纵向滚动。
 - “偏好设置 → General → 开机自动启动 CDir”默认关闭，仅为当前 Windows 用户注册此位置的程序；取消勾选或恢复默认设置会移除此副本的启动项。剪切 Ctrl+X 与终端 Ctrl+滚轮均为固定快捷键，不列入自定义列表。
 - 普通窗口使用 Windows 合成器的原生阴影和中性细边线，最大化时工作区仍贴合显示器可用范围；不添加蓝色激活边框，也不对主界面使用软件模糊。
-- 单实例时工作区约每秒自动保存；多实例运行时各自保留更改；退出时仅当其他进程已保存不同的布局或配置才询问是否覆盖，否则自动保存退出。Ctrl+N 复制当前窗口的完整工作区和目录树展开状态，图标新开进程时复制最近活动窗口；配置和工作区使用刷盘后的原子写入，并保留上一版本备份。启动时恢复标签、活动目录、标签名称、前后导航历史、搜索、排序、选择、列宽、侧栏布局、窗口位置与终端面板状态。崩溃或突然断电后恢复最近一次完整保存的状态；终端面板会启动新的 PowerShell 会话。
+- 单实例时工作区约每秒自动保存；多实例运行时各自保留更改；退出时，如果其他运行中的实例布局或配置不同，或其他实例已保存冲突的更改，CDir 会询问要保留哪个布局。Ctrl+N 复制当前窗口的完整工作区和目录树展开状态，图标新开进程时复制最近活动窗口；配置和工作区使用刷盘后的原子写入，并保留上一版本备份。启动时恢复标签、活动目录、标签名称、前后导航历史、搜索、排序、选择、列宽、侧栏布局、窗口位置与终端面板状态。崩溃或突然断电后恢复最近一次完整保存的状态；终端面板会启动新的 PowerShell 会话。
 - “文件 → 偏好设置”左侧按 General（常规）、UI、Terminal Theme（终端主题）和 Keyboard Shortcuts（快捷键）分类。常规分类包含语言、12/24 小时制、隐藏项目、关闭窗口时退出、拖放时复制、后台计算文件夹大小和开机自动启动选项；UI 分类包含面板字体大小、网格线、文件夹路径、磁盘用量和列显示开关；终端主题包含终端字号、背景色和预览。语言支持简体中文、日本語、한국어和 English，即时切换并记住选择；当前路径、筛选、排序和选中项目保持不变。
 - 浅色界面使用三层灰白底色：外层 `#F3F3F3`、中层 `#FBFBFB`、内层 `#FFFFFF`；聚焦提示统一为 `#F3F3F3`。主窗口、菜单、弹窗和偏好设置统一配色，终端保持独立主题。
 

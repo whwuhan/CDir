@@ -1,4 +1,4 @@
-<Window x:Class="CDir.UI.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:models="clr-namespace:CDir.Models" xmlns:controls="clr-namespace:CDir.Controls" xmlns:services="clr-namespace:CDir.Services" xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
+<Window x:Class="CDir.UI.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:models="clr-namespace:CDir.Models" xmlns:controls="clr-namespace:CDir.Controls" xmlns:services="clr-namespace:CDir.Services" xmlns:ui="clr-namespace:CDir.UI" xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
         FontWeight="{DynamicResource UIFontWeight}" Title="{DynamicResource TextWindowTitle}" Icon="/CDir;component/Resource/App.ico" Width="1280" Height="820" MinWidth="960" MinHeight="600" WindowStartupLocation="CenterScreen" WindowStyle="None" ResizeMode="CanResize" PreviewKeyDown="WindowPreviewKeyDown" PreviewMouseWheel="WindowPreviewMouseWheel" PreviewMouseDown="WindowInputPreviewMouseDown" Closing="WindowClosing">
   <shell:WindowChrome.WindowChrome><shell:WindowChrome CaptionHeight="{DynamicResource UITitleControlHeight}" ResizeBorderThickness="6" CornerRadius="0" GlassFrameThickness="1" UseAeroCaptionButtons="False" /></shell:WindowChrome.WindowChrome>
   <Window.Resources>
@@ -76,7 +76,7 @@
                   </Border.ContextMenu>
                   <Grid>
                     <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="22" /><ColumnDefinition Width="22" /></Grid.ColumnDefinitions>
-                    <Button Click="SelectTabClick" Padding="6,2" MinWidth="78" HorizontalContentAlignment="Left" ToolTip="{Binding Page.TabPath}" AutomationProperties.Name="{Binding Page.TabTitle}">
+                    <Button x:Name="TabTitleButton" Click="SelectTabClick" Padding="6,2" MinWidth="78" HorizontalContentAlignment="Left" ToolTip="{Binding Page.TabPath}" AutomationProperties.Name="{Binding Page.TabTitle}">
                       <StackPanel Orientation="Horizontal">
                         <controls:PathMark Path="{Binding Page.TabPath}" IncludeAncestors="True" />
                         <controls:ShellIcon Path="{Binding Page.TabPath}" IsDirectory="True" Width="14" Height="14" VerticalAlignment="Center" Margin="0,0,5,0" />
@@ -93,6 +93,14 @@
                   <Setter TargetName="TabSurface" Property="Background" Value="{StaticResource SurfaceInner}" />
                   <Setter TargetName="TabSurface" Property="BorderBrush" Value="{StaticResource Accent}" />
                 </DataTrigger>
+                  <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                      <Condition Binding="{Binding Page.IsTabSelected}" Value="True" />
+                      <Condition Binding="{Binding IsActivePane, RelativeSource={RelativeSource AncestorType=ui:WorkspacePaneView}}" Value="True" />
+                    </MultiDataTrigger.Conditions>
+                    <Setter TargetName="TabTitleButton" Property="Background" Value="{StaticResource SurfaceSelected}" />
+                    <Setter TargetName="TabTitleButton" Property="Foreground" Value="{StaticResource HighlightText}" />
+                  </MultiDataTrigger>
                   <DataTrigger Binding="{Binding Page.IsTabPinned}" Value="True">
                     <Setter TargetName="PinTabButton" Property="Content" Value="&#xE77A;" />
                     <Setter TargetName="PinTabButton" Property="ToolTip" Value="{DynamicResource TextUnpinTab}" />

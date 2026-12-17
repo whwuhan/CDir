@@ -18,6 +18,7 @@ public partial class MainWindow
     private DateTimeOffset LastActivatedUtc = DateTimeOffset.UtcNow;
     internal bool MultiInstanceDetected;
     private bool? SaveOnExit;
+    private bool CheckingExitPeers;
     internal Func<MessageBoxResult>? ConfirmWorkspaceSave;
     private readonly Dictionary<string, string?> SharedStateBaselines = new(StringComparer.OrdinalIgnoreCase);
     private string? SharedSettingsPath;
@@ -193,16 +194,66 @@ public partial class MainWindow
         };
     }
 
-    private bool ChooseExitPersistence()
+    private bool ChooseExitPersistence(bool LiveConflict = false)
     {
-        if (this.CanPersistSharedState) return true;
-        if (!this.HasSharedStateConflict()) { this.SaveOnExit = true; return true; }
+        if (this.SaveOnExit is not null) return true;
+        if (!LiveConflict && this.CanPersistSharedState) return true;
+        if (!LiveConflict && !this.HasSharedStateConflict()) { this.SaveOnExit = true; return true; }
         var Choice = this.ConfirmWorkspaceSave?.Invoke() ?? MessageBox.Show(this,
-            CDir.Localization.LanguageService.Text("MultiInstanceSaveQuestion"), CDir.Localization.LanguageService.Text("SaveWorkspaceTitle"),
+            CDir.Localization.LanguageService.Text(LiveConflict ? "MultiInstanceLiveSaveQuestion" : "MultiInstanceSaveQuestion"),
+            CDir.Localization.LanguageService.Text("SaveWorkspaceTitle"),
             MessageBoxButton.YesNoCancel, MessageBoxImage.Question, MessageBoxResult.No);
         if (Choice == MessageBoxResult.Cancel) return false;
         this.SaveOnExit = Choice == MessageBoxResult.Yes;
         return true;
+    }
+
+    private bool CheckExitPeers()
+    {
+        if (this.CheckingExitPeers) return true;
+        if (!this.TrackInstances || this.SaveOnExit is not null) return false;
+        var Peers = InstanceWorkspaceService.Peers();
+        if (Peers.Length == 0) return false;
+        _ = this.ConfirmExitWithPeersAsync(Peers);
+        return true;
+    }
+
+    internal async Task ConfirmExitWithPeersAsync(int[] Peers, Func<int, Task<WorkspaceState?>>? ReadPeer = null)
+    {
+        this.CheckingExitPeers = true;
+        this.MultiInstanceDetected = true;
+        try
+        {
+            // Closing must return before a confirmed exit can call Close again.
+            await Dispatcher.Yield(DispatcherPriority.Background);
+            ReadPeer ??= InstanceWorkspaceService.ReadAsync;
+            var Live = await Task.WhenAll(Peers.Select(ReadPeer));
+            if (this.WorkspaceClosed || this.SessionIsEnding || this.TabWindowDragActive || this.OperationsBlockExit) return;
+            var Current = this.CapturePersistentWorkspace();
+            var LiveConflict = Current is not null && Live.Any(Peer => Peer is { Version: 1, Tabs.Count: > 0 }
+                && !SameLiveWorkspaceLayout(Current, Peer));
+            if (!this.ChooseExitPersistence(LiveConflict)) return;
+        }
+        finally { this.CheckingExitPeers = false; }
+        this.RequestExit();
+    }
+
+    internal static bool SameLiveWorkspaceLayout(WorkspaceState Left, WorkspaceState Right)
+    {
+        static string Layout(WorkspaceState State) => JsonSerializer.Serialize(new
+        {
+            State.Width, State.Height, State.Maximized, State.UiZoomPercent,
+            State.Layout,
+            Tabs = State.Tabs.Select(Tab => new
+            {
+                Tab.Alias, Tab.IsPinned, Tab.Group, Tab.GroupDescending, Tab.Sort, Tab.Descending,
+                Tab.TerminalVisible, Tab.TerminalHeight,
+                Columns = Tab.ColumnWidths.OrderBy(Column => Column.Key, StringComparer.Ordinal),
+                Settings = NormalizeSharedState(JsonSerializer.Serialize(Tab.Settings), Workspace: false)
+            }),
+            OtherWindows = State.OtherWindows?.Select(Layout).ToArray() ?? []
+        });
+        return Layout(Left) == Layout(Right);
     }
     private bool RestoringWorkspace;
     private bool WorkspaceClosed;
@@ -210,6 +261,7 @@ public partial class MainWindow
     private string? LastWorkspaceHash;
     private DispatcherTimer? WorkspaceTimer;
     internal Task WorkspaceRestored { get; private set; } = Task.CompletedTask;
+    internal bool RestoredIncomingTab { get; private set; }
     // Keep directory/tree restoration bounded while still allowing input and
     // painting to proceed between the construction of individual workspaces.
     internal readonly SemaphoreSlim InitialPageReadGate = new(3);
@@ -251,7 +303,7 @@ public partial class MainWindow
         return Saved;
     }
 
-    private async Task RestoreWorkspaceAsync(WorkspaceState? Saved)
+    private async Task RestoreWorkspaceAsync(WorkspaceState? Saved, bool IncomingTab)
     {
         try
         {
@@ -263,7 +315,12 @@ public partial class MainWindow
                 async Task RestoreState(ExplorerTab Page, WorkspaceTabState State)
                 {
                     await StateGate.WaitAsync();
-                    try { if (!this.WorkspaceClosed) await Page.RestoreWorkspaceTabAsync(State); }
+                    try
+                    {
+                        if (this.WorkspaceClosed) return;
+                        var Restored = await Page.RestoreWorkspaceTabAsync(State, PreserveColumnWidths: IncomingTab);
+                        if (IncomingTab) this.RestoredIncomingTab = Restored;
+                    }
                     finally { StateGate.Release(); }
                 }
                 var Pending = new List<Task> { RestoreState(Initial, Saved.Tabs[ActiveIndex]) };

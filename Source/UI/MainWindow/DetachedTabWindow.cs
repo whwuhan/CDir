@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
+using CDir.Services;
 
 namespace CDir.UI;
 
@@ -12,7 +13,7 @@ internal readonly record struct TabWindowBounds(int X, int Y, int Width, int Hei
 
 internal static class DetachedTabWindow
 {
-    internal readonly record struct Drop(IntPtr Window, int Process, int X, int Y, bool Hover = false);
+    internal readonly record struct Drop(IntPtr Window, int Process, int X, int Y);
     private delegate IntPtr MessageFilter(int Code, IntPtr WParam, IntPtr LParam);
     private delegate bool VisitWindow(IntPtr Handle, IntPtr Data);
 
@@ -28,6 +29,14 @@ internal static class DetachedTabWindow
     private static extern bool EnumWindows(VisitWindow Visit, IntPtr Data);
     [DllImport("user32.dll")]
     private static extern int GetWindowLongW(IntPtr Handle, int Index);
+    [DllImport("user32.dll")]
+    private static extern int SetWindowLongW(IntPtr Handle, int Index, int Value);
+    [DllImport("user32.dll")]
+    private static extern bool SetLayeredWindowAttributes(IntPtr Handle, uint ColorKey, byte Alpha, uint Flags);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern uint RegisterWindowMessage(string Name);
+    [DllImport("user32.dll", EntryPoint = "PostMessageW")]
+    private static extern bool PostMessage(IntPtr Handle, uint Message, IntPtr WParam, IntPtr LParam);
     [DllImport("dwmapi.dll")]
     private static extern int DwmGetWindowAttribute(IntPtr Handle, uint Attribute, out int Value, uint Size);
     [DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")]
@@ -106,46 +115,67 @@ internal static class DetachedTabWindow
     private static Drop ResolveDrop(System.Drawing.Point Point, IntPtr ExcludedWindow) =>
         FindDrop(Point, ExcludedWindow) ?? new(IntPtr.Zero, 0, Point.X, Point.Y);
 
-    internal static bool MoveWasCanceled(bool EscapePressed, bool ReleaseSeen, bool ButtonDown, bool Attached) =>
-        EscapePressed || !Attached && !ReleaseSeen && ButtonDown;
+    internal static bool MoveWasCanceled(bool EscapePressed, bool ReleaseSeen, bool ButtonDown) =>
+        EscapePressed || !ReleaseSeen && ButtonDown;
 
-    internal static Drop? RunNativeMove(MainWindow Window, Predicate<System.Drawing.Point> NearTabStrip, Predicate<Drop> CanAttach)
+    private static readonly uint PreviewOrdinary = RegisterWindowMessage("CDir.DetachedTab.Preview");
+    private static readonly uint PreviewPinned = RegisterWindowMessage("CDir.DetachedTab.PreviewPinned");
+    private static readonly uint PreviewClear = RegisterWindowMessage("CDir.DetachedTab.PreviewClear");
+
+    internal static bool IsTabWindow(Drop Target) => Target.Process > 0
+        && (Target.Process == Environment.ProcessId || InstanceWorkspaceService.IsUserInstance(Target.Process));
+
+    internal static bool ReadPreviewMessage(int Message, IntPtr Coordinates, IntPtr Source, out Point? Screen, out bool Pinned)
+    {
+        Screen = null;
+        Pinned = Message == PreviewPinned;
+        if (Message == PreviewClear) return true;
+        if (Message != PreviewOrdinary && !Pinned) return false;
+        GetWindowThreadProcessId(Source, out var Process);
+        if (!IsLeftButtonDown || Process <= 0 || !InstanceWorkspaceService.IsUserInstance(Process)) return false;
+        var Packed = Coordinates.ToInt64();
+        Screen = new Point(unchecked((int)Packed), (int)(Packed >> 32));
+        return true;
+    }
+
+    internal static Drop? RunNativeMove(MainWindow Window, bool Pinned)
     {
         var Handle = new WindowInteropHelper(Window).Handle;
         const int LeftButton = 1, Escape = 27;
         if (GetAsyncKeyState(Escape) < 0) return null;
-        var Source = HwndSource.FromHwnd(Handle);
-        Drop? Hover = null;
         System.Drawing.Point? ReleasePoint = null;
         if (GetAsyncKeyState(LeftButton) < 0)
         {
             var Canceled = false;
-            System.Drawing.Point? LastPoint = null;
-            Drop? AttachmentAt(System.Drawing.Point Point) =>
-                NearTabStrip(Point) && FindDrop(Point, Handle) is { } Target && CanAttach(Target) ? Target : null;
-            void CheckAttachment()
+            var PreviewWindow = IntPtr.Zero;
+            const int ExtendedStyle = -20, Layered = 0x80000;
+            var Style = GetWindowLongW(Handle, ExtendedStyle);
+            var Faded = false;
+            void Preview(System.Drawing.Point? Point)
             {
-                if (Hover is not null || !GetCursorPos(out var Cursor) || LastPoint == Cursor) return;
-                LastPoint = Cursor;
-                if (AttachmentAt(Cursor) is { } Target)
+                var Target = Point is { } Cursor && FindDrop(Cursor, Handle) is { } Hit && IsTabWindow(Hit) ? Hit.Window : IntPtr.Zero;
+                if (PreviewWindow != Target && PreviewWindow != IntPtr.Zero)
+                    PostMessage(PreviewWindow, PreviewClear, IntPtr.Zero, Handle);
+                PreviewWindow = Target;
+                if ((Style & Layered) == 0 && Faded != (Target != IntPtr.Zero))
                 {
-                    Hover = Target with { Hover = true };
-                    // End the system move now. A queued cancel could arrive after
-                    // the receiving tab strip has taken mouse capture.
-                    SendMessage(Handle, 0x001F, IntPtr.Zero, IntPtr.Zero); // WM_CANCELMODE
+                    Faded = Target != IntPtr.Zero;
+                    SetWindowLongW(Handle, ExtendedStyle, Faded ? Style | Layered : Style);
+                    if (Faded) SetLayeredWindowAttributes(Handle, 0, 125, 2); // LWA_ALPHA
                 }
-            }
-            IntPtr Moving(IntPtr Hwnd, int Message, IntPtr WParam, IntPtr LParam, ref bool Handled)
-            {
-                if (Message == 0x0216) CheckAttachment(); // WM_MOVING
-                return IntPtr.Zero;
+                if (Point is not { } At || Target == IntPtr.Zero) return;
+                var Packed = unchecked((long)(uint)At.X | (long)At.Y << 32);
+                PostMessage(Target, Pinned ? PreviewPinned : PreviewOrdinary, new IntPtr(Packed), Handle);
             }
             // These hooks observe the native move loop on this UI thread.
             MessageFilter MouseFilter = (Code, WParam, LParam) =>
             {
-                if (Code == 0 && WParam.ToInt32() is 0x0202 or 0x00A2)
-                    ReleasePoint = new(Marshal.ReadInt32(LParam), Marshal.ReadInt32(LParam, sizeof(int))); // MOUSEHOOKSTRUCT.pt
-                if (Code == 0 && WParam.ToInt32() is 0x0200 or 0x00A0) CheckAttachment();
+                if (Code == 0 && WParam.ToInt32() is 0x0200 or 0x00A0 or 0x0202 or 0x00A2)
+                {
+                    var Point = new System.Drawing.Point(Marshal.ReadInt32(LParam), Marshal.ReadInt32(LParam, sizeof(int))); // MOUSEHOOKSTRUCT.pt
+                    if (WParam.ToInt32() is 0x0202 or 0x00A2) ReleasePoint = Point;
+                    else Preview(Point);
+                }
                 return CallNextHookEx(IntPtr.Zero, Code, WParam, LParam);
             };
             MessageFilter KeyFilter = (Code, WParam, LParam) =>
@@ -164,24 +194,23 @@ internal static class DetachedTabWindow
                 if (GetAsyncKeyState(Escape) < 0) return null;
                 if (GetAsyncKeyState(LeftButton) < 0 && GetCursorPos(out var Cursor))
                 {
-                    if (AttachmentAt(Cursor) is { } Target) return Target with { Hover = true };
+                    Preview(Cursor);
                     var Position = (Cursor.X & 0xffff) | (Cursor.Y << 16);
-                    Source?.AddHook(Moving);
                     SendMessage(Handle, 0x0112, (IntPtr)0xF012, (IntPtr)Position); // WM_SYSCOMMAND / SC_MOVE + mouse
-                    if (MoveWasCanceled(Canceled || GetAsyncKeyState(Escape) < 0, ReleasePoint.HasValue, IsLeftButtonDown, Hover is not null))
+                    if (MoveWasCanceled(Canceled || GetAsyncKeyState(Escape) < 0, ReleasePoint.HasValue, IsLeftButtonDown))
                         return null;
                 }
             }
             finally
             {
-                Source?.RemoveHook(Moving);
+                Preview(null);
                 if (KeyHook != IntPtr.Zero) UnhookWindowsHookEx(KeyHook);
                 UnhookWindowsHookEx(MouseHook);
                 GC.KeepAlive(MouseFilter);
                 GC.KeepAlive(KeyFilter);
             }
         }
-        return Hover ?? (ReleasePoint is { } Point ? ResolveDrop(Point, Handle) : FindDropAtCursor(Handle));
+        return ReleasePoint is { } Point ? ResolveDrop(Point, Handle) : FindDropAtCursor(Handle);
     }
 
     internal static bool IsLeftButtonDown => GetAsyncKeyState(1) < 0;

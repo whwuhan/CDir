@@ -54,7 +54,7 @@ internal sealed partial class RegressionRunner
         "TerminalToggleTooltip", "TerminalRestartTooltip", "TerminalVisible", "TerminalHidden", "TerminalExited", "TerminalStartError",
         "TerminalColorHint", "TerminalColorInvalid", "TabAliasHint",
         "TerminalFontStatus", "TerminalBackgroundStatus",
-        "MultiInstanceSaveQuestion", "PreparingTransfer", "TransferringFiles", "FinalizingTransfer", "HistoryBackupUnverified",
+        "MultiInstanceLiveSaveQuestion", "MultiInstanceSaveQuestion", "PreparingTransfer", "TransferringFiles", "FinalizingTransfer", "HistoryBackupUnverified",
         "ShortcutHint", "ShortcutRecordHint", "ShortcutFixedHint", "ShortcutInvalid", "ShortcutConflict", "ShortcutSaveError", "NoShortcutResults", "AddressEditCustom",
     ];
 
