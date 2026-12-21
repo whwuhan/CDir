@@ -4,6 +4,16 @@
     <ResourceDictionary.MergedDictionaries>
       <ResourceDictionary Source="/CDir;component/Resource/CategoryFolderIcons.xaml" />
     </ResourceDictionary.MergedDictionaries>
+    <!-- Keep the file view's focus cue on its own border so it moves with the pane. -->
+    <Style x:Key="FileViewFocusStyle" TargetType="Control">
+      <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+      <Setter Property="BorderBrush" Value="{StaticResource Line}" />
+      <Style.Triggers>
+        <Trigger Property="IsKeyboardFocused" Value="True">
+          <Setter Property="BorderBrush" Value="{StaticResource FocusOutline}" />
+        </Trigger>
+      </Style.Triggers>
+    </Style>
     <Style x:Key="ColumnToggleMenuItem" TargetType="MenuItem">
       <Setter Property="Foreground" Value="{StaticResource Ink}" />
       <Setter Property="Padding" Value="8,3" />
@@ -775,7 +785,7 @@
         </Grid.RowDefinitions>
         <Grid x:Name="MainPanelContent" Background="Transparent" AllowDrop="True" PreviewMouseWheel="MainPanelViewMouseWheel" MouseLeave="MainPanelViewMouseLeave" PreviewDragEnter="FileTransferDragOver" PreviewDragOver="FileTransferDragOver" PreviewDragLeave="FileTransferDragLeave" PreviewDrop="FileTransferDrop">
           <Grid>
-            <DataGrid x:Name="FileGrid" UseLayoutRounding="True" SnapsToDevicePixels="True" ContextMenuOpening="FileContextOpening" FontSize="{DynamicResource UIFontFileList}" RowHeight="{DynamicResource UIFileRowHeight}" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" CanUserDeleteRows="False" CanUserReorderColumns="True" ColumnReordered="FileGridColumnReordered" CanUserResizeRows="False" SelectionMode="Extended" SelectionUnit="FullRow" HeadersVisibility="Column" GridLinesVisibility="None" RowHeaderWidth="0" Background="{StaticResource SurfaceInner}" BorderBrush="{StaticResource Line}" BorderThickness="1" HorizontalGridLinesBrush="{StaticResource Line}" EnableRowVirtualization="True" EnableColumnVirtualization="True" ScrollViewer.CanContentScroll="True" ScrollViewer.HorizontalScrollBarVisibility="Auto" MouseDoubleClick="FileGridMouseDoubleClick" SelectionChanged="FileGridSelectionChanged" Sorting="FileGridSorting" PreviewMouseRightButtonDown="FileGridRightClick" PreviewMouseLeftButtonDown="FileGridDragMouseDown" PreviewMouseMove="FileGridDragMouseMove" PreviewMouseLeftButtonUp="FileGridDragMouseUp"
+            <DataGrid x:Name="FileGrid" UseLayoutRounding="True" SnapsToDevicePixels="True" ContextMenuOpening="FileContextOpening" FontSize="{DynamicResource UIFontFileList}" RowHeight="{DynamicResource UIFileRowHeight}" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" CanUserDeleteRows="False" CanUserReorderColumns="True" ColumnReordered="FileGridColumnReordered" CanUserResizeRows="False" SelectionMode="Extended" SelectionUnit="FullRow" HeadersVisibility="Column" GridLinesVisibility="None" RowHeaderWidth="0" Background="{StaticResource SurfaceInner}" BorderThickness="1" HorizontalGridLinesBrush="{StaticResource Line}" EnableRowVirtualization="True" EnableColumnVirtualization="True" ScrollViewer.CanContentScroll="True" ScrollViewer.HorizontalScrollBarVisibility="Auto" MouseDoubleClick="FileGridMouseDoubleClick" SelectionChanged="FileGridSelectionChanged" Sorting="FileGridSorting" PreviewMouseRightButtonDown="FileGridRightClick" PreviewMouseLeftButtonDown="FileGridDragMouseDown" PreviewMouseMove="FileGridDragMouseMove" PreviewMouseLeftButtonUp="FileGridDragMouseUp"
                       VirtualizingPanel.IsVirtualizingWhenGrouping="True" VirtualizingPanel.VirtualizationMode="Recycling"
                       IsKeyboardFocusWithinChanged="FileGridKeyboardFocusWithinChanged" PreviewKeyDown="FileGridPreviewKeyDown" LostMouseCapture="FileGridLostMouseCapture">
               <DataGrid.ItemsPanel><ItemsPanelTemplate><controls:FileListRowsPresenter /></ItemsPanelTemplate></DataGrid.ItemsPanel>
@@ -791,7 +801,7 @@
                 <GroupStyle.HeaderTemplate><DataTemplate>
                 <TextBlock Margin="8,6" FontWeight="{DynamicResource UIHeadingFontWeight}"><TextBlock.Text><MultiBinding StringFormat="{}{0} ({1})"><Binding Path="Name" /><Binding Path="ItemCount" /></MultiBinding></TextBlock.Text></TextBlock>
               </DataTemplate></GroupStyle.HeaderTemplate></GroupStyle></DataGrid.GroupStyle>
-              <DataGrid.Style><Style TargetType="DataGrid">
+              <DataGrid.Style><Style TargetType="DataGrid" BasedOn="{StaticResource FileViewFocusStyle}">
                 <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Visible" />
                 <Style.Triggers><Trigger Property="HasItems" Value="False"><Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Auto" /></Trigger></Style.Triggers>
               </Style></DataGrid.Style>
@@ -817,7 +827,7 @@
             </DataGrid>
 
             <ListBox x:Name="FileTiles" Visibility="Collapsed" SelectionMode="Extended" FontSize="{DynamicResource UIFontFileList}"
-                Background="{StaticResource SurfaceInner}" BorderBrush="{StaticResource Line}" BorderThickness="1"
+                Style="{StaticResource FileViewFocusStyle}" Background="{StaticResource SurfaceInner}" BorderThickness="1"
                 ScrollViewer.CanContentScroll="True" ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Auto"
                 VirtualizingPanel.IsVirtualizing="True" KeyboardNavigation.DirectionalNavigation="Contained"
                 SelectionChanged="FileTilesSelectionChanged" PreviewKeyDown="FileTilesKeyDown"

@@ -40,6 +40,9 @@ public partial class ExplorerTab
         DataGridCell NameCell(int Index) => FindVisualChild<DataGridCell>(Row(Index))!;
         try
         {
+            Check(this.FileGrid.Focusable && this.FileTiles.Focusable
+                && this.FileGrid.FocusVisualStyle is null && this.FileTiles.FocusVisualStyle is null,
+                "Both file views accept keyboard focus without a separate WPF focus adorner");
             await this.NavigateAsync(Fixture, RecordHistory: false);
             this.SortProperty = nameof(FileEntry.Name);
             this.SortDirection = ListSortDirection.Ascending;
