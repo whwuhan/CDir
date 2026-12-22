@@ -24,6 +24,7 @@ public partial class MainWindow
         private readonly HashSet<MainWindow> NewWindows = [];
         private bool Finished;
         private bool SentToAnotherProcess;
+        private bool ReleasedWindow;
 
         internal TabWindowMove(ExplorerTab Page)
         {
@@ -110,6 +111,8 @@ public partial class MainWindow
 
         internal bool CreatedWindow(MainWindow Window) => this.NewWindows.Contains(Window);
 
+        internal void KeepReleasedWindow() => this.ReleasedWindow = true;
+
         internal void AcceptExternalTransfer()
         {
             this.SentToAnotherProcess = true;
@@ -120,6 +123,7 @@ public partial class MainWindow
         {
             if (this.Finished) return;
             this.Finished = true;
+            Commit |= this.ReleasedWindow;
             if (!Commit && !this.Origin.WorkspaceClosed)
             {
                 this.Page.SetTabPinned(this.OriginPinned);
@@ -183,15 +187,15 @@ public partial class MainWindow
         return null;
     }
 
-    private (int Index, bool Pinned, double MarkerX) IncomingTabPlacement(WorkspacePaneView Pane, Point Position, bool WasPinned)
+    private (int Index, bool Pinned, double MarkerX) IncomingTabPlacement(WorkspacePaneView Pane, Point Position, bool WasPinned, bool EnsureLayout = true)
     {
         var Pinned = this.SeparatePinnedTabs ? this.TabRowAt(Pane, Position) == Pane.PinnedTabRow : WasPinned;
         var Row = this.SeparatePinnedTabs && Pinned ? Pane.PinnedTabRow : Pane.NormalTabRow;
         var Items = this.SeparatePinnedTabs && Pinned ? Pane.PinnedTabHeaders : Pane.TabHeaders;
-        Items.UpdateLayout();
+        if (EnsureLayout) Items.UpdateLayout();
         var X = this.TranslatePoint(Position, Row).X;
         var Tabs = this.PaneTabs(Pane);
-        var MarkerX = this.SeparatePinnedTabs && Pinned ? 0 : Pane.NewTabButton.TranslatePoint(new Point(), Row).X;
+        var MarkerX = this.SeparatePinnedTabs && Pinned ? 0 : NewTabInsertionX(Pane, Row);
         ExplorerTab? Last = null;
         foreach (var Tab in Tabs.Where(Tab => Tab.IsTabPinned == Pinned))
         {
@@ -228,9 +232,9 @@ public partial class MainWindow
 
     private async void MoveTabBetweenWindows(ExplorerTab Page, TabDragResult Result)
     {
-        var State = this.CaptureTabForTransfer(Page);
         var Move = new TabWindowMove(Page);
         var Commit = false;
+        DetachedTabWindow.MoveWindowVisibility? Visibility = null;
         try
         {
             var Window = Page.HostWindow;
@@ -238,37 +242,41 @@ public partial class MainWindow
             if (Result.Bounds is { } Bounds)
             {
                 Window = Move.Detach(Bounds);
-                if (Result.TakeOver)
+                if (Result.MoveFrom is { } Start)
                 {
-                    Drop = DetachedTabWindow.RunNativeMove(Window, Page.IsTabPinned);
+                    if (PresentationSource.FromVisual(Window) is not HwndSource Source) return;
+                    Visibility = new DetachedTabWindow.MoveWindowVisibility(Source);
+                    Drop = DetachedTabWindow.RunNativeMove(Window, Source, Visibility, DetachedTabWindow.PreviewHeader.FromTab(Page),
+                        new System.Drawing.Point((int)Start.X, (int)Start.Y));
                     if (Drop is null) return;
                 }
             }
-            if (Drop is { } Destination)
+            if (Drop is { } Destination
+                && FindLocalTabWindow(Destination) is { } Local && !ReferenceEquals(Local, Window)
+                && Local.IncomingTabTargetAt(Local.PointFromScreen(new Point(Destination.X, Destination.Y)), AllowDuringTabMove: ReferenceEquals(Local, this)) is { } Target
+                && Move.DropAt(Local, Target))
             {
-                if (FindLocalTabWindow(Destination) is { } Local && !ReferenceEquals(Local, Window)
-                    && Local.IncomingTabTargetAt(Local.PointFromScreen(new Point(Destination.X, Destination.Y)), AllowDuringTabMove: ReferenceEquals(Local, this)) is { } Target
-                    && Move.DropAt(Local, Target))
-                {
-                    Commit = true;
-                    return;
-                }
-                if (Destination.Process > 0 && Destination.Process != Environment.ProcessId
-                    && await TabExchange.TrySendDetachedTabAsync(Destination.Process, Destination.X, Destination.Y, State.Tabs[0], Destination.Window.ToInt64()))
-                {
+                Commit = true;
+                return;
+            }
+            // A mouse release finishes the move. Transferring ownership is
+            // optional; keep the live window if opening or merging fails.
+            if (Result.Bounds is not null) Move.KeepReleasedWindow();
+            if (Drop is { Process: > 0 } Peer && Peer.Process != Environment.ProcessId
+                && InstanceWorkspaceService.IsUserInstance(Peer.Process))
+            {
+                var Tab = Page.CaptureWorkspaceTab(this);
+                if (await TabExchange.TrySendDetachedTabAsync(Peer.Process, Peer.X, Peer.Y, Tab, Peer.Window.ToInt64()))
                     Move.AcceptExternalTransfer();
-                    Commit = true;
-                    return;
-                }
+                return;
             }
             if (Move.CreatedWindow(Window))
             {
+                var State = this.CaptureTabForTransfer(Page);
                 var Placement = Window.CapturePersistenceBounds();
                 State.Left = Placement.Left; State.Top = Placement.Top;
                 State.Width = Placement.Width; State.Height = Placement.Height;
-                if (!await TabExchange.OpenWindowAsync(State))
-                    throw new InvalidOperationException("The new window did not confirm the tab transfer.");
-                Move.AcceptExternalTransfer();
+                if (await TabExchange.OpenWindowAsync(State)) Move.AcceptExternalTransfer();
             }
             Commit = true;
         }
@@ -277,7 +285,11 @@ public partial class MainWindow
         {
             Page.ShowTabTransferError(Error);
         }
-        finally { Move.Finish(Commit); }
+        finally
+        {
+            try { Move.Finish(Commit); }
+            finally { Visibility?.Dispose(); }
+        }
     }
 }
 

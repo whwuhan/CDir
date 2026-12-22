@@ -167,16 +167,20 @@ public partial class MainWindow
     internal DragDropEffects UpdateSplitFeedback(IDataObject Data, WorkspacePaneView Pane, Point Position)
     {
         this.ClearTabDropFeedback();
-        this.ClearSplitFeedback();
         if (!this.Panes.Contains(Pane) || !this.ValidTabPayload(Data, out var Page)
             || ReferenceEquals(this.PaneFor(Page), Pane) && this.PaneTabs(Pane).Length < 2
-            || this.SplitDockAt(Pane, Position) is not { } Dock) return DragDropEffects.None;
-        ShowSplitFeedback(Pane, Dock);
+            || this.SplitDockAt(Pane, Position) is not { } Dock)
+        {
+            this.ClearSplitFeedback();
+            return DragDropEffects.None;
+        }
+        this.ShowSplitFeedback(Pane, Dock);
         return DragDropEffects.Move;
     }
 
-    private static void ShowSplitFeedback(WorkspacePaneView Pane, PaneDock Dock)
+    private void ShowSplitFeedback(WorkspacePaneView Pane, PaneDock Dock)
     {
+        this.ClearSplitFeedback(Except: Pane);
         var Preview = Pane.SplitPreview;
         Preview.HorizontalAlignment = Dock == PaneDock.Left ? HorizontalAlignment.Left : Dock == PaneDock.Right ? HorizontalAlignment.Right : HorizontalAlignment.Stretch;
         Preview.VerticalAlignment = Dock == PaneDock.Top ? VerticalAlignment.Top : Dock == PaneDock.Bottom ? VerticalAlignment.Bottom : VerticalAlignment.Stretch;
@@ -185,8 +189,11 @@ public partial class MainWindow
         Preview.Visibility = Visibility.Visible;
     }
 
-    private void ClearSplitFeedback()
-    { foreach (var Pane in this.Panes) Pane.SplitPreview.Visibility = Visibility.Collapsed; }
+    private void ClearSplitFeedback(WorkspacePaneView? Except = null)
+    {
+        foreach (var Pane in this.Panes)
+            if (!ReferenceEquals(Pane, Except)) Pane.SplitPreview.Visibility = Visibility.Collapsed;
+    }
 
     private WorkspacePaneView? SplitTargetAt(Point WindowPoint)
     {
@@ -230,14 +237,9 @@ public partial class MainWindow
         if (this.ActiveTabDrag is null || !E.Data.GetDataPresent(TabDragFormat, false)) return;
         var Pane = this.SplitTargetAt(E.GetPosition(this));
         if (Pane is null) return;
-        if (E.GetPosition(Pane).Y <= Pane.TabBar.ActualHeight)
-        {
-            this.LocalTabDrop = true;
-            return;
-        }
+        if (E.GetPosition(Pane).Y <= Pane.TabBar.ActualHeight) return;
         E.Effects = (E.AllowedEffects & DragDropEffects.Move) != 0 && this.CompleteSplitDrop(E.Data, Pane, E.GetPosition(Pane))
             ? DragDropEffects.Move : DragDropEffects.None;
-        this.LocalTabDrop = E.Effects == DragDropEffects.Move;
         E.Handled = true;
     }
 

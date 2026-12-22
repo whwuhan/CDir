@@ -51,9 +51,9 @@ public partial class ExplorerTab
         this.ApplyUIFonts();
         this.HostWindow.UpdatePinnedTabLayout(this.Settings.SeparatePinnedTabs);
     }
-    internal WorkspaceTabState CaptureWorkspaceTab()
+    internal WorkspaceTabState CaptureWorkspaceTab(MainWindow? SettingsWindow = null)
     {
-        var Settings = this.CaptureSaveSettings();
+        var Settings = this.CaptureSaveSettings(SettingsWindow);
         if (this.DeferredWorkspace is { } Saved)
             return Saved.WithCurrentHeader(Settings, this.TabAlias, this.IsTabPinned);
         Settings.LastPath = this.CurrentPath;

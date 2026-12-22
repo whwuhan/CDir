@@ -46,7 +46,6 @@ public partial class ExplorerTab
         void RowResource(string Key, double Value) => SetSharedResource(Key, new GridLength(Value));
         Resource("UITabHeight", Math.Max(24, Math.Ceiling(Values["Tabs"] * 1.35 + 6)));
         Resource("UISidebarSectionFontSize", Math.Max(8, Values["Sidebar"] - 1));
-        Resource("UISidebarFavoriteFontSize", Values["Sidebar"] + 1);
         Resource("UIFileRowHeight", Math.Max(22, Math.Ceiling(Values["FileList"] * 1.35 + 4)));
         Resource("UIEmptyTitleFontSize", Values["FileList"] + 3);
         Resource("UIEmptyHintFontSize", Math.Max(8, Values["FileList"] - 1));

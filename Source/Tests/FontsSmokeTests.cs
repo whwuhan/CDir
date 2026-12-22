@@ -41,6 +41,14 @@ public partial class ExplorerTab
                 foreach (var Descendant in Children<T>(Child)) yield return Descendant;
             }
         }
+        void CheckSidebarFont(double Size, string Name)
+        {
+            var Favorites = Children<Button>(this.FavoritesList).Where(Button => Button.Name == "FavoriteFolderHeader");
+            var FavoriteLabels = Favorites.SelectMany(Children<TextBlock>).Where(Text => Text.IsVisible && Text.Text.Length > 0).ToArray();
+            var DriveLabels = Children<TextBlock>(this.FolderTree).Where(Text => Text.Name == "SidebarDriveName").ToArray();
+            Check(FavoriteLabels.Length > 0 && DriveLabels.Length > 0
+                && FavoriteLabels.Concat(DriveLabels).All(Text => Text.FontSize == Size), Name);
+        }
         void Screenshot(string Name)
         {
             if (AppMain.ScreenshotPath is not { } Destination) return;
@@ -60,8 +68,10 @@ public partial class ExplorerTab
                 "The title displays the three-part compiled release version after the application name");
             this.Settings.FontSizes = JsonSerializer.Deserialize<AppSettings>("{}")!.FontSizes;
             this.ApplyUIFonts();
+            await Settle();
             Check(this.GetFontOptions().All(Option => Option.Size == Option.DefaultSize),
                 "Older settings restore the original font sizes for all nine panels");
+            CheckSidebarFont(DefaultFonts["Sidebar"], "Quick Access and My Computer share the default sidebar font size");
             TextBlock TabCaption()
             {
                 this.HostWindow.UpdateLayout();
@@ -108,6 +118,7 @@ public partial class ExplorerTab
             var Choices = FontPanels.ToDictionary(Panel => Panel.Key, _ => 24.0);
             await this.RunPreferencesSmokeChecksAsync(Passed, FontSizes: Choices);
             await Settle();
+            CheckSidebarFont(Choices["Sidebar"], "Quick Access and My Computer both update to the selected sidebar font size");
             Row = (DataGridRow)this.FileGrid.ItemContainerGenerator.ContainerFromIndex(0);
             var CellText = Children<TextBlock>(Row).Where(Text => FindAncestor<ButtonBase>(Text) is null).ToArray();
             Check(CellText.Length >= 4 && CellText.All(Text => Text.FontSize == 24),

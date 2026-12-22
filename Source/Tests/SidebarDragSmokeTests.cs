@@ -44,6 +44,9 @@ public partial class ExplorerTab
             var Second = this.CustomCategories[1];
             this.SidebarScroll.ScrollToTop();
             await Settle();
+            Check(this.SidebarScroll.Focusable && this.SidebarScroll.FocusVisualStyle is null
+                && Header(this.FavoritesSection).Focusable && Header(this.DirectoryTreeSection).Focusable,
+                "The sidebar keeps keyboard focus and category navigation without a viewport focus outline");
             Check(ReferenceEquals(this.SidebarSectionFromHeader(Header(this.FavoritesSection)), this.FavoritesSection)
                 && ReferenceEquals(this.SidebarSectionFromHeader(Header(this.DirectoryTreeSection)), this.DirectoryTreeSection)
                 && ReferenceEquals(this.SidebarSectionFromHeader(Header(First)), First)

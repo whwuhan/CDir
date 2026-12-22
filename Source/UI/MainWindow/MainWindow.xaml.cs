@@ -50,7 +50,10 @@ public partial class MainWindow : Window
             }));
     }
     // Header items must be data objects so the ItemsControl never reparents the workspace controls.
-    public sealed record TabHeader(ExplorerTab Page);
+    public sealed record TabHeader(ExplorerTab Page)
+    {
+        public bool IsDropPreview => false;
+    }
 
     public ObservableCollection<ExplorerTab> Tabs { get; } = [];
     public ObservableCollection<TabHeader> Headers { get; } = [];

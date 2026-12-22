@@ -557,7 +557,8 @@
             </ContextMenu>
           </Border.ContextMenu>
           <Grid ClipToBounds="True" controls:PathMark.SidebarViewport="{Binding ElementName=SidebarScroll}">
-            <ScrollViewer x:Name="SidebarScroll" Margin="12,16,10,12" ClipToBounds="True" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" ScrollChanged="SidebarScrollChanged" PreviewMouseWheel="SidebarPreviewMouseWheel">
+            <ScrollViewer x:Name="SidebarScroll" Margin="12,16,10,12" ClipToBounds="True" FocusVisualStyle="{x:Null}"
+                          VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" ScrollChanged="SidebarScrollChanged" PreviewMouseWheel="SidebarPreviewMouseWheel">
               <ItemsControl x:Name="SidebarSectionsList">
                 <ItemsControl.Resources>
                   <DataTemplate DataType="{x:Type models:SidebarCategory}">
@@ -621,7 +622,7 @@
                       <DataTrigger Binding="{Binding Node.Children.Count}" Value="0"><Setter Property="Visibility" Value="Hidden" /></DataTrigger>
                     </Style.Triggers></Style></ToggleButton.Style>
                   </ToggleButton>
-                  <Button x:Name="FavoriteFolderHeader" Style="{StaticResource SidebarFolderHeader}" Grid.Column="1" HorizontalContentAlignment="Stretch" Padding="0,2" Margin="0" FontSize="{DynamicResource UISidebarFavoriteFontSize}" Click="FavoriteClick" Tag="{Binding FullPath}" ToolTip="{Binding FullPath}">
+                  <Button x:Name="FavoriteFolderHeader" Style="{StaticResource SidebarFolderHeader}" Grid.Column="1" HorizontalContentAlignment="Stretch" Padding="0,2" Margin="0" FontSize="{DynamicResource UIFontSidebar}" Click="FavoriteClick" Tag="{Binding FullPath}" ToolTip="{Binding FullPath}">
                     <Grid>
                       <ContentPresenter x:Name="FavoriteContent" Content="{Binding Node}" ContentTemplate="{StaticResource BookmarkFolderContent}" />
                       <StackPanel x:Name="VirtualFavoriteContent" Visibility="Collapsed" Orientation="Horizontal"><controls:ShellIcon Path="{Binding FullPath}" IsDirectory="True" Width="16" Height="16" Margin="0,0,4,0" VerticalAlignment="Center" /><TextBlock Text="{Binding Name}" VerticalAlignment="Center" /></StackPanel>
@@ -808,7 +809,7 @@
               <DataGrid.ContextMenu><ContextMenu /></DataGrid.ContextMenu>
               <DataGrid.Columns>
                 <DataGridTemplateColumn Header="{DynamicResource TextNameColumn}" Width="*" MinWidth="230" SortMemberPath="Name" SortDirection="Ascending">
-                  <DataGridTemplateColumn.CellTemplate><DataTemplate><Grid>
+                  <DataGridTemplateColumn.CellTemplate><DataTemplate><Grid RequestBringIntoView="DetailsRenameRequestBringIntoView">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="38" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                     <controls:PathMark Path="{Binding FullPath}" />
                     <controls:ShellIcon Margin="12,0,0,0" Path="{Binding FullPath}" VersionStatus="{Binding VersionStatus}" IsDirectory="{Binding IsDirectory}" Width="16" Height="16" HorizontalAlignment="Left" VerticalAlignment="Center" />

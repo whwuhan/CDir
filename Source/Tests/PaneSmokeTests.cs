@@ -115,22 +115,70 @@ public partial class ExplorerTab
             Probe.ActiveTabDrag = null;
             var TabPoint = Original.NormalTabRow.TranslatePoint(new Point(35, 8), Probe);
             var Strip = Probe.IncomingTabTargetAt(TabPoint);
-            Probe.ShowIncomingTabFeedback(Strip, Pinned: false);
-            Check(Strip is { Dock: null } && Original.NormalTabDropMarker.IsVisible && !Original.SplitPreview.IsVisible,
-                "An incoming tab highlights its insertion point on the destination tab strip");
+            var RowSize = Original.NormalTabRow.RenderSize;
+            var PreviewHeader = (FrameworkElement)Original.TabHeaders.ItemContainerGenerator.ContainerFromIndex(0);
+            var HeaderSurface = (FrameworkElement)VisualTreeHelper.GetChild(PreviewHeader, 0);
+            var HeaderLeft = PreviewHeader.TranslatePoint(new Point(), Original.NormalTabRow).X;
+            var IncomingHeader = new DetachedTabWindow.PreviewHeader("Incoming Project Documentation", A.TabPath, false);
+            Probe.ShowIncomingTabFeedback(Strip, Pinned: false, IncomingHeader);
+            Probe.UpdateLayout();
+            var Preview = Original.NormalTabDropMarker;
+            var TabSurface = FindVisualChild<Border>(Preview)!;
+            await Settle();
+            await this.WaitForShellIconIdleAsync();
+            var PreviewGrid = (Grid)TabSurface.Child;
+            var PreviewButtons = PreviewGrid.Children.OfType<Button>().ToArray();
+            Check(!PreviewGrid.Children.OfType<Border>().Any(),
+                "The tab preview has no added drag outline");
+            Check(Strip is { Dock: null } && Preview.IsVisible && !Original.SplitPreview.IsVisible
+                && !Preview.IsHitTestVisible
+                && PreviewButtons.Select(Button => Button.Name).SequenceEqual(new[] { "TabTitleButton", "PinTabButton", "CloseTabButton" })
+                && FindVisualChild<TextBlock>(PreviewButtons[0])?.Text == IncomingHeader.TabTitle
+                && FindVisualChild<CDir.Controls.ShellIcon>(PreviewButtons[0])?.Source is not null,
+                "An incoming tab previews the actual title, pin and close buttons");
+            var PreviewSize = TabSurface.RenderSize;
+            Check(Original.NormalTabRow.RenderSize == RowSize && PreviewHeader.TranslatePoint(new Point(), Original.NormalTabRow).X == HeaderLeft
+                && HeaderSurface.TranslatePoint(new Point(), Original.NormalTabRow).X >= Canvas.GetLeft(Preview) + Preview.ActualWidth,
+                "The tab drop preview makes a gap without moving the destination slot geometry");
+            // Reconcile the placement once after the first template and folder
+            // icon have completed layout, then repeat it without a layout change.
+            Probe.ShowIncomingTabFeedback(Strip, Pinned: false, IncomingHeader);
+            Probe.UpdateLayout();
+            var HeaderShift = HeaderSurface.RenderTransform;
+            Probe.ShowIncomingTabFeedback(Strip, Pinned: false, IncomingHeader);
+            Check(ReferenceEquals(HeaderSurface.RenderTransform, HeaderShift),
+                "Repeated feedback in the same slot reuses the current header layout");
+            Capture("IncomingTabSlot");
             var ForeignTicket = new DataObject();
             ForeignTicket.SetData(TabExchange.Format, new MemoryStream(Guid.NewGuid().ToByteArray()), false);
             var Leave = (DragEventArgs)Activator.CreateInstance(typeof(DragEventArgs), System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic,
                 binder: null, args: [ForeignTicket, DragDropKeyStates.None, DragDropEffects.Move, Probe, TabPoint], culture: null)!;
             Leave.RoutedEvent = DragDrop.PreviewDragLeaveEvent;
             Probe.RaiseEvent(Leave);
-            Check(!Original.NormalTabDropMarker.IsVisible,
-                "Cancelling an incoming drag clears its highlight even while the pointer is on the strip");
+            Check(!Original.NormalTabDropMarker.IsVisible && HeaderSurface.RenderTransform.Value.IsIdentity,
+                "Cancelling an incoming drag clears its highlight and restores the header positions");
+            var PreviewedTabState = A.CaptureWorkspaceTab();
+            PreviewedTabState.Alias = IncomingHeader.TabTitle;
+            Check(await Probe.ImportTabAsync(PreviewedTabState, Strip), "The previewed tab can drop into its labelled slot");
+            await Settle();
+            var Inserted = Probe.ActiveTab!;
+            var InsertedHeader = Probe.Headers.Single(Header => ReferenceEquals(Header.Page, Inserted));
+            var InsertedContainer = (FrameworkElement)Original.TabHeaders.ItemContainerGenerator.ContainerFromItem(InsertedHeader);
+            var InsertedSurface = (FrameworkElement)VisualTreeHelper.GetChild(InsertedContainer, 0);
+            Check(Inserted.TabTitle == IncomingHeader.TabTitle && InsertedSurface.RenderSize == PreviewSize,
+                "The dropped tab has the exact header dimensions shown by the preview");
+            Probe.CloseTab(Inserted);
+            await Settle();
             var BodyCenter = A.SplitDropBounds(Original);
             var CenterPoint = Original.TranslatePoint(new Point(BodyCenter.Left + BodyCenter.Width / 2,
                 BodyCenter.Top + BodyCenter.Height / 2), Probe);
             Check(Probe.IncomingTabTargetAt(CenterPoint) is null,
                 "An incoming tab cannot merge or split when dropped in the middle of the pane");
+            Check(Probe.ShowNativeIncomingTabFeedback(CenterPoint, Pinned: false)
+                && !Original.SplitPreview.IsVisible && !Original.NormalTabDropMarker.IsVisible,
+                "The receiving window is revealed across its body without offering a drop in the middle of a pane");
+            Check(!Probe.ShowNativeIncomingTabFeedback(new Point(-5, -5), Pinned: false),
+                "Moving outside the receiving window restores the dragged window");
             foreach (var Dock in Enum.GetValues<MainWindow.PaneDock>())
             {
                 var Edge = Original.TranslatePoint(At(Original, Dock), Probe);
@@ -240,15 +288,21 @@ public partial class ExplorerTab
             Check(!Probe.CompleteSplitDrop(Drag, Target, At(Target, MainWindow.PaneDock.Right)), "A cancelled drag token cannot split the layout");
             Probe.SelectTab(C); Probe.UpdateLayout();
             var Header = (FrameworkElement)Probe.TabHeaders.ItemContainerGenerator.ContainerFromItem(Probe.Headers.Single(Item => Item.Page == C));
-            Probe.StartTabDragDrop = (_, Data, _) =>
+            var SplitScreen = Target.PointToScreen(At(Target, MainWindow.PaneDock.Right));
+            var SplitPointer = new System.Drawing.Point((int)SplitScreen.X, (int)SplitScreen.Y);
+            var Samples = 0;
+            Probe.ReadTabDragInputForTests = () =>
             {
-                Check(Probe.UpdateSplitFeedback((IDataObject)Data, Target, At(Target, MainWindow.PaneDock.Right)) == DragDropEffects.Move,
-                    "The actual header drag session supports snap preview");
-                return DragDropEffects.None;
+                if (++Samples == 1) return new(SplitPointer, true);
+                Check(Target.SplitPreview.IsVisible, "The actual header drag session supports snap preview");
+                return new(SplitPointer, true, Canceled: true);
             };
-            Check(Probe.PrepareTabDrag(Header, 1, new Point()) && Probe.TryStartTabDrag(new Point(40, 40), true)
-                && Probe.ActiveTabDrag is null && Target.SplitPreview.Visibility == Visibility.Collapsed && Probe.Panes.Count == 1,
+            Check(Probe.PrepareTabDrag(Header, 1, new Point()) && Probe.TryStartTabDrag(new Point(40, 40), true),
+                "The header starts a pointer drag toward the pane edge");
+            await WaitForTabPointerDragAsync(Probe);
+            Check(Probe.ActiveTabDrag is null && Target.SplitPreview.Visibility == Visibility.Collapsed && Probe.Panes.Count == 1,
                 "Cancelling the header drag clears the preview without changing tabs");
+            Probe.ReadTabDragInputForTests = null;
             Drag = Begin(C);
             Check(Probe.CompleteSplitDrop(Drag, Target, At(Target, MainWindow.PaneDock.Right)), "A right pane can be created for nesting");
             Probe.ActiveTabDrag = null; await Settle();

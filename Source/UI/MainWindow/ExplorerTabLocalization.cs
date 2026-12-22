@@ -203,19 +203,20 @@ public partial class ExplorerTab
         return Restored;
     }
 
-    internal AppSettings CaptureSaveSettings()
+    internal AppSettings CaptureSaveSettings(MainWindow? SettingsWindow = null)
     {
-        var Bounds = this.HostWindow.CapturePersistenceBounds();
+        SettingsWindow ??= this.HostWindow;
+        var Bounds = SettingsWindow.CapturePersistenceBounds();
         return new AppSettings
         {
             LastPath = this.HasDeferredWorkspace || string.IsNullOrEmpty(this.CurrentPath) ? this.Settings.LastPath : this.CurrentPath,
             FileView = this.Settings.FileView,
             FileViewIconSize = this.Settings.FileViewIconSize,
             PinnedFilePaths = this.CapturePinnedFilePaths(),
-            FolderViews = this.HostWindow.CaptureFolderViews(),
-            FolderViewDefaults = this.HostWindow.CaptureFolderViewDefaults(),
-            FolderViewIconSizes = this.HostWindow.CaptureFolderIconSizes(),
-            FolderViewDefaultIconSizes = this.HostWindow.CaptureFolderDefaultIconSizes(),
+            FolderViews = SettingsWindow.CaptureFolderViews(),
+            FolderViewDefaults = SettingsWindow.CaptureFolderViewDefaults(),
+            FolderViewIconSizes = SettingsWindow.CaptureFolderIconSizes(),
+            FolderViewDefaultIconSizes = SettingsWindow.CaptureFolderDefaultIconSizes(),
             ShowHidden = this.Settings.ShowHidden,
             ShowSidebar = this.Settings.ShowSidebar,
             SidebarWidth = this.Settings.ShowSidebar ? this.SidebarColumn.Width.Value : this.ExpandedSidebarWidth.Value,
@@ -247,7 +248,7 @@ public partial class ExplorerTab
             DirectoryTreeExpanded = this.DirectoryTreeSection.IsExpanded,
             Width = Bounds.Width,
             Height = Bounds.Height,
-            Maximized = this.HostWindow.PersistenceMaximized,
+            Maximized = SettingsWindow.PersistenceMaximized,
             Language = LanguageService.CurrentLanguage,
             CustomCategories = this.CustomCategories.Select(Category => Category.Clone()).ToList(),
             SidebarOrder = this.SidebarSections.Select(this.SidebarSectionKey).ToList(),

@@ -31,10 +31,41 @@ public partial class ExplorerTab
         if (this.Entries.First(Entry => SamePath(Entry.FullPath, Path)) is { } Candidate && this.View?.Contains(Candidate) != true)
             this.SearchBox.Clear();
         if (this.Entries.FirstOrDefault(Entry => SamePath(Entry.FullPath, Path)) is not { } Target) return;
-        this.SelectPath(Path);
-        if (this.IsDetailsView) this.FileGrid.ScrollIntoView(Target, this.FileGrid.Columns.Single(Column => Column.SortMemberPath == nameof(FileEntry.Name)));
+        this.SelectPath(Path, Reveal: false);
+        if (this.IsDetailsView) this.RevealDetailsRename(Target);
         else this.RevealFile(Target);
         this.BeginInlineRename(Target);
+    }
+
+    private void RevealDetailsRename(FileEntry Target)
+    {
+        var Column = this.FileGrid.Columns.Single(Column => Column.SortMemberPath == nameof(FileEntry.Name));
+        var Viewer = FindVisualChild<ScrollViewer>(this.FileGrid);
+        var Viewport = Viewer is null ? null : FindVisualChild<ScrollContentPresenter>(Viewer);
+        var Content = Column.GetCellContent(Target);
+        if (Content is null || Viewport is not null && NeedsVerticalReveal(Content, Viewport))
+        {
+            this.FileGrid.ScrollIntoView(Target);
+            this.FileGrid.UpdateLayout();
+            Content = Column.GetCellContent(Target);
+        }
+        if (Content is null || Viewer is null || Viewport is null)
+        {
+            this.FileGrid.ScrollIntoView(Target, Column);
+            return;
+        }
+        var Label = (FrameworkElement?)FindVisualChild<TextBlock>(Content) ?? Content;
+        var X = Label.TranslatePoint(new Point(), Viewport).X;
+        // Reveal the filename when it is offscreen. Bringing the whole cell
+        // into view can pan the list even when the filename is already visible.
+        if (X < 0 || X >= Viewport.ActualWidth)
+            Viewer.ScrollToHorizontalOffset(Viewer.HorizontalOffset + X);
+
+        static bool NeedsVerticalReveal(FrameworkElement Content, ScrollContentPresenter Viewport)
+        {
+            var Top = Content.TranslatePoint(new Point(), Viewport).Y;
+            return Top < 0 || Top + Content.ActualHeight > Viewport.ActualHeight;
+        }
     }
 
     private void BeginCreatedFolderRename(string FolderPath)
@@ -104,8 +135,19 @@ public partial class ExplorerTab
             var Extension = Path.GetExtension(Box.Text);
             if (Extension.Length < Length) Length -= Extension.Length;
         }
-        if (!AppMain.SmokeTest) { Box.BringIntoView(); Box.Focus(); }
+        if (!AppMain.SmokeTest)
+        {
+            if (Target is not FileEntry || !this.IsDetailsView) Box.BringIntoView();
+            Box.Focus();
+        }
         Box.Select(0, Length);
+    }
+
+    private void DetailsRenameRequestBringIntoView(object Sender, RequestBringIntoViewEventArgs E)
+    {
+        if (this.InlineRenameBox is { } Box && E.TargetObject is Visual Target
+            && (ReferenceEquals(Box, Target) || Box.IsAncestorOf(Target)))
+            E.Handled = true;
     }
 
     private void CancelInlineRename()
