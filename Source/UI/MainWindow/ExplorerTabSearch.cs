@@ -111,17 +111,20 @@ public partial class ExplorerTab
         // before exposing the view, without issuing another repository query.
         if (!this.IsVirtualLocation) this.ApplyVersionSnapshots();
         this.View = CollectionViewSource.GetDefaultView(this.Entries);
-        this.View.Filter = this.MatchesFilter;
+        // Ordinary folders use a custom comparer and can bind pre-sorted.
+        using (this.View.DeferRefresh())
+        {
+            this.View.Filter = this.MatchesFilter;
+            if (!this.IsComputer) this.ApplySort();
+        }
         this.SyncingFileViews = true;
         try { this.FileTiles.ItemsSource = this.View; this.FileGrid.ItemsSource = this.View; }
         finally { this.SyncingFileViews = false; }
+        // DataGrid can clear sort descriptions as it replaces its source.
+        if (this.IsComputer) this.ApplySort();
         this.SyncTileSelection();
         this.UpdateComputerSorting();
-        // DataGrid clears a newly assigned view's sorting when ItemsSource changes.
-        this.ApplySort();
-        this.UpdateComputerSorting();
-        if (Selection is not null)
-            foreach (var Path in Selection) this.SelectPath(Path, Append: true, Reveal: RevealSelection);
+        if (Selection is not null) this.RestoreFileSelection(Selection, RevealSelection);
         this.UpdateCounts();
         this.QueueFolderSizes();
         this.QueueShellColumnValues();
@@ -144,7 +147,8 @@ public partial class ExplorerTab
             if (!this.CurrentSearch.IsActive && this.FolderRefreshPending) this.ScheduleRefresh();
             return;
         }
-        if (!this.Loading) this.QueueSearch(FitColumns: true);
+        // Restoring a saved filter supplies the whole query at once.
+        if (!this.Loading) this.QueueSearch(Debounce: !this.HasDeferredWorkspace || this.CanPresentTabContent, FitColumns: true);
     }
 
     private bool MatchesFilter(object Entry) => Entry is FileEntry File && this.CurrentSearch.Matches(File);
@@ -166,7 +170,8 @@ public partial class ExplorerTab
         if (this.RefreshTimer.IsEnabled) this.FolderRefreshPending = true;
         this.RefreshTimer.Stop();
         this.ApplyColumnVisibility();
-        if (!this.CurrentSearch.IsActive && this.SortProperty == nameof(FileEntry.FullPath))
+        // The saved search can arrive after the first folder listing.
+        if (this.IsInitialContentReady && !this.CurrentSearch.IsActive && this.SortProperty == nameof(FileEntry.FullPath))
         {
             this.SortProperty = nameof(FileEntry.Name);
             this.SortDirection = System.ComponentModel.ListSortDirection.Ascending;

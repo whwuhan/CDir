@@ -301,9 +301,9 @@ public partial class MainWindow
         this.RefreshTabHeaders();
     }
 
-    private void RemoveEmptyPane(WorkspacePaneView Empty)
+    private Action? RemoveEmptyPane(WorkspacePaneView Empty, bool CanRestore = false)
     {
-        if (this.Panes.Count <= 1) return;
+        if (this.Panes.Count <= 1) return null;
         PaneNode? ParentOf(PaneNode Node)
             => Node.Pane is not null ? null : ReferenceEquals(Node.First!.Pane, Empty) || ReferenceEquals(Node.Second!.Pane, Empty)
                 ? Node : ParentOf(Node.First) ?? ParentOf(Node.Second);
@@ -312,13 +312,39 @@ public partial class MainWindow
         var Surface = Branch.Surface!;
         var Parent = (Grid)Surface.Parent;
         var Row = Grid.GetRow(Surface); var Column = Grid.GetColumn(Surface);
-        Surface.Children.Clear(); Parent.Children.Remove(Surface);
-        Branch.Pane = Keep.Pane; Branch.First = Keep.First; Branch.Second = Keep.Second;
-        Branch.Surface = Keep.Surface; Branch.Horizontal = Keep.Horizontal; Branch.Ratio = Keep.Ratio;
-        Grid.SetRow(Branch.View, Row); Grid.SetColumn(Branch.View, Column); Parent.Children.Add(Branch.View);
-        this.Panes.Remove(Empty);
+        var KeepRow = Grid.GetRow(Keep.View); var KeepColumn = Grid.GetColumn(Keep.View);
+        var PaneIndex = this.Panes.IndexOf(Empty);
+        Parent.Children.Remove(Surface); Surface.Children.Remove(Keep.View);
+        Replace(Branch, Keep);
+        Grid.SetRow(Keep.View, Row); Grid.SetColumn(Keep.View, Column); Parent.Children.Add(Keep.View);
+        this.Panes.RemoveAt(PaneIndex);
         this.UpdatePaneMinimums();
         if (ReferenceEquals(this.ActivePane, Empty)) this.ActivatePane(this.Panes[0]);
+        return CanRestore ? Restore : null;
+
+        void Replace(PaneNode Old, PaneNode New)
+        {
+            if (ReferenceEquals(this.LayoutRoot, Old)) this.LayoutRoot = New;
+            else ReplaceChild(this.LayoutRoot);
+
+            bool ReplaceChild(PaneNode Node)
+            {
+                if (Node.Pane is not null) return false;
+                if (ReferenceEquals(Node.First, Old)) { Node.First = New; return true; }
+                if (ReferenceEquals(Node.Second, Old)) { Node.Second = New; return true; }
+                return ReplaceChild(Node.First!) || ReplaceChild(Node.Second!);
+            }
+        }
+
+        void Restore()
+        {
+            Parent.Children.Remove(Keep.View);
+            Replace(Keep, Branch);
+            Grid.SetRow(Keep.View, KeepRow); Grid.SetColumn(Keep.View, KeepColumn); Surface.Children.Add(Keep.View);
+            Parent.Children.Add(Surface);
+            this.Panes.Insert(PaneIndex, Empty);
+            this.UpdatePaneMinimums();
+        }
     }
 
     private WorkspacePaneState CapturePane(PaneNode Node)

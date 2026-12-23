@@ -110,7 +110,8 @@ public partial class ExplorerTab
                 baseline_bytes = BeforeFit.Bytes, final_bytes = AfterFit.Bytes, expected_width = Math.Ceiling(LegacyWidth), final_width = Column.Width.Value };
 
             var TabState = Page.CaptureWorkspaceTab();
-            var VisibleCount = Page.FileGrid.Columns.Count(Item => Item.Visibility == Visibility.Visible && Item.ActualWidth >= 24);
+            var VisibleCount = Page.FileGrid.Columns.Count(Item => Item.Visibility == Visibility.Visible && Item.ActualWidth >= 24
+                && (Item != Page.RowNumberColumn || Item.Width.IsAbsolute));
             Check(TabState.ColumnWidths.Count == VisibleCount && TabState.ColumnWidths.Count < 16,
                 "Workspace snapshots persist only visible column widths instead of all collapsed Windows columns");
             var ColumnPasses = Measure(() => { for (var Pass = 0; Pass < 40; Pass++) Page.ApplyColumnVisibility(); });

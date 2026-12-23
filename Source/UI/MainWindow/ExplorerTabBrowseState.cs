@@ -24,7 +24,7 @@ public partial class ExplorerTab
         await this.SearchTask;
         if (!Current()) return;
         this.ClearFileSelection();
-        foreach (var Path in State.Selected) this.SelectPath(Path, Append: true, Reveal: false);
+        this.RestoreFileSelection(State.Selected, Reveal: false);
         // Realize the restored view before applying offsets; selection must never scroll it again.
         this.UpdateLayout();
         await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);

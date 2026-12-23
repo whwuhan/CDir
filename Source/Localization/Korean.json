@@ -206,6 +206,7 @@
   "MoveComplete": "이동 완료",
   "MovingFiles": "파일 이동 중…",
   "NameColumn": "이름",
+  "RowNumberColumn": "번호",
   "AbsolutePathColumn": "절대 경로",
   "NewFolder": "새 폴더",
   "NewFolderTooltip": "새 폴더 (Ctrl + Shift + N)",

@@ -117,8 +117,7 @@ public partial class ExplorerTab
 
     private void SidebarScrollChanged(object Sender, ScrollChangedEventArgs E)
     {
-        this.UpdateStickySidebar();
-        this.UpdateCategoryOverlayScrollBar();
+        this.QueueStickySidebarUpdate();
         if (E.HorizontalChange != 0 && E.OriginalSource is ScrollViewer Viewer) this.RevealCategoryOverlayOnScroll(Viewer);
         if (Math.Abs(E.VerticalChange) > 0 || E.ExtentHeightChange != 0 || E.ViewportHeightChange != 0)
             this.ScheduleVersionRefresh();

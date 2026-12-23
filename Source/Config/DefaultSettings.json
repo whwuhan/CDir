@@ -13,6 +13,7 @@
   "TerminalBackgroundColor": "#1E1E1E",
   "TerminalForegroundColor": null,
   "ColumnOrder": [
+    "RowNumber",
     "Name",
     "Modified",
     "Size",
@@ -718,6 +719,7 @@
   "SidebarWidth": 514,
   "TitleBarFontRevision": 1,
   "EnabledColumns": [
+    "RowNumber",
     "Name",
     "Modified",
     "TypeName",

@@ -12,6 +12,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
+using CDir.Controls;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using CDir.Models;
@@ -65,20 +66,20 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
     private static (uint Version, string Error)? FailedFileClipboard;
 
     internal ExplorerTab(MainWindow HostWindow, string? LayoutSettingsFile = null, string? InitialPath = null, AppSettings? InitialSettings = null, bool RunStartupChecks = false, FolderNode[]? InitialRoots = null, bool RefreshInheritedRoots = true,
-        WorkspaceTabState? DeferredWorkspace = null)
+        WorkspaceTabState? InitialWorkspace = null, bool DeferWorkspace = false)
     {
         this.HostWindow = HostWindow;
-        this.DeferredWorkspace = DeferredWorkspace;
-        if (DeferredWorkspace is not null) this.DeferredWorkspaceReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        if (ShellLocations.IsRecycleBin(InitialPath) && HostWindow.ActiveTab is { } Previous)
+        this.DeferredWorkspace = DeferWorkspace ? InitialWorkspace : null;
+        if (this.DeferredWorkspace is not null) this.DeferredWorkspaceReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        this.InitialPath = InitialWorkspace?.Settings.LastPath ?? InitialPath;
+        if (ShellLocations.IsRecycleBin(this.InitialPath) && HostWindow.ActiveTab is { } Previous)
         {
             this.RecycleBinViewTarget = Previous.RecycleBinViewTarget;
             this.ReadRecycleEntries = Previous.ReadRecycleEntries;
         }
         this.Files.OperationHistory = SharedFileHistory;
-        this.InitialPath = InitialPath;
         this.RunStartupChecks = RunStartupChecks;
-        this.InheritedSettings = InitialSettings;
+        this.InheritedSettings = InitialWorkspace?.Settings ?? InitialSettings;
         this.InitialRoots = InitialRoots;
         this.RefreshInheritedRoots = RefreshInheritedRoots;
         if (LayoutSettingsFile is not null && (!AppMain.SmokeTest || !AppMain.IsInsideSmokeScope(LayoutSettingsFile)))
@@ -89,6 +90,7 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
         this.ApplyUIFonts();
         AppMain.RecordSmokeProgress("Loading window XAML");
         InitializeComponent();
+        this.InitializeRowNumbers();
         this.PreviewMouseDown += (_, _) => { this.StartupInteraction |= this.PageLoaded; this.CancelWheelScrolling(); };
         this.PreviewMouseWheel += (_, _) => this.StartupInteraction |= this.PageLoaded;
         this.PreviewKeyDown += (_, _) => { this.StartupInteraction |= this.PageLoaded; this.CancelWheelScrolling(); };
@@ -101,6 +103,14 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
         this.ApplyShortcutHints();
         this.ApplyUIFonts();
         this.RestoreColumnLayout(this.Settings.ColumnOrder, this.Settings.HiddenColumns, this.Settings.EnabledColumns);
+        // The first file read must know which hidden Shell properties the view needs.
+        if (InitialWorkspace is { } State)
+        {
+            this.FileGroupProperty = State.Group is { } Group && this.IsColumnKey(Group) ? Group : "";
+            this.FileGroupDescending = State.GroupDescending;
+            if (State.Sort is { } Sort && this.IsColumnKey(Sort)) this.SortProperty = Sort;
+            this.SortDirection = State.Descending ? ListSortDirection.Descending : ListSortDirection.Ascending;
+        }
         this.ApplyFileView();
         AppMain.RecordSmokeProgress("Initializing window state");
         this.InitializeVersionControl();
@@ -126,7 +136,7 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
         else await this.LoadInitialPageAsync();
     }
 
-    private async Task LoadInitialPageAsync()
+    private async Task LoadInitialPageAsync(WorkspaceTabState? DeferredState = null, PreloadedDirectory? Preloaded = null)
     {
         if (this.PageLoaded) return;
         this.PageLoaded = true;
@@ -138,7 +148,7 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
         AppMain.RecordSmokeProgress("Loading initial test directory");
         var Home = AppMain.SmokeTest ? AppMain.SmokeRoot! : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         // Redirected known folders can also be on an unavailable network device.
-        var Favorites = Task.Run(this.ReadFavorites);
+        var Favorites = Preloaded is null ? Task.Run(this.ReadFavorites) : null;
         if (this.InitialRoots is { Length: > 0 })
             foreach (var Root in this.InitialRoots) this.Roots.Add(Root);
         else if (AppMain.SmokeTest) this.Roots.Add(new FolderNode("Test Files", AppMain.SmokeRoot!));
@@ -150,7 +160,7 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
         var TreeLayouts = this.Settings.SidebarTreeLayouts;
         var SidebarOffset = this.Settings.SidebarScrollOffset;
         this.InitialNavigationVersion = this.NavigationVersion + 1;
-        if (!await this.NavigateAsync(Initial, RevealTree: false, SyncNavigationTree: false, TreeKey: TreeKey)
+        if (!await this.NavigateAsync(Initial, RevealTree: false, SyncNavigationTree: false, TreeKey: TreeKey, Preloaded: Preloaded)
             && this.NavigationVersion == this.InitialNavigationVersion
             && !AppMain.SmokeTest && !string.Equals(Initial, Home, StringComparison.OrdinalIgnoreCase))
         {
@@ -158,32 +168,22 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
             await this.NavigateAsync(Home, RevealTree: false, SyncNavigationTree: false, TreeKey: TreeKey);
         }
         this.IsInitialContentReady = true;
-        this.HostWindow.TabReady(this);
-        if (this.IsTabSelected && !this.StartupInteraction) this.RestoreTabFocus();
-        // Paint and service input before optional device and sidebar restoration.
-        await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Background);
-        var LoadedFavorites = await Favorites;
-        if (this.WindowClosed) { this.InitialLayoutReady.TrySetResult(); return; }
-        this.FavoritesList.ItemsSource = LoadedFavorites;
-        this.QueueSubdirectoryProbe(LoadedFavorites.Where(Favorite => !Favorite.IsVirtual).Select(Favorite => Favorite.Node)
-            .Concat(this.CustomCategories.SelectMany(Category => Category.Folders).Select(Folder => Folder.Node)));
-        if (!AppMain.SmokeTest && this.InitialRoots is not { Length: > 0 }) await this.RefreshRootsAsync();
-        if (this.InitialNavigationVersion == this.NavigationVersion && !this.WindowClosed)
+        if (DeferredState is not null)
         {
-            if (TreeLayouts is null && !this.IsVirtualLocation)
-                await this.SyncNavigationTreeAsync(TreeKey, this.CurrentPath, this.InitialNavigationVersion, Reveal: false);
-            else await this.RestoreSidebarTreeLayoutsAsync(TreeLayouts, this.InitialNavigationVersion);
+            // Apply the saved file view before the first frame, independently of
+            // drive probing, known folders and the saved sidebar tree.
+            await this.RestoreInitialFileViewAsync(DeferredState);
+            this.DeferredFileViewReady = true;
         }
-        this.RestoringWindowLayout = false;
-        this.UpdateLayout();
-        if (this.InitialNavigationVersion == this.NavigationVersion && double.IsFinite(SidebarOffset) && SidebarOffset >= 0)
-            this.SidebarScroll.ScrollToVerticalOffset(SidebarOffset);
         this.HostWindow.TabReady(this);
-        this.InitialLayoutReady.TrySetResult();
         if (this.IsTabSelected && !this.StartupInteraction) this.RestoreTabFocus();
-        this.QueueSidebarDriveUsageRefresh();
-        // New tabs can use known drive metadata immediately; discover device changes afterward.
-        if (this.RefreshInheritedRoots && this.InitialRoots is { Length: > 0 } && !AppMain.SmokeTest) _ = this.RefreshRootsAsync();
+        if (Preloaded is not null && !this.IsTabSelected && !this.WindowClosed)
+        {
+            this.DeferredSidebarLoad = () => this.CompleteInitialSidebarAsync(Favorites, TreeLayouts, TreeKey, SidebarOffset);
+            this.Visibility = Visibility.Hidden;
+            return;
+        }
+        await this.CompleteInitialSidebarAsync(Favorites, TreeLayouts, TreeKey, SidebarOffset);
         }
         finally { ReadGate.Release(); }
         if (!this.RunStartupChecks || this.LayoutProbeSettingsFile is not null) return;
@@ -231,6 +231,36 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
         }
     }
 
+    private async Task CompleteInitialSidebarAsync(Task<FavoriteLocation[]>? Favorites,
+        Dictionary<string, SidebarTreeLayout>? TreeLayouts, string TreeKey, double SidebarOffset)
+    {
+        // Paint and service input before optional device and sidebar restoration.
+        await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Background);
+        if (this.WindowClosed) { this.InitialLayoutReady.TrySetResult(); return; }
+        var LoadedFavorites = await (Favorites ?? Task.Run(this.ReadFavorites));
+        if (this.WindowClosed) { this.InitialLayoutReady.TrySetResult(); return; }
+        this.FavoritesList.ItemsSource = LoadedFavorites;
+        this.QueueSubdirectoryProbe(LoadedFavorites.Where(Favorite => !Favorite.IsVirtual).Select(Favorite => Favorite.Node)
+            .Concat(this.CustomCategories.SelectMany(Category => Category.Folders).Select(Folder => Folder.Node)));
+        if (!AppMain.SmokeTest && this.InitialRoots is not { Length: > 0 }) await this.RefreshRootsAsync();
+        if (this.InitialNavigationVersion == this.NavigationVersion && !this.WindowClosed)
+        {
+            if (TreeLayouts is null && !this.IsVirtualLocation)
+                await this.SyncNavigationTreeAsync(TreeKey, this.CurrentPath, this.InitialNavigationVersion, Reveal: false);
+            else await this.RestoreSidebarTreeLayoutsAsync(TreeLayouts, this.InitialNavigationVersion);
+        }
+        this.RestoringWindowLayout = false;
+        this.UpdateLayout();
+        if (this.InitialNavigationVersion == this.NavigationVersion && double.IsFinite(SidebarOffset) && SidebarOffset >= 0)
+            this.SidebarScroll.ScrollToVerticalOffset(SidebarOffset);
+        this.HostWindow.TabReady(this);
+        this.InitialLayoutReady.TrySetResult();
+        if (this.IsTabSelected && !this.StartupInteraction) this.RestoreTabFocus();
+        this.QueueSidebarDriveUsageRefresh();
+        // New tabs can use known drive metadata immediately; discover device changes afterward.
+        if (this.RefreshInheritedRoots && this.InitialRoots is { Length: > 0 } && !AppMain.SmokeTest) _ = this.RefreshRootsAsync();
+    }
+
     private static string GetDownloadsPath(string Home)
     {
         // Downloads can be redirected independently from the profile (for example to another disk).
@@ -260,7 +290,7 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
         catch (System.Exception Ex) { this.ShowNotice(LanguageService.Text("ReadDrivesError", Ex.Message), true); }
     }
 
-    private async Task<bool> NavigateAsync(string Raw, int? HistoryIndex = null, bool RecordHistory = true, bool PreserveFilter = false, bool RevealTree = true, bool SyncNavigationTree = true, string TreeKey = "folder-tree")
+    private async Task<bool> NavigateAsync(string Raw, int? HistoryIndex = null, bool RecordHistory = true, bool PreserveFilter = false, bool RevealTree = true, bool SyncNavigationTree = true, string TreeKey = "folder-tree", PreloadedDirectory? Preloaded = null)
     {
         if (RecordHistory && !HistoryIndex.HasValue) ++this.BrowseHistoryEpoch;
         this.RememberBrowseState();
@@ -300,7 +330,8 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
             this.NavigatingPath = Normalized;
             if (AppMain.SmokeTest && !Computer && !AppMain.IsInsideSmokeScope(Normalized))
                 throw new UnauthorizedAccessException("UI checks may only navigate inside their owned test scope.");
-            var Result = await Task.Run(() =>
+            var Result = !Computer && Preloaded is { } Listing && Listing.ShowHidden == ShowHidden && SamePath(Listing.Path, Normalized)
+                ? (Path: Listing.Path, Listing.Entries) : await Task.Run(() =>
             {
                 ReadToken.ThrowIfCancellationRequested();
                 if (Computer)
@@ -356,6 +387,10 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
             // The virtual drive view handles its collection separately.
             if (Computer) this.ShowEntries(this.FolderEntries, SearchSelection);
             this.QueueSearch(Debounce: false, Selection: SelectPath is null ? SearchSelection : [SelectPath]);
+            // Binding a different folder can retain the previous list's horizontal offset.
+            // History and workspace restoration apply their saved offsets after navigation.
+            if (!SamePath(OldPath, this.CurrentPath))
+                FindVisualChild<ScrollViewer>(this.ActiveFileControl)?.ScrollToHorizontalOffset(0);
             // The directory is committed. Optional sizing/tree recovery must not
             // keep Open, navigation and Preferences disabled behind a drawn frame.
             this.Loading = false;
@@ -483,7 +518,6 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
             // Preserve the selected node instead of clearing and reselecting it on every
             // navigation. Mouse navigation also keeps the user's sidebar viewport intact.
             var WasSuppressed = this.SuppressTreeSelectionScroll;
-            var WasSelected = Node.IsSelected;
             if (Version != this.NavigationVersion || this.NavigationTreeKey != "folder-tree" || this.WindowClosed) return;
             this.SuppressTreeSelectionScroll = WasSuppressed || !Reveal;
             try
@@ -494,17 +528,17 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
             await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
             // Address/history navigation must still reveal an already selected folder
             // after the user has manually scrolled it out of view.
-            if (Reveal && (WasSelected || ScrollToSelection) && Version == this.NavigationVersion && !this.WindowClosed)
+            if (Reveal && Version == this.NavigationVersion && !this.WindowClosed)
             {
                 ItemsControl Owner = this.FolderTree;
                 TreeViewItem? Item = null;
                 foreach (var Part in Branch)
                 {
-                    Item = Owner.ItemContainerGenerator.ContainerFromItem(Part) as TreeViewItem;
+                    Item = this.RevealSidebarTreeContainer(Owner, Part);
                     if (Item is null) break;
                     Owner = Item;
                 }
-                if (Item is not null) this.QueueSidebarNodeIntoView(Item, Node, PositionHeader: ScrollToSelection);
+                if (Item is not null) await this.QueueSidebarNodeIntoView(Item, Node, PositionHeader: ScrollToSelection);
             }
         }
         finally { if (Version == this.NavigationVersion) this.SyncingTree = false; }
@@ -517,18 +551,19 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
     {
         if (E.OriginalSource is not TreeViewItem Item) return;
         E.Handled = true;
-        if (this.SuppressTreeSelectionScroll) return;
+        if (this.SyncingTree || this.SuppressTreeSelectionScroll || SidebarTreeItemsPanel.IsRealizingRows) return;
         this.QueueTreeItemIntoView(Item);
     }
     private void QueueTreeItemIntoView(TreeViewItem Item)
     {
-        if (Item.DataContext is FolderNode Node) this.QueueSidebarNodeIntoView(Item, Node);
+        if (Item.DataContext is FolderNode Node) _ = this.QueueSidebarNodeIntoView(Item, Node);
     }
-    private void QueueSidebarNodeIntoView(FrameworkElement Item, FolderNode Node, bool PositionHeader = false)
+    private Task QueueSidebarNodeIntoView(FrameworkElement Item, FolderNode Node, bool PositionHeader = false)
     {
-        Dispatcher.BeginInvoke(() =>
+        return Dispatcher.InvokeAsync(() =>
         {
             if (this.WindowClosed || !Item.IsVisible || !Node.IsSelected
+                || Item is TreeViewItem && !ReferenceEquals(Item.DataContext, Node)
                 || !SamePath(Node.FullPath, this.CurrentPath)) return;
             var Height = !PositionHeader ? 24 : Item is TreeViewItem TreeItem ? TreeHeaderHeight(TreeItem) : Item.ActualHeight;
             this.RevealSidebarHeaderVertically(Item, new Rect(0, 0, Item.ActualWidth, Height));
@@ -548,7 +583,7 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
                 this.SidebarScroll.ScrollToVerticalOffset(this.SidebarScroll.VerticalOffset + Top - Target);
                 this.SidebarScroll.UpdateLayout();
             }
-        }, DispatcherPriority.Loaded);
+        }, DispatcherPriority.Loaded).Task;
     }
     private void SidebarHeaderRequestBringIntoView(object Sender, RequestBringIntoViewEventArgs E)
     {
@@ -580,7 +615,7 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
     }
     private async void FolderTreeSelectedItemChanged(object Sender, RoutedPropertyChangedEventArgs<object> E)
     {
-        if (this.SyncingTree || E.NewValue is not FolderNode { IsPlaceholder: false } Node
+        if (this.SyncingTree || SidebarTreeItemsPanel.IsRealizingRows || E.NewValue is not FolderNode { IsPlaceholder: false } Node
             || IsCollapsedAncestorSelection(E.OldValue, Node)) return;
         await this.NavigateFromTreeAsync(Node, "folder-tree");
     }
@@ -665,7 +700,7 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
         this.FileGrid.CanUserSortColumns = !this.IsComputer;
         foreach (var Column in this.FileGrid.Columns)
         {
-            Column.CanUserSort = !this.IsComputer;
+            Column.CanUserSort = !this.IsComputer && Column.SortMemberPath != RowNumberColumnKey;
             Column.SortDirection = this.IsComputer ? (Column.SortMemberPath == nameof(FileEntry.Name) ? ListSortDirection.Ascending : null)
                 : Column.SortMemberPath == this.SortProperty ? this.SortDirection : null;
         }
@@ -673,7 +708,7 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
     private void FileGridSorting(object Sender, DataGridSortingEventArgs E)
     {
         E.Handled = true;
-        if (this.IsComputer) return;
+        if (this.IsComputer || E.Column.SortMemberPath == RowNumberColumnKey) return;
         this.SortProperty = E.Column.SortMemberPath;
         this.SortDirection = E.Column.SortDirection == ListSortDirection.Descending ? ListSortDirection.Ascending : ListSortDirection.Descending;
         foreach (var Column in this.FileGrid.Columns) Column.SortDirection = null;
@@ -768,7 +803,7 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
     private void FileGridSelectionChanged(object Sender, SelectionChangedEventArgs E)
     {
         if (this.RefreshingFileLayout) return;
-        this.SyncTileSelection();
+        this.SyncTileSelection(E);
         if (!this.ApplyingSearchSelection) this.PendingSearchSelection.Clear();
         if (this.ApplyingMarqueeSelection) return;
         this.UpdateActions();

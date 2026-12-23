@@ -181,7 +181,9 @@ public partial class ExplorerTab
                 Check(this.Settings.AutoFitColumnsOnNavigation == !InitialFit
                     && this.CaptureSaveSettings().AutoFitColumnsOnNavigation == !InitialFit,
                     "Automatic column fitting updates its persisted preference immediately");
+                await this.AutoFitColumnsPreferenceUpdate;
                 Dialog.AutoFitColumnsOnNavigationCheck.IsChecked = InitialFit;
+                await this.AutoFitColumnsPreferenceUpdate;
                 var InitialUsage = this.Settings.ShowSidebarDriveUsage;
                 Dialog.ShowSidebarDriveUsageCheck.IsChecked = !InitialUsage;
                 Check(this.Settings.ShowSidebarDriveUsage == !InitialUsage && this.ShowSidebarDriveUsage == !InitialUsage

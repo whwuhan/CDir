@@ -55,7 +55,7 @@ public partial class ExplorerTab
         if (this.AddressEditing) this.CancelAddressEdit();
         this.DismissSearchTips();
         if (this.MarqueeOrigin is not null) this.EndMarqueeSelection(Cancel: true);
-        this.FocusMainFilePanel();
-        this.FileGrid.SelectAll();
+        if (!this.ActiveFileControl.IsKeyboardFocusWithin) this.FocusMainFilePanel();
+        if (this.FileGrid.SelectedItems.Count != this.FileGrid.Items.Count) this.FileGrid.SelectAll();
     }
 }

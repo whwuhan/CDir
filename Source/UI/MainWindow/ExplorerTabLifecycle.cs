@@ -77,7 +77,7 @@ public partial class ExplorerTab
 
     internal void RestoreTabFocus()
     {
-        if (!this.IsInitialContentReady || this.HasDeferredWorkspace) return;
+        if (!this.CanPresentTabContent) return;
         Dispatcher.BeginInvoke(() =>
         {
             if (!this.IsTabSelected || this.WindowClosed || !ReferenceEquals(this.HostWindow.ActiveTab, this)) return;
@@ -173,7 +173,6 @@ public partial class ExplorerTab
     {
         if (this.WindowClosed) return;
         var RefreshHidden = this.Settings.ShowHidden != Source.ShowHidden;
-        var RefreshFolderSizes = this.Settings.CalculateFolderSizes != Source.CalculateFolderSizes;
         var RefreshPinnedTabs = this.Settings.SeparatePinnedTabs != Source.SeparatePinnedTabs;
         var RefreshShortcuts = !SamePreferenceMap(this.Settings.Shortcuts, Source.Shortcuts);
         var RefreshTerminal = this.Settings.TerminalFontSize != Source.TerminalFontSize
@@ -182,11 +181,10 @@ public partial class ExplorerTab
         this.Settings.ShowHidden = Source.ShowHidden;
         this.Settings.ExitOnClose = Source.ExitOnClose;
         this.Settings.CopyOnDrop = Source.CopyOnDrop;
-        this.Settings.CalculateFolderSizes = Source.CalculateFolderSizes;
+        this.ApplyFolderSizePreference(Source.CalculateFolderSizes);
         this.ApplySharedUIPreferences(Source);
         if (RefreshPinnedTabs) this.HostWindow.UpdatePinnedTabLayout(Source.SeparatePinnedTabs);
         if (RefreshHidden) this.UpdateHiddenItemsMenu();
-        if (RefreshFolderSizes && !RefreshHidden) this.QueueFolderSizes();
         if (this.Settings.Use12HourClock != Source.Use12HourClock)
         {
             this.Settings.Use12HourClock = Source.Use12HourClock;

@@ -82,8 +82,7 @@ public partial class ExplorerTab
             this.Settings.Use12HourClock = Defaults.Use12HourClock;
             this.Settings.ExitOnClose = Defaults.ExitOnClose;
             this.Settings.CopyOnDrop = Defaults.CopyOnDrop;
-            this.Settings.CalculateFolderSizes = Defaults.CalculateFolderSizes;
-            this.QueueFolderSizes();
+            this.ApplyFolderSizePreference(Defaults.CalculateFolderSizes);
             this.UpdateHiddenItemsMenu();
             foreach (var Entry in this.Entries) Entry.Use12HourClock = Defaults.Use12HourClock;
             this.ChangeLanguage(Defaults.Language, Persist: false);
@@ -166,8 +165,7 @@ public partial class ExplorerTab
     private void ChangeCalculateFolderSizes(bool Calculate)
     {
         if (this.WindowClosed) return;
-        this.Settings.CalculateFolderSizes = Calculate;
-        this.QueueFolderSizes();
+        this.ApplyFolderSizePreference(Calculate);
         if (!this.SaveSettings()) this.ShowNotice(LanguageService.Text("SettingsSaveError"), true);
     }
 

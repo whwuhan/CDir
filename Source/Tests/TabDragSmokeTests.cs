@@ -18,17 +18,6 @@ public partial class ExplorerTab
 {
     [DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")]
     private static extern int ReadDragWindowAttribute(IntPtr Handle, uint Attribute, out int Value, uint Size);
-    [DllImport("user32.dll", EntryPoint = "SendMessageW")]
-    private static extern IntPtr SendDragWindowMessage(IntPtr Handle, uint Message, IntPtr WParam, IntPtr LParam);
-    [DllImport("user32.dll", EntryPoint = "SendMessageW")]
-    private static extern IntPtr SendDragWindowMessage(IntPtr Handle, uint Message, IntPtr WParam, in DragWindowRect LParam);
-    [StructLayout(LayoutKind.Sequential)]
-    private readonly struct DragWindowRect(TabWindowBounds Bounds)
-    {
-        public readonly int Left = Bounds.X, Top = Bounds.Y, Right = Bounds.X + Bounds.Width, Bottom = Bounds.Y + Bounds.Height;
-    }
-    private const uint EnterDragMoveLoop = 0x0231, DragWindowMoving = 0x0216, DragMouseUp = 0x0202, DragKeyDown = 0x0100;
-
     private static bool IsDragWindowCloaked(IntPtr Handle) =>
         ReadDragWindowAttribute(Handle, 14, out var Flags, sizeof(int)) == 0 && (Flags & 1) != 0; // DWM_CLOAKED_APP
 
@@ -47,6 +36,73 @@ public partial class ExplorerTab
         }
         var SettingsFile = Path.Combine(AppMain.SmokeRoot!, "TabDrag.json");
         File.WriteAllText(SettingsFile, JsonSerializer.Serialize(new AppSettings { LastPath = this.CurrentPath, SeparatePinnedTabs = false }));
+        var RemainingPath = Directory.CreateDirectory(Path.Combine(AppMain.SmokeRoot!, "TabDetachRemaining")).FullName;
+        var DeferredState = new WorkspaceState
+        {
+            Tabs = [
+                new() { Settings = new AppSettings { LastPath = this.CurrentPath, SidebarTreeLayouts = [] } },
+                new() { Settings = new AppSettings { LastPath = RemainingPath, SidebarTreeLayouts = [] } }
+            ]
+        };
+        var DeferredSettings = Path.Combine(AppMain.SmokeRoot!, "TabDetachDeferred.json");
+        var DeferredProbe = new MainWindow(DeferredSettings, RestoreWorkspace: true, InitialWorkspace: DeferredState)
+            { Owner = this.HostWindow, ShowActivated = false, ShowInTaskbar = false };
+        MainWindow? Detached = null;
+        try
+        {
+            DeferredProbe.Show();
+            await DeferredProbe.WorkspaceRestored;
+            DeferredProbe.UpdateLayout();
+            var Moved = DeferredProbe.ActiveTab!;
+            var Remaining = DeferredProbe.Tabs[1];
+            var Pane = DeferredProbe.ActivePane;
+            Check(Remaining.IsDeferredWorkspaceUnopened && Moved.IsVisible && Moved.Opacity == 1,
+                "The source window displays the active tab with a deferred tab beside it");
+            var Bounds = DetachedTabWindow.ReadBounds(new WindowInteropHelper(DeferredProbe).Handle)!.Value;
+            var Move = new MainWindow.TabWindowMove(Moved);
+            Detached = Move.Detach(Bounds, DeferPage: true);
+            DeferredProbe.UpdateLayout();
+            Check(ReferenceEquals(DeferredProbe.ActiveTab, Remaining) && Pane.Presented == Remaining
+                && Remaining.IsDeferredWorkspaceUnopened && Remaining.IsVisible && Remaining.Opacity == 1
+                && Pane.TabPages.Children.Count == 1 && !Pane.TabPages.Children.Contains(Moved),
+                "Detaching shows the remaining tab's own layout before its deferred load starts");
+            Check(Detached.IsVisible && Detached.Tabs.Count == 0 && Detached.TabPages.Children.Count == 0
+                && Detached.TabHeaders.Items.Count == 1 && Moved.Parent is null && !MainWindow.UserWindows().Contains(Detached),
+                "The native moving window renders just its tab header and leaves the live file view unmounted");
+            Move.Finish(Commit: false);
+            Check(DeferredProbe.ActiveTab == Moved && Pane.Presented == Moved && !Detached.IsVisible
+                && DeferredProbe.Tabs.SequenceEqual(new[] { Moved, Remaining }),
+                "Cancelling before the remaining tab loads restores the original selection and tab order");
+            Move = new MainWindow.TabWindowMove(Moved);
+            Detached = Move.Detach(Bounds, DeferPage: true);
+            var MovingHandle = new WindowInteropHelper(Detached).Handle;
+            var MovingSource = (HwndSource)PresentationSource.FromVisual(Detached);
+            using (var Visibility = new DetachedTabWindow.MoveWindowVisibility(MovingSource))
+            {
+                var Start = new System.Drawing.Point(Bounds.X + 30, Bounds.Y + 65);
+                var ReleasePoint = new System.Drawing.Point(Start.X + 15, Start.Y + 5);
+                var FastRelease = await Move.FollowPointerAsync(Detached, MovingSource, Visibility, Start,
+                    () => new(ReleasePoint, ButtonDown: false), () => throw new InvalidOperationException("Unexpected input wait"),
+                    _ => null, _ => null);
+                Check(FastRelease?.Drop is { } Hit && Hit.X == ReleasePoint.X && Hit.Y == ReleasePoint.Y && Moved.Parent is null,
+                    "A release during tear-out lands once at the actual release point without waiting for the file view");
+            }
+            var ExistingEntries = Moved.Entries;
+            Move.CompleteDetachedPage(Detached);
+            Check(Detached.ActiveTab == Moved && Detached.TabHeaders.Items.Count == 1 && Detached.TabPages.Children.Count == 1
+                && ReferenceEquals(Moved.Entries, ExistingEntries) && new WindowInteropHelper(Detached).Handle == MovingHandle,
+                "Releasing mounts the existing live page in the same moving HWND without recreating the directory view");
+            Move.Finish(Commit: true);
+            await Remaining.WaitUntilReadyAsync();
+            Check(Pane.Presented == Remaining && Remaining.IsHitTestVisible && Remaining.Opacity == 1
+                && SamePath(Remaining.TabPath, RemainingPath),
+                "The remaining tab accepts input after its deferred load");
+        }
+        finally
+        {
+            Detached?.RequestExit();
+            DeferredProbe.RequestExit();
+        }
         MainWindow? Probe = null;
         async Task Open()
         {
@@ -228,13 +284,15 @@ public partial class ExplorerTab
             using (Peer) await Peer!.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
             using (var DropServerStop = new CancellationTokenSource())
             {
-                var DropServer = TabExchange.ListenForDetachedDropsAsync(async (Handle, X, Y, Tab) =>
-                    await Dispatcher.InvokeAsync(() => Handle == 123 && X == 40 && Y == 50 && Tab.Alias == "A"),
-                    DropServerStop.Token);
+                var Committed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var DropServer = TabExchange.ListenForDetachedDropsAsync((Handle, X, Y, Tab) =>
+                    Task.FromResult<Action<bool>?>(Handle == 123 && X == 40 && Y == 50 && Tab.Alias == "A"
+                        ? Accepted => Committed.TrySetResult(Accepted) : null), DropServerStop.Token);
                 try
                 {
-                    Check(await TabExchange.TrySendDetachedTabAsync(Environment.ProcessId, 40, 50, State.Tabs[0], Handle: 123),
-                        "The owned cross-process drop pipe includes the exact destination window and acknowledges ownership");
+                    Check(await TabExchange.TrySendDetachedTabAsync(Environment.ProcessId, 40, 50, State.Tabs[0], Handle: 123)
+                        && await Committed.Task.WaitAsync(TimeSpan.FromSeconds(5)),
+                        "The owned cross-process drop pipe commits only after the source confirms the staged receiver");
                     Check(!await TabExchange.TrySendDetachedTabAsync(Environment.ProcessId, 0, 0, State.Tabs[0]),
                         "A rejected cross-process drop does not transfer ownership");
                 }
@@ -263,14 +321,14 @@ public partial class ExplorerTab
                 for (var Keep = 0; Keep < 2; Keep++)
                 {
                     var Drag = new MainWindow.TabWindowMove(A);
-                    Shell = Drag.Detach(DropBounds);
+                    Shell = Drag.Detach(DropBounds, DeferPage: Keep == 0);
                     var Handle = new System.Windows.Interop.WindowInteropHelper(Shell).Handle;
                     Check(Shell != Probe && Shell.IsVisible && Handle != OriginalHandle
                         && Shell.Dispatcher == Probe.Dispatcher && Application.Current.Windows.OfType<MainWindow>().Count() == WindowCount + 1,
                         "Crossing the source window creates one visible window in the same process");
-                    Check(!Probe.Tabs.Contains(A) && ReferenceEquals(Shell.ActiveTab, A) && ReferenceEquals(A.HostWindow, Shell)
-                        && ReferenceEquals(A.Entries, InitialEntries) && A.History.SequenceEqual(HistoryBeforeMove),
-                        "Detaching moves the existing loaded page, directory entries and history");
+                    Check(!Probe.Tabs.Contains(A) && ReferenceEquals(A.Entries, InitialEntries) && A.History.SequenceEqual(HistoryBeforeMove)
+                        && (Keep == 0 ? A.Parent is null && Shell.Tabs.Count == 0 : Shell.ActiveTab == A && A.HostWindow == Shell),
+                        "Detaching retains the existing page, directory entries and history");
                     var Bounds = DetachedTabWindow.ReadBounds(Handle);
                     Check(Bounds == DropBounds, "The live window opens at the pointer with the expected bounds");
                     if (Keep == 0)
@@ -282,57 +340,59 @@ public partial class ExplorerTab
                             var Outside = new System.Drawing.Point(StartPoint.X + 21, StartPoint.Y + 15);
                             var OverTarget = new System.Drawing.Point(StartPoint.X + 40, StartPoint.Y + 18);
                             var AcrossTarget = new System.Drawing.Point(StartPoint.X + 76, StartPoint.Y + 24);
-                            System.Drawing.Point? Cursor = StartPoint;
                             bool AtPointer(System.Drawing.Point Point)
                             {
                                 var Moved = DetachedTabWindow.ReadBounds(Handle);
                                 return Moved?.X == DropBounds.X + Point.X - StartPoint.X && Moved?.Y == DropBounds.Y + Point.Y - StartPoint.Y;
                             }
+                            var PreviewQueries = 0;
                             DetachedTabWindow.Drop? FindTarget(System.Drawing.Point Point)
                             {
+                                PreviewQueries++;
                                 if (Point != OverTarget && Point != AcrossTarget) return null;
                                 DetachedTabWindow.ReplyToPreview(Handle, OriginalHandle, true);
                                 return new(OriginalHandle, Environment.ProcessId, Point.X, Point.Y);
                             }
                             using var Session = new DetachedTabWindow.NativeMoveSession(Source, Visibility,
-                                DetachedTabWindow.PreviewHeader.FromTab(A), StartPoint, () => Cursor, FindTarget);
-                            // Exercise the owned HWND with move messages and bounds supplied as Windows
-                            // would supply them, without taking capture or moving the desktop pointer.
-                            SendDragWindowMessage(Handle, EnterDragMoveLoop, IntPtr.Zero, IntPtr.Zero);
-                            void MoveWindowTo(System.Drawing.Point Point)
-                            {
-                                Cursor = Point;
-                                var PreviousBounds = DetachedTabWindow.ReadBounds(Handle);
-                                var NewBounds = DropBounds with { X = DropBounds.X + Point.X - StartPoint.X, Y = DropBounds.Y + Point.Y - StartPoint.Y };
-                                var Proposed = new DragWindowRect(NewBounds);
-                                SendDragWindowMessage(Handle, DragWindowMoving, IntPtr.Zero, in Proposed);
-                                if (DetachedTabWindow.ReadBounds(Handle) != PreviousBounds)
-                                    throw new InvalidOperationException("Preview processing changed the native window bounds.");
-                                DetachedTabWindow.ApplyBounds(Handle, NewBounds);
-                            }
-                            MoveWindowTo(Outside);
-                            Check(AtPointer(Outside), "Windows controls the detached window position during preview");
-                            MoveWindowTo(OverTarget);
+                                DetachedTabWindow.PreviewHeader.FromTab(A), StartPoint, FindTarget);
+                            Session.Update(new(Outside, ButtonDown: true));
+                            Session.Update(new(OverTarget, ButtonDown: true));
+                            Check(AtPointer(OverTarget) && PreviewQueries == 0,
+                                "Pointer samples move the owned HWND without synchronous preview hit tests");
                             var Deadline = Environment.TickCount64 + 3000;
                             while (!IsDragWindowCloaked(Handle) && Environment.TickCount64 < Deadline) await Task.Delay(20);
-                            Check(IsDragWindowCloaked(Handle) && Shell.IsVisible && AtPointer(OverTarget),
-                                "The receiving window's reply cloaks the moving HWND without hiding or closing it");
-                            Cursor = null;
-                            var SameBounds = new DragWindowRect(DetachedTabWindow.ReadBounds(Handle)!.Value);
-                            SendDragWindowMessage(Handle, DragWindowMoving, IntPtr.Zero, in SameBounds);
+                            Check(IsDragWindowCloaked(Handle) && Shell.IsVisible && AtPointer(OverTarget) && PreviewQueries == 1,
+                                "Multiple move messages coalesce to the latest target before the moving HWND is cloaked");
+                            Session.Update(new(null, ButtonDown: true));
                             Check(IsDragWindowCloaked(Handle) && AtPointer(OverTarget),
                                 "A missing cursor position preserves the moving window and its preview");
-                            MoveWindowTo(AcrossTarget);
+                            Session.Update(new(AcrossTarget, ButtonDown: true));
                             Check(IsDragWindowCloaked(Handle) && AtPointer(AcrossTarget),
                                 "A cloaked window can still move with the native drag");
-                            MoveWindowTo(Outside);
-                            await System.Windows.Threading.Dispatcher.Yield();
+                            Session.Update(new(Outside, ButtonDown: true));
+                            Deadline = Environment.TickCount64 + 3000;
+                            while (IsDragWindowCloaked(Handle) && Environment.TickCount64 < Deadline) await Task.Delay(20);
                             Check(!IsDragWindowCloaked(Handle) && AtPointer(Outside),
                                 "Leaving the target reveals the window at its latest bounds and ignores old preview replies");
-                            SendDragWindowMessage(Handle, DragKeyDown, new IntPtr(0x1B), IntPtr.Zero);
-                            SendDragWindowMessage(Handle, DragMouseUp, IntPtr.Zero, IntPtr.Zero);
-                            Check(Session.GetDrop(ReleasedWithoutHook: true) is null,
+                            Session.Update(new(Outside, ButtonDown: true, Canceled: true));
+                            Session.Update(new(Outside, ButtonDown: false));
+                            Check(Session.GetDrop() is null,
                                 "Escape cancels the move even when followed by a button release");
+                        }
+                        using (var Visibility = new DetachedTabWindow.MoveWindowVisibility(Source))
+                        {
+                            var Point = new System.Drawing.Point((int)Pointer.X, (int)Pointer.Y);
+                            var Samples = 0;
+                            var CanceledMove = await Drag.FollowPointerAsync(Shell, Source, Visibility, Point,
+                                () => new(Point, ButtonDown: true, Canceled: ++Samples > 1),
+                                async () =>
+                                {
+                                    await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
+                                    Shell.UpdateLayout();
+                                    Check(Shell.ActiveTab == A && A.ActiveFileControl.IsVisible && ReferenceEquals(A.Entries, InitialEntries),
+                                        "The moving window shows the existing file view while the button is still held");
+                                }, _ => null, _ => null);
+                            Check(CanceledMove is null, "Escape cancels after the live file view is mounted");
                         }
                         Drag.Finish(Commit: false);
                         Check(Probe.Tabs.SequenceEqual(new[] { A, Other }) && ReferenceEquals(A.HostWindow, Probe)
@@ -340,11 +400,10 @@ public partial class ExplorerTab
                             "Escape returns the same tab to its original position and closes the temporary window");
                         continue;
                     }
-                    Drag.KeepReleasedWindow();
-                    Drag.Finish(Commit: false);
+                    Drag.Finish(Commit: true);
                     Check(Shell.IsVisible && ReferenceEquals(Shell.ActiveTab, A) && Probe.Tabs.SequenceEqual(new[] { Other })
                         && DetachedTabWindow.ReadBounds(Handle) == DropBounds,
-                        "An unconfirmed handoff keeps the released window and its tab at their drop position");
+                        "An empty-space drop keeps the live window and its tab at the drop position");
                     var Snapshot = MainWindow.CaptureWindowGroup([Shell, Probe]);
                     var Restored = JsonSerializer.Deserialize<WorkspaceState>(JsonSerializer.Serialize(Snapshot));
                     Check(Restored?.Tabs.Single().Alias == A.TabAlias
@@ -364,15 +423,13 @@ public partial class ExplorerTab
                     var Release = Probe.PointToScreen(ReturnPoint);
                     var ReleasePoint = new System.Drawing.Point((int)Release.X, (int)Release.Y);
                     DetachedTabWindow.Drop? Destination;
-                    System.Drawing.Point? ReleaseCursor = ReleasePoint;
                     using (var Session = new DetachedTabWindow.NativeMoveSession(MergeSource, MergeVisibility,
                         DetachedTabWindow.PreviewHeader.FromTab(A), new System.Drawing.Point((int)Pointer.X, (int)Pointer.Y),
-                        () => ReleaseCursor, Point => new DetachedTabWindow.Drop(OriginalHandle, Environment.ProcessId, Point.X, Point.Y)))
+                        Point => new DetachedTabWindow.Drop(OriginalHandle, Environment.ProcessId, Point.X, Point.Y)))
                     {
-                        SendDragWindowMessage(Handle, EnterDragMoveLoop, IntPtr.Zero, IntPtr.Zero);
-                        Check(Session.GetDrop() is null, "Entering the native move loop does not commit before button release");
-                        ReleaseCursor = null;
-                        SendDragWindowMessage(Handle, DragMouseUp, IntPtr.Zero, IntPtr.Zero);
+                        Session.Update(new(ReleasePoint, ButtonDown: true));
+                        Check(Session.GetDrop() is null, "Moving to the receiver does not commit before button release");
+                        Session.Update(new(null, ButtonDown: false));
                         Destination = Session.GetDrop();
                     }
                     Check(Destination is { } Hit && Hit.Window == OriginalHandle && Hit.X == ReleasePoint.X && Hit.Y == ReleasePoint.Y
@@ -384,6 +441,23 @@ public partial class ExplorerTab
                     Check(Shell.IsVisible && ReferenceEquals(Shell.ActiveTab, A) && Probe.Tabs.SequenceEqual(new[] { Other })
                         && new System.Windows.Interop.WindowInteropHelper(Shell).Handle == Handle,
                         "Escape after attachment restores the original one-tab window and the receiving tab order");
+                    var LiveMerge = new MainWindow.TabWindowMove(A, KeepPointerCapture: true);
+                    LiveMerge.Detach(DropBounds);
+                    var HeldVisibility = LiveMerge.VisibilityFor(Shell, MergeSource);
+                    var HeldDeadline = Environment.TickCount64 + 3000;
+                    var Attached = await LiveMerge.FollowPointerAsync(Shell, MergeSource, HeldVisibility, ReleasePoint,
+                        () => new(ReleasePoint, ButtonDown: true, Canceled: Environment.TickCount64 >= HeldDeadline),
+                        () => Task.Delay(16),
+                        Point => new(OriginalHandle, Environment.ProcessId, Point.X, Point.Y),
+                        Candidate => Candidate.Window == OriginalHandle ? Probe : null);
+                    Check(Attached?.AttachedWindow == Probe && Probe.ActiveTab == A && IsDragWindowCloaked(Handle),
+                        "A held tab attaches to an owned receiver immediately while the original capture window stays hidden");
+                    var SecondTear = LiveMerge.Detach(DropBounds);
+                    Check(SecondTear != Probe && SecondTear.ActiveTab == A && Probe.ActiveTab == Other,
+                        "The same held transaction can tear the live tab out of its receiver again");
+                    LiveMerge.Finish(Commit: false);
+                    Check(Shell.ActiveTab == A && !IsDragWindowCloaked(Handle) && Probe.ActiveTab == Other && !SecondTear.IsVisible,
+                        "Escape after reattachment and a second tear restores both original selections and windows");
                     var Receiver = Probe.ActivePane;
                     var ReceiverBody = Other.SplitDropBounds(Receiver);
                     var Edge = Receiver.TranslatePoint(new Point(12, ReceiverBody.Top + ReceiverBody.Height / 2), Probe);
@@ -446,10 +520,11 @@ public partial class ExplorerTab
             var OtherSlotPointer = new System.Drawing.Point((int)OtherSlotScreen.X, (int)OtherSlotScreen.Y);
             var DraggedContainer = Header(A);
             var DraggedSurface = (FrameworkElement)VisualTreeHelper.GetChild(DraggedContainer, 0);
+            var NeighborSurface = (FrameworkElement)VisualTreeHelper.GetChild(Header(B), 0);
             var Marker = Probe.NormalTabDropMarker;
             var Presenter = (ContentPresenter)Marker.Child;
-            object? PreviewHeader = null;
-            double PreviewAnchor = 0, PreviewOffset = 0;
+            Transform? NeighborShift = null;
+            double PreviewOffset = 0;
             Probe.ReadTabDragInputForTests = () =>
             {
                 if (++StartCount == 1) return new(TabPointer, true);
@@ -463,18 +538,18 @@ public partial class ExplorerTab
                 }
                 if (StartCount == 3)
                 {
-                    PreviewHeader = Presenter.Content;
-                    PreviewAnchor = Canvas.GetLeft(Marker);
-                    PreviewOffset = Marker.RenderTransform.Value.OffsetX;
+                    NeighborShift = NeighborSurface.RenderTransform;
+                    Check(NeighborShift.Value.OffsetX < 0, "Crossing the insertion slot shifts the existing neighbor");
+                    PreviewOffset = DraggedSurface.RenderTransform.Value.OffsetX;
                     return new(new System.Drawing.Point(OtherSlotPointer.X + 5, OtherSlotPointer.Y), true);
                 }
                 Check(Application.Current.Windows.OfType<MainWindow>().Count() == WindowsBeforeReorder,
                     "Starting a tab drag inside its window creates no temporary window");
                 Check(Probe.ActiveTabDrag?.Page == A,
                     "Crossing the threshold starts an owned Move session for the pressed tab");
-                Check(Marker.IsVisible && Presenter.Content is not null && ReferenceEquals(Presenter.Content, PreviewHeader)
-                    && Canvas.GetLeft(Marker) == PreviewAnchor && Marker.RenderTransform.Value.OffsetX > PreviewOffset,
-                    "The full tab preview follows the pointer within a slot without rebuilding the header or moving the insertion gap");
+                Check(!Marker.IsVisible && Presenter.Content is null && ReferenceEquals(NeighborSurface.RenderTransform, NeighborShift)
+                    && DraggedSurface.RenderTransform.Value.OffsetX > PreviewOffset,
+                    "The live tab follows the pointer without rebuilding its header or shifting a neighbor again within a slot");
                 return new(TabPointer, true, Canceled: true);
             };
             var ReorderGrab = Probe.NormalTabRow.TranslatePoint(At(A), Probe.TabBar);
@@ -483,7 +558,7 @@ public partial class ExplorerTab
                 "The tab drag starts from the title button");
             await WaitForTabPointerDragAsync(Probe);
             Check(StartCount == 4 && Probe.ActiveTabDrag is null && !Marker.IsVisible && Marker.RenderTransform.Value.IsIdentity
-                && DraggedSurface.RenderTransform.Value.IsIdentity && Panel.GetZIndex(DraggedContainer) == 0
+                && NeighborSurface.RenderTransform.Value.IsIdentity && DraggedSurface.RenderTransform.Value.IsIdentity && Panel.GetZIndex(DraggedContainer) == 0
                 && Probe.Tabs.SequenceEqual(new[] { A, B, C, D, E }),
                 "Cancelling a drag clears feedback and preserves all tab order");
             Probe.ReadTabDragInputForTests = null;

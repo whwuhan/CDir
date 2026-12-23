@@ -148,7 +148,7 @@ public partial class ExplorerTab
             if (!this.WindowClosed && ReferenceEquals(this.View, PreviousView) && this.FileGrid.ItemsSource is null)
             {
                 Bind(PreviousView);
-                foreach (var Path in Selected) this.SelectPath(Path, Append: true, Reveal: false);
+                this.RestoreFileSelection(Selected, Reveal: false);
             }
             return false;
         }

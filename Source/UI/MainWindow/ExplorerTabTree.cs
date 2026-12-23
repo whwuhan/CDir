@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Threading;
+using CDir.Controls;
 
 namespace CDir.UI;
 
@@ -204,16 +205,16 @@ public partial class ExplorerTab
             }
             if (Version != this.NavigationVersion || Key != this.NavigationTreeKey || this.WindowClosed) return;
             this.SelectSidebarNode(Selected);
-            if (!Reveal || !ScrollToSelection || Selected is null || Preferred is null) return;
+            if (!Reveal || Selected is null || Preferred is null) return;
             // Retaining selection does not raise another Selected event. Explicit
             // reveals must locate the header in this exact bookmark's own tree.
             await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
             if (Version != this.NavigationVersion || Key != this.NavigationTreeKey || this.WindowClosed || !Selected.IsSelected) return;
-            Section.UpdateLayout();
             if (this.SidebarRootHeader(Section, Preferred) is not { } RootHeader) return;
             if (Branch.Count == 1)
             {
-                if (FindVisualChild<Button>(RootHeader) is { } Header) this.QueueSidebarNodeIntoView(Header, Selected, PositionHeader: true);
+                if (ScrollToSelection && FindVisualChild<Button>(RootHeader) is { } Header)
+                    await this.QueueSidebarNodeIntoView(Header, Selected, PositionHeader: true);
             }
             else if (FindVisualChild<TreeView>(RootHeader) is { } Tree)
             {
@@ -221,15 +222,24 @@ public partial class ExplorerTab
                 TreeViewItem? Item = null;
                 foreach (var Part in Branch.Skip(1))
                 {
-                    Item = Owner.ItemContainerGenerator.ContainerFromItem(Part) as TreeViewItem;
+                    Item = this.RevealSidebarTreeContainer(Owner, Part);
                     if (Item is null) break;
                     Owner = Item;
                 }
-                if (Item is not null) this.QueueSidebarNodeIntoView(Item, Selected, PositionHeader: true);
+                if (Item is not null) await this.QueueSidebarNodeIntoView(Item, Selected, PositionHeader: ScrollToSelection);
             }
         }
         finally { if (Version == this.NavigationVersion) this.SyncingTree = false; }
     }
+
+    private TreeViewItem? RevealSidebarTreeContainer(ItemsControl Owner, FolderNode Node)
+    {
+        if (Owner.ItemContainerGenerator.ContainerFromItem(Node) is TreeViewItem Existing) return Existing;
+        if (Owner.Items.IndexOf(Node) is var Index && Index >= 0 && SidebarTreeItemsPanel.For(Owner) is { } Panel)
+            Panel.BringIndexIntoViewPublic(Index);
+        return Owner.ItemContainerGenerator.ContainerFromItem(Node) as TreeViewItem;
+    }
+
 
     private void FolderTreeContextOpened(object Sender, RoutedEventArgs E)
     {

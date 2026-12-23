@@ -49,7 +49,8 @@ public partial class MainWindow
     {
         foreach (var Pane in this.Panes)
         {
-            var Local = this.Headers.Where(Header => ReferenceEquals(Header.Page.Parent, Pane.TabPages)).ToArray();
+            var Local = this.Headers.Where(Header => ReferenceEquals(Header.Page.Parent, Pane.TabPages)
+                && !ReferenceEquals(Header.Page, this.PendingNativeTab)).ToArray();
             Synchronize(Pane.VisibleHeaders, Local.Where(Header => !this.SeparatePinnedTabs || !Header.Page.IsTabPinned).ToArray());
             Synchronize(Pane.PinnedHeaders, Local.Where(Header => this.SeparatePinnedTabs && Header.Page.IsTabPinned).ToArray());
             Pane.PinnedTabScroll.Visibility = Pane.PinnedHeaders.Count > 0 ? Visibility.Visible : Visibility.Collapsed;

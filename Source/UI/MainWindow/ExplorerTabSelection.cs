@@ -1,14 +1,36 @@
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using CDir.Models;
 
 namespace CDir.UI;
 
 public partial class ExplorerTab
 {
     private CDir.Models.FileEntry? FileSelectionAnchor;
+
+    private void RestoreFileSelection(IEnumerable<string> Paths, bool Reveal)
+    {
+        var Requested = Paths as IReadOnlyList<string> ?? Paths.ToArray();
+        var Visible = this.FileGrid.Items;
+        if (!this.Searching && Visible.Count > 1 && Requested.Count >= Visible.Count)
+        {
+            var RequestedPaths = Requested.Select(Path.TrimEndingDirectorySeparator).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            if (Visible.Cast<FileEntry>().All(Entry => RequestedPaths.Contains(Path.TrimEndingDirectorySeparator(Entry.FullPath))))
+            {
+                // A saved Ctrl+A can contain thousands of paths. Let WPF select
+                // the complete view in one transaction and reveal at most one row.
+                this.SelectPath(Requested[0], Append: true, Reveal: false);
+                this.FileGrid.SelectAll();
+                if (Reveal) this.SelectPath(Requested[^1], Append: true);
+                return;
+            }
+        }
+        foreach (var ItemPath in Requested) this.SelectPath(ItemPath, Append: true, Reveal: Reveal);
+    }
 
     private void SelectFileByClick(CDir.Models.FileEntry Entry, ModifierKeys Modifiers)
     {

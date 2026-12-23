@@ -108,9 +108,11 @@ public partial class ExplorerTab
                 this.Dispatcher.Invoke(() =>
                 {
                     if (this.WindowClosed || Version != this.NavigationVersion || !this.IsRecycleBin) return;
+                    var Today = DateTime.Today;
                     foreach (var Entry in Batch)
                     {
                         Entry.Use12HourClock = this.Settings.Use12HourClock;
+                        this.AssignFileGroup(Entry, Today);
                         Rows.Add(Entry);
                     }
                     this.UpdateCounts();

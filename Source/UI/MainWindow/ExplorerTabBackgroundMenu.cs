@@ -62,7 +62,7 @@ public partial class ExplorerTab
     private static readonly string[] BackgroundSortKeys = [nameof(FileEntry.Name), nameof(FileEntry.Modified), nameof(FileEntry.TypeName), nameof(FileEntry.Size)];
     private const long UnspecifiedGroupOrder = long.MaxValue;
 
-    // Sort By and Group By list every column in the column menu, shown or hidden, in
+    // Sort By and Group By list file properties in the column menu, shown or hidden, in
     // display order, using Windows' own column names rather than this application's UI
     // language. Hiding a column must not remove it as a way to sort or group the folder.
     private IReadOnlyList<(string Key, string Header)> ExplorerGroupColumns()
@@ -70,15 +70,16 @@ public partial class ExplorerTab
         var Catalog = this.IsRecycleBin ? RecycleColumnsByKey.Value : WindowsColumnsByKey.Value;
         var EnabledSet = this.Settings.EnabledColumns is { Count: > 0 } List ? new HashSet<string>(List, StringComparer.Ordinal) : null;
         return this.FileGrid.Columns
-            .Where(Column => Column.Visibility == Visibility.Visible || Column.SortMemberPath != nameof(FileEntry.FullPath)
-                && this.ColumnAvailable(Column.SortMemberPath) && EnabledSet?.Contains(Column.SortMemberPath) == true)
+            .Where(Column => Column.SortMemberPath != RowNumberColumnKey
+                && (Column.Visibility == Visibility.Visible || Column.SortMemberPath != nameof(FileEntry.FullPath)
+                    && this.ColumnAvailable(Column.SortMemberPath) && EnabledSet?.Contains(Column.SortMemberPath) == true))
             .OrderBy(Column => Column.DisplayIndex)
             .Select(Column => (Column.SortMemberPath, Catalog.TryGetValue(Column.SortMemberPath, out var Definition)
                 ? Definition.Header : Convert.ToString(Column.Header, LanguageService.Culture) ?? Column.SortMemberPath))
             .ToArray();
     }
 
-    private bool IsColumnKey(string Key) => Key.Length > 0 && this.ColumnsByKey.ContainsKey(Key);
+    private bool IsColumnKey(string Key) => Key != RowNumberColumnKey && this.ColumnsByKey.ContainsKey(Key);
 
     // Visible Windows property columns already have their values; a hidden one is read
     // only once it orders or groups the view, and the view refreshes when they arrive.

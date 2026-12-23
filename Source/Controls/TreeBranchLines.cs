@@ -40,7 +40,10 @@ public sealed class TreeBranchLines : FrameworkElement
         {
             ItemsControl? Children = this.TemplatedParent is TreeViewItem Item ? Item
                 : this.TemplatedParent is DependencyObject Container ? FindChildTree(Container) : null;
-            if (Children?.ItemContainerGenerator.ContainerFromIndex(0) is TreeViewItem Child
+            var Child = Children?.ItemContainerGenerator.ContainerFromIndex(0) as TreeViewItem;
+            if (Child is null && Children is not null)
+                Child = SidebarTreeItemsPanel.For(Children)?.Children.OfType<TreeViewItem>().FirstOrDefault();
+            if (Child is not null
                 && Child.Template.FindName("BranchLines", Child) is TreeBranchLines { ActualWidth: > 0 } Guides)
                 return Guides.TranslatePoint(new Point(Math.Floor(Guides.ActualWidth / 2) + .5, 0), this).X;
             return double.NaN;
@@ -102,25 +105,31 @@ public sealed class TreeBranchLines : FrameworkElement
         this.InvalidateVisual();
     }
 
-    private (FrameworkElement? Header, double ChildX) LastVisibleBranch(DependencyObject Container)
+    private (FrameworkElement? Header, double ChildX, bool TailVirtualized) LastVisibleBranch(DependencyObject Container)
     {
         var Last = Container as TreeViewItem;
         TreeViewItem? DirectChild = null;
+        var TailVirtualized = false;
         if (Last is null && FindChildTree(Container) is { IsVisible: true, Items.Count: > 0 } Tree)
         {
             Last = Tree.ItemContainerGenerator.ContainerFromIndex(Tree.Items.Count - 1) as TreeViewItem;
             DirectChild = Last;
+            TailVirtualized = Last is null && SidebarTreeItemsPanel.For(Tree) is not null;
         }
-        while (Last is { IsExpanded: true, Items.Count: > 0 }
-            && Last.ItemContainerGenerator.ContainerFromIndex(Last.Items.Count - 1) is TreeViewItem { IsVisible: true } Child)
+        while (Last is { IsExpanded: true, Items.Count: > 0 })
         {
+            if (Last.ItemContainerGenerator.ContainerFromIndex(Last.Items.Count - 1) is not TreeViewItem { IsVisible: true } Child)
+            {
+                TailVirtualized = SidebarTreeItemsPanel.For(Last) is not null;
+                break;
+            }
             DirectChild ??= Child;
             Last = Child;
         }
         var ChildX = this.ActualWidth + Math.Floor(this.ActualWidth / 2) + 0.5;
         if (DirectChild?.Template.FindName("BranchLines", DirectChild) is TreeBranchLines ChildGuide)
             ChildX = ChildGuide.TranslatePoint(new Point(Math.Floor(ChildGuide.ActualWidth / 2) + 0.5, 0), this).X;
-        return (Last?.Template.FindName("PART_Header", Last) as FrameworkElement, ChildX);
+        return (Last?.Template.FindName("PART_Header", Last) as FrameworkElement, ChildX, TailVirtualized);
     }
 
     private static TreeView? FindChildTree(DependencyObject Parent)
@@ -170,10 +179,13 @@ public sealed class TreeBranchLines : FrameworkElement
         var EndsHere = IsLast || !HasParentFolder;
         var Bottom = EndsHere ? Center : this.ActualHeight;
         var EndX = this.ActualWidth;
+        var TailVirtualized = false;
         if (EndsHere && this.IsExpanded && this.ChildCount > 0)
         {
             var Branch = this.LastVisibleBranch(Container);
-            if (Branch.Header is { ActualHeight: > 0 } Header)
+            TailVirtualized = Branch.TailVirtualized;
+            if (TailVirtualized) Bottom = this.ActualHeight;
+            else if (Branch.Header is { ActualHeight: > 0 } Header)
                 Bottom = Math.Clamp(Header.TranslatePoint(new Point(0, Header.ActualHeight / 2), this).Y, Center, this.ActualHeight);
             EndX = Math.Max(X, Branch.ChildX);
         }
@@ -184,7 +196,7 @@ public sealed class TreeBranchLines : FrameworkElement
                 Context.DrawLine(GuidePen, new Point(X, Center), new Point(this.ActualWidth, Center));
             // Close retained ancestor guides into the next indentation column, so
             // the final descendant connects to the guides instead of leaving dangling ends.
-            if (EndsHere && Bottom > Center)
+            if (EndsHere && !TailVirtualized && Bottom > Center)
                 Context.DrawLine(GuidePen, new Point(X, Bottom), new Point(EndX, Bottom));
         }
         if (this.IsExpanded && this.ChildCount > 0)

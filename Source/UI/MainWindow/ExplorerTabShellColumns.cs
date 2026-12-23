@@ -9,7 +9,7 @@ namespace CDir.UI;
 
 public partial class ExplorerTab
 {
-    private static readonly string[] BasicColumnKeys = [nameof(FileEntry.Name), nameof(FileEntry.Modified), nameof(FileEntry.TypeName), nameof(FileEntry.Size), nameof(FileEntry.FullPath)];
+    private static readonly string[] BasicColumnKeys = [RowNumberColumnKey, nameof(FileEntry.Name), nameof(FileEntry.Modified), nameof(FileEntry.TypeName), nameof(FileEntry.Size), nameof(FileEntry.FullPath)];
     private static readonly HashSet<string> BasicColumnKeySet = new(BasicColumnKeys, StringComparer.Ordinal);
     private static readonly Lazy<IReadOnlyList<ShellDetailColumns.Column>> RecycleColumns = new(() => ShellDetailColumns.ReadCatalog(AppMain.SmokeRoot ?? AppContext.BaseDirectory, true));
     private static readonly Lazy<IReadOnlyList<ShellDetailColumns.Column>> WindowsColumns = new(() =>

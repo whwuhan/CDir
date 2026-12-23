@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using CDir.Localization;
 using CDir.UI.Dialogs;
 using CDir.Services;
@@ -86,8 +87,8 @@ public partial class MainWindow : Window
         // source window, and workspace I/O can wait until the drop is settled.
         var Workspace = DragSource is null ? this.InitializeWorkspace(LayoutSettingsFile, RestoreWorkspace, InitialWorkspace) : null;
         var InitialState = Workspace?.Tabs[Math.Clamp(Workspace.ActiveTab, 0, Workspace.Tabs.Count - 1)];
-        var Initial = DragSource is null ? new ExplorerTab(this, LayoutSettingsFile, InitialPath: InitialState?.Settings.LastPath,
-            InitialSettings: InitialState?.Settings, RunStartupChecks: LayoutSettingsFile is null) : null;
+        var Initial = DragSource is null ? new ExplorerTab(this, LayoutSettingsFile,
+            RunStartupChecks: LayoutSettingsFile is null, InitialWorkspace: InitialState) : null;
         if (InitialState is not null && Initial is not null)
         {
             Initial.SetTabAlias(InitialState.Alias ?? "");
@@ -198,7 +199,12 @@ public partial class MainWindow : Window
         if (Activate) this.SelectTab(Page);
     }
 
-    private void TabPropertyChanged(object? Sender, PropertyChangedEventArgs E) => this.PersistWorkspaceNow();
+    private void TabPropertyChanged(object? Sender, PropertyChangedEventArgs E)
+    {
+        if (E.PropertyName == nameof(ExplorerTab.IsTabSelected) || Sender is ExplorerTab { HasDeferredWorkspace: true })
+            this.QueueWorkspaceSave();
+        else this.PersistWorkspaceNow();
+    }
 
     internal ExplorerTab AddTab(string? InitialPath = null)
     {
@@ -210,7 +216,8 @@ public partial class MainWindow : Window
 
     internal void SelectTab(ExplorerTab Page)
     {
-        if (!this.Tabs.Contains(Page)) return;
+        if (!this.Tabs.Contains(Page) || ReferenceEquals(Page, this.PendingNativeTab)) return;
+        this.NoteTabPreloadActivity();
         this.ActiveTab?.DismissSearchTips();
         this.ActivatePane(this.PaneFor(Page));
         this.ActiveTab = Page;
@@ -219,34 +226,46 @@ public partial class MainWindow : Window
         foreach (var Tab in this.PaneTabs(this.ActivePane)) Tab.SetTabSelected(ReferenceEquals(Tab, Page));
         // A new window/pane has no previous content to retain. Its address bar,
         // menus and navigation must accept input while the first read is pending.
-        if (!Page.HasDeferredWorkspace && Page.IsInitialContentReady || this.PresentedTab is null) this.PresentTab(Page);
+        if (Page.CanPresentTabContent || this.PresentedTab is null) this.PresentTab(Page);
         else
         {
             Page.Visibility = Visibility.Visible;
             if (this.PresentedTab is { } Previous) Previous.IsHitTestVisible = false;
             Page.StartDeferredWorkspaceLoad();
         }
-        var HeaderControl = this.SeparatePinnedTabs && Page.IsTabPinned ? this.PinnedTabHeaders : this.TabHeaders;
-        // The first header is already at the start of its strip. Let WPF lay it out with the first frame.
-        if (this.IsLoaded && !this.TabWindowDragActive)
+        if (!this.TabWindowDragActive)
         {
-            HeaderControl.UpdateLayout();
-            (HeaderControl.ItemContainerGenerator.ContainerFromItem(this.Headers.Single(Header => ReferenceEquals(Header.Page, Page))) as FrameworkElement)?.BringIntoView();
-            if (ReferenceEquals(Page, this.PaneTabs(this.ActivePane).Last()) && !(this.SeparatePinnedTabs && Page.IsTabPinned))
-            {
-                this.TabScroll.UpdateLayout();
-                this.NewTabButton.BringIntoView();
-            }
+            this.QueueSelectedTabReveal();
+            Page.RestoreTabFocus();
         }
-        if (!this.TabWindowDragActive) Page.RestoreTabFocus();
-        this.PersistWorkspaceNow();
+        this.QueueWorkspaceSave();
+    }
+
+    private bool SelectedTabRevealQueued;
+
+    private void QueueSelectedTabReveal()
+    {
+        if (!this.IsLoaded || this.SelectedTabRevealQueued) return;
+        this.SelectedTabRevealQueued = true;
+        this.Dispatcher.BeginInvoke(() =>
+        {
+            this.SelectedTabRevealQueued = false;
+            if (this.WorkspaceClosed || this.TabWindowDragActive || this.ActiveTab is not { } Page) return;
+            var Pinned = this.SeparatePinnedTabs && Page.IsTabPinned;
+            var HeaderControl = Pinned ? this.PinnedTabHeaders : this.TabHeaders;
+            if (this.Headers.FirstOrDefault(Header => ReferenceEquals(Header.Page, Page)) is { } Header)
+                (HeaderControl.ItemContainerGenerator.ContainerFromItem(Header) as FrameworkElement)?.BringIntoView();
+            if (!Pinned && ReferenceEquals(Page, this.PaneTabs(this.ActivePane).LastOrDefault()))
+                this.NewTabButton.BringIntoView();
+        }, DispatcherPriority.Loaded);
     }
 
     internal void TabReady(ExplorerTab Page)
     {
-        if (!this.Tabs.Contains(Page) || Page.HasDeferredWorkspace) return;
+        if (!this.Tabs.Contains(Page) || Page.HasDeferredWorkspace && !Page.CanPresentTabContent
+            || ReferenceEquals(Page, this.PendingNativeTab)) return;
         if (ReferenceEquals(this.PaneFor(Page).Selected, Page)) this.PresentTab(Page);
-        else Page.Visibility = Visibility.Collapsed;
+        else if (!Page.HasDeferredWorkspace) Page.Visibility = Visibility.Collapsed;
     }
 
     private void PresentTab(ExplorerTab Page)
@@ -254,9 +273,10 @@ public partial class MainWindow : Window
         var Pane = this.PaneFor(Page);
         Page.SetTabSelected(true);
         Page.Visibility = Visibility.Visible;
-        Page.Opacity = Page.HasDeferredWorkspace ? 0 : 1;
-        Page.IsHitTestVisible = !Page.HasDeferredWorkspace;
-        foreach (var Other in this.PaneTabs(Pane).Where(Other => !ReferenceEquals(Other, Page)))
+        var Interactive = !Page.HasDeferredWorkspace || Page.CanPresentTabContent;
+        Page.Opacity = Interactive || this.TabWindowDragActive ? 1 : 0;
+        Page.IsHitTestVisible = Interactive;
+        foreach (var Other in this.PaneTabs(Pane).Where(Other => !ReferenceEquals(Other, Page) && !ReferenceEquals(Other, this.PendingNativeTab)))
         {
             // A tab already restoring still needs layout to apply its saved scroll offsets.
             if (Other.IsDeferredWorkspaceUnopened || Other.IsInitialContentReady && !Other.HasDeferredWorkspace)
@@ -292,18 +312,19 @@ public partial class MainWindow : Window
         Pane.TabPages.Children.Remove(Page);
         this.Tabs.Remove(Page);
         this.Headers.Remove(this.Headers.Single(Header => ReferenceEquals(Header.Page, Page)));
-        if (ReferenceEquals(Page, Pane.Presented)) Pane.Presented = null;
+        var WasPresented = ReferenceEquals(Page, Pane.Presented);
+        if (WasPresented) Pane.Presented = null;
         if (WasSelected)
         {
             var Remaining = this.PaneTabs(Pane);
             Pane.Selected = Remaining.Length == 0 ? null : Remaining[Math.Min(Index, Remaining.Length - 1)];
-            if (Pane.Selected is { } Next) this.PresentTab(Next);
         }
+        if ((WasSelected || WasPresented) && Pane.Selected is { } Next) this.PresentTab(Next);
         if (!KeepEmptyPane && this.PaneTabs(Pane).Length == 0) this.RemoveEmptyPane(Pane);
         if (WasActive)
         {
             this.ActiveTab = this.ActivePane.Selected;
-            if (!this.ClosingTabBatch && this.ActiveTab is { } Next) this.SelectTab(Next);
+            if (!this.ClosingTabBatch && this.ActiveTab is { } Active) this.SelectTab(Active);
         }
         if (!this.ClosingTabBatch) this.RefreshTabHeaders();
         this.PersistWorkspaceNow();
@@ -439,6 +460,7 @@ public partial class MainWindow : Window
     {
         if (this.ActiveTab is null) return;
         var Key = E.Key == System.Windows.Input.Key.System ? E.SystemKey : E.Key;
+        if (Key == System.Windows.Input.Key.Escape && (this.ActiveTabDrag is not null || this.TabWindowDragActive)) return;
         if (Key is Key.D0 or Key.NumPad0 && E.KeyboardDevice.Modifiers == ModifierKeys.Control
             && this.ActiveTab.TryResetTerminalFont(E.OriginalSource as DependencyObject))
         {

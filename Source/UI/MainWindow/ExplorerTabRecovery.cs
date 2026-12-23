@@ -12,18 +12,62 @@ public partial class ExplorerTab
 {
     private WorkspaceTabState? DeferredWorkspace;
     private readonly TaskCompletionSource? DeferredWorkspaceReady;
+    private bool DeferredLoadQueued;
+    private bool DeferredFileViewReady;
+    private Func<Task>? DeferredSidebarLoad;
+    private sealed record PreloadedDirectory(string Path, bool ShowHidden, IReadOnlyList<FileEntry> Entries);
     internal bool HasDeferredWorkspace => this.DeferredWorkspace is not null;
     internal bool IsDeferredWorkspaceUnopened => this.HasDeferredWorkspace && !this.PageLoaded;
     internal bool CanCaptureWorkspaceTab => this.HasDeferredWorkspace || this.IsInitialLayoutReady;
+    internal bool CanPresentTabContent => this.IsInitialContentReady && (!this.HasDeferredWorkspace || this.DeferredFileViewReady);
+    internal bool CanIdlePreload => this.IsDeferredWorkspaceUnopened && !this.DeferredLoadQueued && !this.IsTabSelected
+        && this.DeferredWorkspace is { } State && string.IsNullOrEmpty(State.Search) && !State.TerminalVisible
+        && (State.SelectedPaths?.Count ?? 0) <= 16 && !this.Settings.AutoFitColumnsOnNavigation
+        && this.InitialPath is { Length: >= 3 } Path && Path[1] == ':' && Path[2] is '\\' or '/';
+
+    internal async Task PreloadDeferredWorkspaceAsync(CancellationToken Cancellation)
+    {
+        if (!this.CanIdlePreload || this.InitialPath is not { } Path || this.DeferredWorkspace is not { } State) return;
+        if (AppMain.SmokeTest && !AppMain.IsInsideSmokeScope(Path)) return;
+        var ShowHidden = this.Settings.ShowHidden;
+        var Listed = await Task.Run(() =>
+        {
+            var FullPath = this.Files.NormalizePath(Path);
+            if (new DriveInfo(System.IO.Path.GetPathRoot(FullPath)!).DriveType != DriveType.Fixed) return null;
+            var Entries = this.Files.TryReadTabPreload(FullPath, ShowHidden, Limit: 1024, Cancellation);
+            return Entries is null ? null : new PreloadedDirectory(FullPath, ShowHidden, Entries);
+        }, Cancellation);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        Cancellation.ThrowIfCancellationRequested();
+        if (Listed is null || this.WindowClosed || !this.CanIdlePreload || this.Settings.ShowHidden != ShowHidden) return;
+        // Hidden content participates in layout without painting or accepting input.
+        this.Visibility = Visibility.Hidden;
+        await this.LoadDeferredWorkspaceAsync(State, Listed);
+    }
 
     internal async void StartDeferredWorkspaceLoad()
     {
-        if (this.DeferredWorkspace is not { } State || this.PageLoaded || !this.IsLoaded
+        if (!this.HasDeferredWorkspace || this.PageLoaded && this.DeferredSidebarLoad is null || this.DeferredLoadQueued) return;
+        this.DeferredLoadQueued = true;
+        // Paint the selected header and process input before starting the cold load.
+        await Dispatcher.Yield(DispatcherPriority.Background);
+        this.DeferredLoadQueued = false;
+        if (this.DeferredWorkspace is not { } State || this.PageLoaded && this.DeferredSidebarLoad is null || !this.IsLoaded
             || !this.IsTabSelected || this.Visibility != Visibility.Visible || this.WindowClosed) return;
+        await this.LoadDeferredWorkspaceAsync(State);
+    }
+
+    private async Task LoadDeferredWorkspaceAsync(WorkspaceTabState State, PreloadedDirectory? Preloaded = null)
+    {
+        var Sidebar = this.DeferredSidebarLoad;
+        this.DeferredSidebarLoad = null;
         try
         {
-            await this.LoadInitialPageAsync();
-            if (!this.WindowClosed) await this.RestoreWorkspaceTabAsync(State);
+            if (Sidebar is null) await this.LoadInitialPageAsync(State, Preloaded);
+            else await Sidebar();
+            if (this.DeferredSidebarLoad is not null) return;
+            if (State.TerminalVisible && this.CanApplyInitialWorkspaceState() && this.TerminalPanel.Visibility != Visibility.Visible)
+                await this.ToggleTerminalAsync(RestoreFocus: false);
         }
         catch (Exception Error) when (Error is IOException or UnauthorizedAccessException or InvalidOperationException or TimeoutException)
         {
@@ -31,14 +75,17 @@ public partial class ExplorerTab
         }
         finally
         {
-            this.DeferredWorkspace = null;
-            if (!this.WindowClosed)
+            if (this.DeferredSidebarLoad is null)
             {
-                this.HostWindow.TabReady(this);
-                this.RestoreTabFocus();
-                this.HostWindow.PersistWorkspaceNow();
+                this.DeferredWorkspace = null;
+                if (!this.WindowClosed)
+                {
+                    this.HostWindow.TabReady(this);
+                    if (!this.StartupInteraction) this.RestoreTabFocus();
+                    this.HostWindow.QueueWorkspaceSave();
+                }
+                this.DeferredWorkspaceReady!.TrySetResult();
             }
-            this.DeferredWorkspaceReady!.TrySetResult();
         }
     }
 
@@ -54,15 +101,16 @@ public partial class ExplorerTab
     internal WorkspaceTabState CaptureWorkspaceTab(MainWindow? SettingsWindow = null)
     {
         var Settings = this.CaptureSaveSettings(SettingsWindow);
-        if (this.DeferredWorkspace is { } Saved)
+        if (this.DeferredWorkspace is { } Saved && (!this.DeferredFileViewReady || this.DeferredSidebarLoad is not null))
             return Saved.WithCurrentHeader(Settings, this.TabAlias, this.IsTabPinned);
         Settings.LastPath = this.CurrentPath;
         // CaptureSaveSettings already snapshots the sidebar tree, categories,
         // column order and section expansion. Do not walk the loaded tree twice.
         var ColumnWidths = new Dictionary<string, double>(StringComparer.Ordinal);
         foreach (var Column in this.FileGrid.Columns)
-            if (Column.Visibility == Visibility.Visible && double.IsFinite(Column.ActualWidth) && Column.ActualWidth >= 24)
-                ColumnWidths[Column.SortMemberPath] = Column.ActualWidth;
+            if (Column.Visibility == Visibility.Visible && (Column != this.RowNumberColumn || Column.Width.IsAbsolute)
+                && double.IsFinite(Column.ActualWidth) && Column.ActualWidth >= 24)
+                ColumnWidths[ColumnWidthKey(Column)] = Column.ActualWidth;
         return new WorkspaceTabState
         {
             Settings = Settings, Alias = this.TabAlias, IsPinned = this.IsTabPinned, Search = this.SearchBox.Text,
@@ -73,7 +121,8 @@ public partial class ExplorerTab
             SelectedPaths = this.SelectedEntries().Select(Entry => Entry.FullPath).ToList(),
             HorizontalScrollOffset = FindVisualChild<ScrollViewer>(this.ActiveFileControl)?.HorizontalOffset ?? 0,
             ScrollOffset = FindVisualChild<ScrollViewer>(this.ActiveFileControl)?.VerticalOffset ?? 0,
-            TerminalVisible = this.TerminalPanel.Visibility == Visibility.Visible,
+            TerminalVisible = this.TerminalPanel.Visibility == Visibility.Visible
+                || this.DeferredWorkspace is { TerminalVisible: true } && this.CanApplyInitialWorkspaceState(),
             TerminalHeight = this.TerminalPanel.Visibility == Visibility.Visible ? this.TerminalRow.ActualHeight : this.SavedTerminalHeight
         };
     }
@@ -81,8 +130,18 @@ public partial class ExplorerTab
     internal async Task<bool> RestoreWorkspaceTabAsync(WorkspaceTabState State, bool PreserveColumnWidths = false)
     {
         await this.InitialLayoutReady.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        if (!await this.RestoreInitialFileViewAsync(State, PreserveColumnWidths)) return false;
+        if (State.TerminalVisible) await this.ToggleTerminalAsync(RestoreFocus: false);
+        return !this.WindowClosed && this.NavigationVersion == this.InitialNavigationVersion;
+    }
+
+    private bool CanApplyInitialWorkspaceState() =>
+        !this.WindowClosed && !this.StartupInteraction && this.NavigationVersion == this.InitialNavigationVersion;
+
+    private async Task<bool> RestoreInitialFileViewAsync(WorkspaceTabState State, bool PreserveColumnWidths = false)
+    {
         // Early interaction may already have navigated away from the saved view.
-        if (this.WindowClosed || this.StartupInteraction || this.NavigationVersion != this.InitialNavigationVersion) return false;
+        if (!this.CanApplyInitialWorkspaceState()) return false;
         if (State.History is { Count: > 0 } History && State.HistoryTreeKeys?.Count == History.Count
             && State.HistoryIndex >= 0 && State.HistoryIndex < History.Count
             && string.Equals(History[State.HistoryIndex], this.CurrentPath, StringComparison.OrdinalIgnoreCase))
@@ -93,9 +152,9 @@ public partial class ExplorerTab
             this.UpdateActions();
         }
         if (!string.IsNullOrEmpty(State.Search)) { this.SearchBox.Text = State.Search; await this.SearchTask; }
-        if (this.WindowClosed || this.StartupInteraction || this.NavigationVersion != this.InitialNavigationVersion) return false;
+        if (!this.CanApplyInitialWorkspaceState()) return false;
         foreach (var Column in this.FileGrid.Columns)
-            if (State.ColumnWidths?.TryGetValue(Column.SortMemberPath, out var Width) == true && double.IsFinite(Width) && Width >= 24 && Width <= 10000)
+            if (State.ColumnWidths?.TryGetValue(ColumnWidthKey(Column), out var Width) == true && double.IsFinite(Width) && Width >= 24 && Width <= 10000)
             {
                 if (Width < Column.MinWidth) Column.MinWidth = 0;
                 Column.Width = new DataGridLength(Width);
@@ -103,23 +162,19 @@ public partial class ExplorerTab
         // An enabled automatic fit takes precedence over saved widths when reopening a folder.
         if (!PreserveColumnWidths && this.Settings.AutoFitColumnsOnNavigation && !this.IsVirtualLocation)
             await this.FitVisibleColumnsAsync(this.InitialNavigationVersion);
-        if (this.WindowClosed || this.StartupInteraction || this.NavigationVersion != this.InitialNavigationVersion) return false;
-        this.FileGroupProperty = State.Group is { } Group && this.IsColumnKey(Group) ? Group : "";
-        this.FileGroupDescending = State.GroupDescending;
-        this.AppliedFileView = null; this.ApplyFileView();
-        if (ColumnKeys.Contains(State.Sort)) this.SortProperty = State.Sort;
-        this.SortDirection = State.Descending ? ListSortDirection.Descending : ListSortDirection.Ascending;
-        this.ApplySort();
-        this.UpdateComputerSorting();
-        foreach (var Path in State.SelectedPaths ?? []) this.SelectPath(Path, Append: true);
-        await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
-        if (this.WindowClosed || this.StartupInteraction || this.NavigationVersion != this.InitialNavigationVersion) return false;
+        if (!this.CanApplyInitialWorkspaceState()) return false;
+        this.RestoreFileSelection(State.SelectedPaths ?? [], Reveal: true);
+        await Dispatcher.InvokeAsync(() => { }, this.HasDeferredWorkspace ? DispatcherPriority.Loaded : DispatcherPriority.ContextIdle);
+        if (!this.CanApplyInitialWorkspaceState()) return false;
         if (double.IsFinite(State.ScrollOffset) && State.ScrollOffset >= 0)
             FindVisualChild<ScrollViewer>(this.ActiveFileControl)?.ScrollToVerticalOffset(State.ScrollOffset);
         if (double.IsFinite(State.HorizontalScrollOffset) && State.HorizontalScrollOffset >= 0)
             FindVisualChild<ScrollViewer>(this.ActiveFileControl)?.ScrollToHorizontalOffset(State.HorizontalScrollOffset);
         this.SavedTerminalHeight = double.IsFinite(State.TerminalHeight) ? Math.Clamp(State.TerminalHeight, 96, 2000) : 240;
-        if (State.TerminalVisible) await this.ToggleTerminalAsync(RestoreFocus: false);
-        return !this.WindowClosed && this.NavigationVersion == this.InitialNavigationVersion;
+        return true;
     }
+
+    // Use a new key so workspaces saved with the old sort gutter use content sizing on their next open.
+    private static string ColumnWidthKey(DataGridColumn Column) =>
+        Column.SortMemberPath == RowNumberColumnKey ? ColumnResourceKey(RowNumberColumnKey) : Column.SortMemberPath;
 }

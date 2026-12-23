@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Threading;
 using System.Runtime.CompilerServices;
 
 namespace CDir.Controls;
@@ -62,6 +63,7 @@ public static class SidebarPathColumns
         private GridLength? OriginalNameWidth;
         private GridLength OriginalPathWidth;
         private bool Listening;
+        private bool ApplyQueued;
         private ScrollViewer? Viewport;
         private ColumnGroup? Group;
         private (string Text, Typeface Font, double Size, FlowDirection Direction, double Dpi, Thickness Margin)? MeasuredName;
@@ -88,10 +90,23 @@ public static class SidebarPathColumns
                 this.OriginalPathWidth = this.Row.ColumnDefinitions[Index + 1].Width;
             }
             if (!this.Listening) { this.Row.LayoutUpdated += this.LayoutUpdated; this.Listening = true; }
-            this.Apply();
+            this.QueueApply();
         }
 
-        private void LayoutUpdated(object? Sender, EventArgs E) => this.Apply();
+        private void LayoutUpdated(object? Sender, EventArgs E) => this.QueueApply();
+
+        private void QueueApply()
+        {
+            if (this.ApplyQueued) return;
+            this.ApplyQueued = true;
+            // Update column widths after virtualization finishes changing the
+            // set of realized rows, without restarting the current render pass.
+            this.Row.Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+            {
+                this.ApplyQueued = false;
+                if (this.Listening) this.Apply();
+            });
+        }
 
         private void Apply()
         {

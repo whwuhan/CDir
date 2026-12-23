@@ -4,6 +4,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using CDir.Controls;
 using CDir.Models;
 
@@ -15,6 +16,19 @@ public partial class ExplorerTab
     private sealed record StickyRowLayout(double HeaderX, Thickness Padding, double ArrowX, double[] Columns,
         double HeaderEnd, double ChildColumn, double TailColumn);
     private readonly Dictionary<FolderNode, StickyRowLayout> StickyRowLayouts = new();
+    private bool StickySidebarUpdateQueued;
+
+    private void QueueStickySidebarUpdate()
+    {
+        if (this.StickySidebarUpdateQueued || this.WindowClosed) return;
+        this.StickySidebarUpdateQueued = true;
+        this.Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+        {
+            this.StickySidebarUpdateQueued = false;
+            this.UpdateStickySidebar();
+            this.UpdateCategoryOverlayScrollBar();
+        });
+    }
 
     private void UpdateStickySidebar()
     {
@@ -82,21 +96,22 @@ public partial class ExplorerTab
         // into this tree, so the main pane path must not choose these ancestors.
         while (Root.Node is { IsExpanded: true } && Owner is not null)
         {
-            var Child = Owner.Items.OfType<FolderNode>().Where(Node => !Node.IsPlaceholder && Node.IsExpanded)
-                .Select(Node => (Node, Item: Owner.ItemContainerGenerator.ContainerFromItem(Node) as TreeViewItem))
-                .FirstOrDefault(Child => Child.Item is { IsVisible: true }
-                    && Child.Item.TranslatePoint(new Point(), this.SidebarScroll).Y < Boundary
-                    && this.SidebarRootBottom(Child.Item) > Boundary + TreeHeaderHeight(Child.Item));
-            if (Child.Item is null) break;
-            Ancestors.Add(Child.Node);
-            if (this.ReadStickyRowLayout(Child.Item, Columns, IsRoot: false) is { } Layout)
+            var Realized = SidebarTreeItemsPanel.For(Owner)?.Children.OfType<TreeViewItem>()
+                ?? Owner.Items.OfType<FolderNode>().Where(Node => Node.IsExpanded)
+                    .Select(Node => Owner.ItemContainerGenerator.ContainerFromItem(Node)).OfType<TreeViewItem>();
+            var Child = Realized.FirstOrDefault(Item => Item.IsVisible && Item.IsExpanded && Item.DataContext is FolderNode { IsPlaceholder: false }
+                    && Item.TranslatePoint(new Point(), this.SidebarScroll).Y < Boundary
+                    && this.SidebarRootBottom(Item) > Boundary + TreeHeaderHeight(Item));
+            if (Child?.DataContext is not FolderNode Node) break;
+            Ancestors.Add(Node);
+            if (this.ReadStickyRowLayout(Child, Columns, IsRoot: false) is { } Layout)
             {
-                this.StickyRowLayouts[Child.Node] = Layout;
+                this.StickyRowLayouts[Node] = Layout;
                 Columns = Layout.Columns;
             }
-            AncestorHeight += TreeHeaderHeight(Child.Item);
+            AncestorHeight += TreeHeaderHeight(Child);
             Boundary = HeaderHeight + RootHeaderHeight + Math.Min(AncestorHeight, AncestorLimit);
-            Owner = Child.Item;
+            Owner = Child;
         }
         if (!this.StickySidebarAncestors.Items.OfType<FolderNode>().SequenceEqual(Ancestors))
             this.StickySidebarAncestors.ItemsSource = Ancestors;
@@ -191,8 +206,15 @@ public partial class ExplorerTab
     private async void StickySidebarRootClick(object Sender, RoutedEventArgs E)
     {
         E.Handled = true;
-        if (this.StickySectionTarget is { } Section && Sender is FrameworkElement { DataContext: FolderNode Node })
-            await this.NavigateFromTreeAsync(Node, this.TreeKeyForSection(Section));
+        if (this.StickySectionTarget is not { } Section || Sender is not FrameworkElement { DataContext: FolderNode Node }) return;
+        // The pinned row is already visible. Selecting its original container
+        // must not pull the shared viewport away from the pinned branch.
+        var WasSuppressed = this.SuppressTreeSelectionScroll;
+        Task Navigation;
+        this.SuppressTreeSelectionScroll = true;
+        try { Navigation = this.NavigateFromTreeAsync(Node, this.TreeKeyForSection(Section)); }
+        finally { this.SuppressTreeSelectionScroll = WasSuppressed; }
+        await Navigation;
     }
 
     private void StickySidebarMouseWheel(object Sender, MouseWheelEventArgs E)

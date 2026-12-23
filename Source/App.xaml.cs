@@ -102,7 +102,10 @@ public partial class AppMain : Application
                         || Current.Settings.FileView != Saved.Settings.FileView
                         || !Current.ColumnWidths.TryGetValue(nameof(Models.FileEntry.Name), out var Width)
                         || Math.Abs(Width - Saved.ColumnWidths[nameof(Models.FileEntry.Name)]) > 1)
-                        throw new InvalidDataException("The child window did not restore the received tab view.");
+                        throw new InvalidDataException($"The child window did not restore the received tab view "
+                            + $"(restored={Window.RestoredIncomingTab}, alias={Current.Alias}, sort={Current.Sort}/{Saved.Sort}, "
+                            + $"group={Current.Group}/{Saved.Group}, filter={Current.Search}/{Saved.Search}, "
+                            + $"view={Current.Settings.FileView}/{Saved.Settings.FileView}, name width={Current.ColumnWidths.GetValueOrDefault(nameof(Models.FileEntry.Name))}).");
                     await Receipt.ConfirmAsync();
                     Shutdown(0);
                     return;

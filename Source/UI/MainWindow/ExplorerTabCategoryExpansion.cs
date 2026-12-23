@@ -91,7 +91,7 @@ public partial class ExplorerTab
     private async void SidebarChildTreeSelectedItemChanged(object Sender, RoutedPropertyChangedEventArgs<object> E)
     {
         E.Handled = true;
-        if (!this.SyncingTree && E.NewValue is FolderNode { IsPlaceholder: false } Node
+        if (!this.SyncingTree && !CDir.Controls.SidebarTreeItemsPanel.IsRealizingRows && E.NewValue is FolderNode { IsPlaceholder: false } Node
             && !IsCollapsedAncestorSelection(E.OldValue, Node))
         {
             if (this.CategorySection(Sender as DependencyObject) is not { } Section) return;

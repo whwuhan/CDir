@@ -159,7 +159,11 @@ public partial class ExplorerTab
                 "Cancelling an incoming drag clears its highlight and restores the header positions");
             var PreviewedTabState = A.CaptureWorkspaceTab();
             PreviewedTabState.Alias = IncomingHeader.TabTitle;
-            Check(await Probe.ImportTabAsync(PreviewedTabState, Strip), "The previewed tab can drop into its labelled slot");
+            var PreparedDrop = await Probe.ImportNativeTabAsync(Strip!, PreviewedTabState);
+            Check(PreparedDrop is not null && Probe.ActiveTab == A
+                && Original.VisibleHeaders.All(Item => Item.Page.TabAlias != IncomingHeader.TabTitle),
+                "The prepared receiver leaves its original selection and strip visible until the transfer commits");
+            PreparedDrop!(true);
             await Settle();
             var Inserted = Probe.ActiveTab!;
             var InsertedHeader = Probe.Headers.Single(Header => ReferenceEquals(Header.Page, Inserted));
@@ -169,14 +173,21 @@ public partial class ExplorerTab
                 "The dropped tab has the exact header dimensions shown by the preview");
             Probe.CloseTab(Inserted);
             await Settle();
+            var CanceledDrop = await Probe.ImportNativeTabAsync(Strip!, PreviewedTabState);
+            Check(CanceledDrop is not null, "A receiver can prepare the same insertion slot again");
+            CanceledDrop!(false);
+            await Settle();
+            Check(Probe.Tabs.All(Page => Page.TabAlias != IncomingHeader.TabTitle)
+                && Original.VisibleHeaders.All(Item => Item.Page.TabAlias != IncomingHeader.TabTitle),
+                "A disconnected source never leaves a visible duplicate in the receiver");
             var BodyCenter = A.SplitDropBounds(Original);
             var CenterPoint = Original.TranslatePoint(new Point(BodyCenter.Left + BodyCenter.Width / 2,
                 BodyCenter.Top + BodyCenter.Height / 2), Probe);
             Check(Probe.IncomingTabTargetAt(CenterPoint) is null,
                 "An incoming tab cannot merge or split when dropped in the middle of the pane");
-            Check(Probe.ShowNativeIncomingTabFeedback(CenterPoint, Pinned: false)
+            Check(!Probe.ShowNativeIncomingTabFeedback(CenterPoint, Pinned: false)
                 && !Original.SplitPreview.IsVisible && !Original.NormalTabDropMarker.IsVisible,
-                "The receiving window is revealed across its body without offering a drop in the middle of a pane");
+                "A non-docking point keeps the moving window visible without showing a drop indicator");
             Check(!Probe.ShowNativeIncomingTabFeedback(new Point(-5, -5), Pinned: false),
                 "Moving outside the receiving window restores the dragged window");
             foreach (var Dock in Enum.GetValues<MainWindow.PaneDock>())
@@ -365,6 +376,23 @@ public partial class ExplorerTab
                 $"Reopening restores panes, ratios, per-pane selection, pin state and the active pane (panes={Probe.Panes.Count}, visible={string.Join(',', Probe.Panes.Select(Pane => Pane.Selected!.IsVisible))}, active={Probe.ActiveTab?.TabAlias}, pinned={C.IsTabPinned}, ratio={Probe.CaptureWorkspace()!.Layout!.First!.Ratio:R}, expected={State.Layout!.First!.Ratio:R})");
             Capture("PaneRestored");
             var Source = Probe.ActivePane;
+            var OriginalPaneOrder = Probe.Panes.ToArray();
+            var OriginalTabOrder = Probe.Tabs.ToArray();
+            var Nested = (Grid)A.Parent;
+            var Placement = DetachedTabWindow.ReadBounds(new System.Windows.Interop.WindowInteropHelper(Probe).Handle)!.Value;
+            var Move = new MainWindow.TabWindowMove(C);
+            var Detached = Move.Detach(Placement, DeferPage: true);
+            try
+            {
+                Check(Probe.Panes.Count == 2 && !Probe.Panes.Contains(Source) && C.Parent is null && Detached.IsVisible,
+                    "Tearing out the last tab collapses its split before mounting the page in the dragged window");
+            }
+            finally { Move.Finish(Commit: false); }
+            Check(Probe.Panes.SequenceEqual(OriginalPaneOrder) && Probe.Tabs.SequenceEqual(OriginalTabOrder)
+                && Probe.ActivePane == Source && Source.Selected == C && C.IsTabPinned && !Detached.IsVisible
+                && ReferenceEquals(A.Parent, Nested) && Probe.CaptureWorkspace()!.Layout!.First!.Ratio == State.Layout!.First!.Ratio,
+                "Cancelling the tear-out restores the pane tree, splitter ratio, active tab and pin state");
+            await Settle();
             Probe.SelectTab(A); Target = Probe.ActivePane;
             Drag = Begin(C);
             Check(Probe.CompleteTabDrop(Drag, false, new Point(Target.NormalTabRow.ActualWidth - 4, 8)), "A tab can move onto another pane's tab strip");

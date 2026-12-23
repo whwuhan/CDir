@@ -185,8 +185,15 @@ public partial class ExplorerTab
         var FavoriteViewer = (ScrollViewer)this.FavoritesSection.Template.FindName("CategoryScroll", this.FavoritesSection);
         var PreviousTreeHorizontal = TreeViewer.HorizontalOffset;
         var PreviousFavoriteHorizontal = FavoriteViewer.HorizontalOffset;
+        var PreviousSidebarVertical = this.SidebarScroll.VerticalOffset;
         var Nodes = new[] { new FolderNode("Longest drive name (Q:)", @"Q:\", true), new FolderNode("R:", @"R:\", true), new FolderNode("Unavailable drive", @"T:\", true) };
-        foreach (var Node in Nodes) { Node.IsLoaded = true; Node.Children.Clear(); this.Roots.Add(Node); }
+        for (var Index = 0; Index < Nodes.Length; Index++)
+        {
+            var Node = Nodes[Index];
+            Node.IsLoaded = true;
+            Node.Children.Clear();
+            this.Roots.Insert(Index, Node);
+        }
         void Check(bool Condition, string Name)
         {
             if (!Condition) throw new InvalidOperationException("Sidebar drive usage check failed: " + Name);
@@ -204,7 +211,8 @@ public partial class ExplorerTab
         }
         T Element<T>(FolderNode Node, string Name) where T : FrameworkElement
         {
-            var Container = (TreeViewItem)this.FolderTree.ItemContainerGenerator.ContainerFromItem(Node);
+            var Container = this.RevealSidebarTreeContainer(this.FolderTree, Node)
+                ?? throw new InvalidOperationException("Drive row could not be realized: " + Node.Name);
             var Header = (DependencyObject)Container.Template.FindName("HeaderHost", Container);
             return Children<T>(Header).Single(Item => Item.Name == Name);
         }
@@ -227,12 +235,21 @@ public partial class ExplorerTab
             await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
             this.UpdateLayout();
         }
+        async Task RevealDriveRows()
+        {
+            this.UpdateLayout();
+            var Top = this.DirectoryTreeSection.TranslatePoint(new Point(), this.SidebarScroll).Y;
+            this.SidebarScroll.ScrollToVerticalOffset(this.SidebarScroll.VerticalOffset + Top);
+            await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
+            this.UpdateLayout();
+        }
         try
         {
             // Navigation now preserves deliberate horizontal scrolling. Alignment
             // checks compare two independent sections at their explicit left edge.
             TreeViewer.ScrollToLeftEnd();
             FavoriteViewer.ScrollToLeftEnd();
+            await RevealDriveRows();
             Check(new AppSettings().ShowSidebarDriveUsage == DefaultSettings.Current.ShowSidebarDriveUsage
                 && System.Text.Json.JsonSerializer.Deserialize<AppSettings>("{}")!.ShowSidebarDriveUsage == DefaultSettings.Current.ShowSidebarDriveUsage,
                 "Fresh and older settings use the bundled drive usage preference");
@@ -365,9 +382,7 @@ public partial class ExplorerTab
                 // Reapply the single-digit fixture after that refresh has finished.
                 await this.SidebarDriveUsageTask;
                 Nodes[0].UpdateDriveUsage(new(@"Q:", 55 * GB, 1000 * GB));
-                this.UpdateLayout();
-                await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
-                this.UpdateLayout();
+                await RevealDriveRows();
                 var Capacity = Element<TextBlock>(Nodes[0], "SidebarDriveCapacity");
                 var Meter = Element<ProgressBar>(Nodes[0], "SidebarDriveMeter");
                 var Percentage = Element<TextBlock>(Nodes[0], "SidebarDrivePercentage");
@@ -427,7 +442,7 @@ public partial class ExplorerTab
                 var Summary = Element<Grid>(Nodes[0], "SidebarDriveUsage");
                 var Right = Summary.TranslatePoint(new Point(Summary.ActualWidth, 0), this.FolderTree).X;
                 Check(Summary.IsVisible && Summary.ActualWidth > 0 && Right <= Viewer.ExtentWidth + 2,
-                    "Narrow sidebars retain the full-size usage row with horizontal scrolling available: " + Width);
+                    $"Narrow sidebars retain the full-size usage row with horizontal scrolling available: {Width} (right={Right}, extent={Viewer.ExtentWidth})");
                 var CapacityLeft = Element<TextBlock>(Nodes[0], "SidebarDriveCapacity").TranslatePoint(new Point(), this.FolderTree).X;
                 var MeterLeft = Element<ProgressBar>(Nodes[0], "SidebarDriveMeter").TranslatePoint(new Point(), this.FolderTree).X;
                 FixedCapacityLeft ??= CapacityLeft;
@@ -481,6 +496,7 @@ public partial class ExplorerTab
             this.ChangeShowBookmarkPaths(PreviousPaths);
             this.ChangeShowSidebarDriveUsage(PreviousUsage);
             this.ChangeLanguage(PreviousLanguage, Persist: false);
+            this.SidebarScroll.ScrollToVerticalOffset(PreviousSidebarVertical);
         }
     }
 }

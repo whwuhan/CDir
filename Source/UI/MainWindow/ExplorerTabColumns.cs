@@ -1,7 +1,9 @@
+using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Threading;
 using CDir.Localization;
 using CDir.Models;
 
@@ -9,6 +11,34 @@ namespace CDir.UI;
 
 public partial class ExplorerTab
 {
+    private const string RowNumberColumnKey = "RowNumber";
+    private static readonly DependencyPropertyKey RowNumberRevisionPropertyKey =
+        DependencyProperty.RegisterReadOnly(nameof(RowNumberRevision), typeof(int), typeof(ExplorerTab), new PropertyMetadata(0));
+    public static readonly DependencyProperty RowNumberRevisionProperty = RowNumberRevisionPropertyKey.DependencyProperty;
+    public int RowNumberRevision => (int)this.GetValue(RowNumberRevisionProperty);
+    private bool RowNumberRefreshQueued;
+
+    private void InitializeRowNumbers()
+    {
+        ((INotifyCollectionChanged)this.FileGrid.Items).CollectionChanged += (_, _) => this.QueueRowNumberRefresh();
+        this.FileGrid.LoadingRow += (_, _) => this.QueueRowNumberRefresh();
+        this.FileGrid.IsVisibleChanged += (_, _) => this.QueueRowNumberRefresh();
+    }
+
+    private void QueueRowNumberRefresh()
+    {
+        if (this.RowNumberRefreshQueued || !this.FileGrid.IsVisible || this.RowNumberColumn.Visibility != Visibility.Visible) return;
+        this.RowNumberRefreshQueued = true;
+        // Refresh realized cells once after WPF finishes updating the container indexes.
+        _ = this.Dispatcher.InvokeAsync(() =>
+        {
+            this.RowNumberRefreshQueued = false;
+            if (!this.WindowClosed) this.SetValue(RowNumberRevisionPropertyKey, unchecked(this.RowNumberRevision + 1));
+        }, DispatcherPriority.Loaded);
+    }
+
+    private static bool IsBrowsingColumn(string Key) => Key is not (RowNumberColumnKey or nameof(FileEntry.FullPath));
+
     private void ColumnMenuClick(object Sender, RoutedEventArgs E)
     {
         E.Handled = true;
@@ -98,6 +128,7 @@ public partial class ExplorerTab
 
     private static string ColumnResourceKey(string Key) => Key switch
     {
+        RowNumberColumnKey => "RowNumberColumn",
         nameof(FileEntry.Name) => "NameColumn",
         nameof(FileEntry.Modified) => "ModifiedColumn",
         nameof(FileEntry.TypeName) => "TypeColumn",
@@ -134,8 +165,8 @@ public partial class ExplorerTab
         var OrderSource = Order ?? Defaults.ColumnOrder;
         var HiddenSource = Hidden ?? Defaults.HiddenColumns;
         var Known = OrderSource.ToHashSet(StringComparer.Ordinal);
-        var RestoredOrder = new List<string>(ColumnKeys.Length);
-        var RestoredOrderSet = new HashSet<string>(StringComparer.Ordinal);
+        var RestoredOrder = new List<string>(ColumnKeys.Length) { RowNumberColumnKey };
+        var RestoredOrderSet = new HashSet<string>(StringComparer.Ordinal) { RowNumberColumnKey };
         foreach (var Key in OrderSource)
             if (AllSet.Contains(Key) && RestoredOrderSet.Add(Key)) RestoredOrder.Add(Key);
         foreach (var Key in ColumnKeys)
@@ -147,7 +178,7 @@ public partial class ExplorerTab
         foreach (var Key in ColumnKeys)
             if (!Known.Contains(Key) && !BasicColumnKeySet.Contains(Key) && !IsRecycleColumn(Key) && RestoredHiddenSet.Add(Key))
                 RestoredHidden.Add(Key);
-        if (ColumnKeys.Where(Key => Key != nameof(FileEntry.FullPath) && this.ColumnAvailable(Key)).All(RestoredHiddenSet.Contains))
+        if (ColumnKeys.Where(Key => IsBrowsingColumn(Key) && this.ColumnAvailable(Key)).All(RestoredHiddenSet.Contains))
         {
             RestoredHidden.Remove(nameof(FileEntry.Name));
             RestoredHiddenSet.Remove(nameof(FileEntry.Name));
@@ -160,7 +191,8 @@ public partial class ExplorerTab
             : ColumnKeys.Where(Key => BasicColumnKeySet.Contains(Key) || IsRecycleColumn(Key) || !RestoredHiddenSet.Contains(Key)));
         foreach (var Key in EnabledSource)
             if (AllSet.Contains(Key) && RestoredEnabledSet.Add(Key)) RestoredEnabled.Add(Key);
-        if (!RestoredEnabled.Any(Key => Key != nameof(FileEntry.FullPath) && this.ColumnAvailable(Key) && !RestoredHiddenSet.Contains(Key)))
+        if (!Known.Contains(RowNumberColumnKey) && RestoredEnabledSet.Add(RowNumberColumnKey)) RestoredEnabled.Insert(0, RowNumberColumnKey);
+        if (!RestoredEnabled.Any(Key => IsBrowsingColumn(Key) && this.ColumnAvailable(Key) && !RestoredHiddenSet.Contains(Key)))
         {
             if (RestoredEnabledSet.Add(nameof(FileEntry.Name))) RestoredEnabled.Add(nameof(FileEntry.Name));
             RestoredHidden.Remove(nameof(FileEntry.Name));
@@ -234,6 +266,7 @@ public partial class ExplorerTab
             }
             if (Column.Visibility != Desired) Column.Visibility = Desired;
         }
+        this.QueueRowNumberRefresh();
         this.QueueFolderSizes();
         this.QueueShellColumnValues();
     }
@@ -261,7 +294,7 @@ public partial class ExplorerTab
         if (this.FileGroupProperty == Key) { this.FileGroupProperty = ""; this.FileGroupDescending = false; }
         if (this.SortProperty == Key)
         {
-            this.SortProperty = this.FileGrid.Columns.Where(Column => Column.Visibility == Visibility.Visible)
+            this.SortProperty = this.FileGrid.Columns.Where(Column => Column.Visibility == Visibility.Visible && Column.SortMemberPath != RowNumberColumnKey)
                 .OrderBy(Column => Column.DisplayIndex).First().SortMemberPath;
             this.SortDirection = ListSortDirection.Ascending;
         }
@@ -277,7 +310,7 @@ public partial class ExplorerTab
         if (Visible) Hidden.Remove(Key);
         else Hidden.Add(Key);
         var EnabledSet = new HashSet<string>(this.Settings.EnabledColumns ?? [], StringComparer.Ordinal);
-        if (ColumnKeys.Where(Item => Item != nameof(FileEntry.FullPath) && this.ColumnAvailable(Item) && EnabledSet.Contains(Item)).All(Hidden.Contains)) return false;
+        if (ColumnKeys.Where(Item => IsBrowsingColumn(Item) && this.ColumnAvailable(Item) && EnabledSet.Contains(Item)).All(Hidden.Contains)) return false;
         this.Settings.HiddenColumns = ColumnKeys.Where(Hidden.Contains).ToList();
         // A hidden column still orders or groups the view; only removing it from the
         // column menu releases it.
@@ -288,6 +321,7 @@ public partial class ExplorerTab
 
     private void FileGridColumnReordered(object? Sender, DataGridColumnEventArgs E)
     {
+        if (this.RowNumberColumn.DisplayIndex != 0) this.RowNumberColumn.DisplayIndex = 0;
         this.Settings.ColumnOrder = this.FileGrid.Columns.OrderBy(Column => Column.DisplayIndex).Select(Column => Column.SortMemberPath).Where(AllColumnKeySet.Value.Contains).ToList();
         if (!this.SaveSettings()) this.ShowNotice(LanguageService.Text("SettingsSaveError"), true);
     }

@@ -126,7 +126,7 @@ public partial class ExplorerTab
                 }
             }
             this.ChangeFileView(FileViewMode.Details); await Settle();
-            Check(this.FileGrid.Columns.All(Column => Column.CanUserSort), "Ordinary folders retain sortable columns");
+            Check(this.FileGrid.Columns.All(Column => Column.CanUserSort == (Column != this.RowNumberColumn)), "Ordinary folders retain sortable file data columns");
             // Inject drive entries, avoiding any reads of user drive contents.
             var SavedSort = this.SortProperty; var SavedDirection = this.SortDirection;
             this.CurrentPath = ShellLocations.Computer;
@@ -136,9 +136,11 @@ public partial class ExplorerTab
                 new FileEntry { Name = "Z label (C:)", FullPath = @"C:\", IsDirectory = true, IsDrive = true },
                 new FileEntry { Name = "M label (D:)", FullPath = @"D:\", IsDirectory = true, IsDrive = true } });
             await Settle();
-            Check(this.View!.Cast<FileEntry>().Select(Entry => Entry.FullPath).SequenceEqual(new[] { @"C:\", @"D:\", @"Z:\" })
+            var Drives = this.View!.Cast<FileEntry>().Select(Entry => Entry.FullPath).ToArray();
+            Check(Drives.SequenceEqual(new[] { @"C:\", @"D:\", @"Z:\" })
                 && !this.FileGrid.CanUserSortColumns && this.FileGrid.Columns.All(Column => !Column.CanUserSort),
-                "My Computer always sorts by drive letter ascending and disables header sorting");
+                $"My Computer always sorts by drive letter ascending and disables header sorting (order={string.Join(", ", Drives)}, "
+                + $"grid sortable={this.FileGrid.CanUserSortColumns}, sortable columns={this.FileGrid.Columns.Count(Column => Column.CanUserSort)})");
             var NameColumn = this.FileGrid.Columns.Single(Column => Column.SortMemberPath == nameof(FileEntry.Name));
             this.FileGrid.ScrollIntoView(this.FileGrid.Items[0], NameColumn); await Settle();
             var Header = FindVisualChild<DataGridColumnHeader>(this.FileGrid)!;
@@ -164,7 +166,7 @@ public partial class ExplorerTab
             Capture("MyComputer-FixedSort");
             this.SortProperty = SavedSort; this.SortDirection = SavedDirection;
             await this.NavigateAsync(Root);
-            Check(this.FileGrid.CanUserSortColumns && this.FileGrid.Columns.All(Column => Column.CanUserSort),
+            Check(this.FileGrid.CanUserSortColumns && this.FileGrid.Columns.All(Column => Column.CanUserSort == (Column != this.RowNumberColumn)),
                 "Leaving My Computer restores normal header sorting");
             this.Settings.FileView = (FileViewMode)999; this.ApplyFileView();
             Check(this.IsDetailsView, "Invalid persisted view modes safely fall back to Details");

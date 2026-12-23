@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Interop;
+using System.Windows.Threading;
 using CDir.Services;
 
 namespace CDir.UI;
@@ -27,10 +28,7 @@ internal static class DetachedTabWindow
     private const int PreviewCopyDataLimit = 256 * 1024;
     private const int Escape = 0x1B, RightButton = 0x02, MiddleButton = 0x04;
     private const int MouseMove = 0x0200, LeftUp = 0x0202, RightDown = 0x0204, MiddleDown = 0x0207, CaptureChanged = 0x0215;
-    private const int KeyDown = 0x0100, CancelMode = 0x001F, SystemCommand = 0x0112, EnterMoveLoop = 0x0231, Moving = 0x0216;
-    private const int MoveWithMouse = 0xF010 | 0x0002; // SC_MOVE | HTCAPTION
     private delegate bool VisitWindow(IntPtr Handle, IntPtr Data);
-    private delegate IntPtr InputHook(int Code, IntPtr WParam, IntPtr LParam);
 
     [DllImport("user32.dll")]
     private static extern bool SetWindowPos(IntPtr Handle, IntPtr After, int X, int Y, int Width, int Height, uint Flags);
@@ -48,16 +46,6 @@ internal static class DetachedTabWindow
     private static extern uint RegisterWindowMessage(string Name);
     [DllImport("user32.dll", EntryPoint = "PostMessageW")]
     private static extern bool PostMessage(IntPtr Handle, uint Message, IntPtr WParam, IntPtr LParam);
-    [DllImport("user32.dll", EntryPoint = "SendMessageW")]
-    private static extern IntPtr SendMessage(IntPtr Handle, uint Message, IntPtr WParam, IntPtr LParam);
-    [DllImport("user32.dll", EntryPoint = "SetWindowsHookExW")]
-    private static extern IntPtr SetWindowsHookEx(int Kind, InputHook Callback, IntPtr Module, uint Thread);
-    [DllImport("user32.dll")]
-    private static extern bool UnhookWindowsHookEx(IntPtr Hook);
-    [DllImport("user32.dll")]
-    private static extern IntPtr CallNextHookEx(IntPtr Hook, int Code, IntPtr WParam, IntPtr LParam);
-    [DllImport("kernel32.dll")]
-    private static extern uint GetCurrentThreadId();
     [DllImport("dwmapi.dll")]
     private static extern int DwmGetWindowAttribute(IntPtr Handle, uint Attribute, out int Value, uint Size);
     [DllImport("dwmapi.dll")]
@@ -66,6 +54,8 @@ internal static class DetachedTabWindow
     private static extern int DwmGetFrameBounds(IntPtr Handle, uint Attribute, out RECT Bounds, uint Size);
     [DllImport("user32.dll")]
     private static extern bool GetCursorPos(out System.Drawing.Point Point);
+    [DllImport("user32.dll")]
+    private static extern bool ClientToScreen(IntPtr Handle, ref System.Drawing.Point Point);
     [DllImport("user32.dll")]
     private static extern short GetAsyncKeyState(int Key);
     [DllImport("user32.dll")]
@@ -104,6 +94,18 @@ internal static class DetachedTabWindow
 
     internal static void ApplyBounds(IntPtr Handle, TabWindowBounds Bounds) =>
         SetWindowPos(Handle, IntPtr.Zero, Bounds.X, Bounds.Y, Bounds.Width, Bounds.Height, 0x0004 | 0x0010); // No Z-order change or activation.
+
+    private static void MoveTo(IntPtr Handle, int X, int Y) =>
+        SetWindowPos(Handle, IntPtr.Zero, X, Y, 0, 0, 0x0001 | 0x0004 | 0x0010); // No size, Z-order or activation change.
+
+    internal static void RaiseWithoutActivation(IntPtr Handle) =>
+        SetWindowPos(Handle, IntPtr.Zero, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+
+    internal static void SetShowTransitions(IntPtr Handle, bool Enabled)
+    {
+        var Disabled = Enabled ? 0 : 1;
+        DwmSetWindowAttribute(Handle, 3, in Disabled, sizeof(int)); // DWMWA_TRANSITIONS_FORCEDISABLED
+    }
 
     internal static Drop? FindDrop(System.Drawing.Point Point, IntPtr ExcludedWindow = default)
     {
@@ -228,6 +230,9 @@ internal static class DetachedTabWindow
         Func<Func<MoveInput>, Func<Task>, Task<T>> Track)
     {
         var Canceled = false;
+        var Released = false;
+        long LastMotionWake = 0;
+        System.Drawing.Point? ReleasePosition = null;
         var Source = HwndSource.FromHwnd(Handle);
         using var InputAvailable = new SemaphoreSlim(0, 1);
         void Wake()
@@ -236,31 +241,47 @@ internal static class DetachedTabWindow
         }
         IntPtr OnPointerMessage(IntPtr WindowHandle, int Message, IntPtr WParam, IntPtr LParam, ref bool Handled)
         {
-            if (Message is MouseMove or LeftUp or RightDown or MiddleDown or CaptureChanged) Wake();
+            if (Message == LeftUp && !Released)
+            {
+                var Packed = LParam.ToInt64();
+                var Point = new System.Drawing.Point(unchecked((short)Packed), unchecked((short)(Packed >> 16)));
+                ReleasePosition = ClientToScreen(WindowHandle, ref Point) ? Point : ReadCursor();
+                Released = true;
+            }
+            if (Message is RightDown or MiddleDown && !Released) Canceled = true;
+            if (Message == MouseMove)
+            {
+                // High-polling mice can send many samples between paints.
+                var Now = Environment.TickCount64;
+                if (Now - LastMotionWake >= 8) { LastMotionWake = Now; Wake(); }
+            }
+            else if (Message is LeftUp or RightDown or MiddleDown or CaptureChanged) Wake();
             return IntPtr.Zero;
         }
         void CancelOnEscape(object Sender, KeyEventArgs E)
         {
-            if (E.Key != Key.Escape) return;
+            if (E.Key != Key.Escape || Released) return;
             Canceled = true;
             E.Handled = true;
             Wake();
         }
         Source?.AddHook(OnPointerMessage);
-        Window.PreviewKeyDown += CancelOnEscape;
+        var EscapeHandler = new KeyEventHandler(CancelOnEscape);
+        Window.AddHandler(Keyboard.PreviewKeyDownEvent, EscapeHandler, handledEventsToo: true);
         try
         {
             if (IsLeftButtonDown && GetAsyncKeyState(Escape) >= 0)
                 SetCapture(Handle);
             // Sample on mouse input, with a fallback for transient capture loss and stationary edge scrolling.
-            return await Track(() => new MoveInput(ReadCursor(), IsLeftButtonDown, Canceled || IsPointerMoveCanceled),
-                () => InputAvailable.WaitAsync(32));
+            return await Track(() => Released ? new MoveInput(ReleasePosition, false, Canceled)
+                : new MoveInput(ReadCursor(), IsLeftButtonDown, Canceled || IsPointerMoveCanceled),
+                () => InputAvailable.WaitAsync(16));
         }
         finally
         {
             if (Source is { IsDisposed: false }) Source.RemoveHook(OnPointerMessage);
             if (GetCapture() == Handle) ReleaseCapture();
-            Window.PreviewKeyDown -= CancelOnEscape;
+            Window.RemoveHandler(Keyboard.PreviewKeyDownEvent, EscapeHandler);
         }
     }
 
@@ -269,112 +290,68 @@ internal static class DetachedTabWindow
     private static bool IsPointerMoveCanceled =>
         GetAsyncKeyState(Escape) < 0 || GetAsyncKeyState(RightButton) < 0 || GetAsyncKeyState(MiddleButton) < 0;
 
-    internal static Drop? RunNativeMove(MainWindow Window, HwndSource Source, MoveWindowVisibility Visibility,
-        PreviewHeader Header, System.Drawing.Point Start)
-    {
-        var Handle = Source.Handle;
-        if (IsPointerMoveCanceled) return null;
-        if (IsLeftButtonDown && !Window.IsActive) Window.Activate();
-        var Cursor = ReadCursor() ?? Start;
-        // The pointer may have moved while the detached window was being created.
-        if (Cursor != Start && ReadBounds(Handle) is { } Bounds)
-            ApplyBounds(Handle, Bounds with { X = Bounds.X + Cursor.X - Start.X, Y = Bounds.Y + Cursor.Y - Start.Y });
-        using var Move = new NativeMoveSession(Source, Visibility, Header, Cursor, ReadCursor, Point => FindDrop(Point, Handle));
-        if (IsPointerMoveCanceled) return null;
-        if (!IsLeftButtonDown) return Move.GetDrop(ReleasedWithoutHook: true);
-
-        if (GetCapture() == Handle) ReleaseCapture();
-        // The modal move loop can consume mouse-up and Escape before the WPF
-        // window procedure sees them. Watch only this GUI thread while it runs.
-        IntPtr WatchMouse(int Code, IntPtr Message, IntPtr Data)
-        {
-            if (Code == 0)
-            {
-                if (Message.ToInt32() is LeftUp or 0x00A2) // WM_NCLBUTTONUP
-                    Move.Release(Marshal.PtrToStructure<System.Drawing.Point>(Data)); // MOUSEHOOKSTRUCT.pt
-                else if (Message.ToInt32() is RightDown or MiddleDown or 0x00A4 or 0x00A7)
-                {
-                    Move.Cancel();
-                    PostMessage(Handle, CancelMode, IntPtr.Zero, IntPtr.Zero);
-                }
-            }
-            return CallNextHookEx(IntPtr.Zero, Code, Message, Data);
-        }
-        IntPtr WatchKeyboard(int Code, IntPtr Key, IntPtr Flags)
-        {
-            if (Code == 0 && Key.ToInt32() == Escape && (Flags.ToInt64() & 0x80000000L) == 0) Move.Cancel();
-            return CallNextHookEx(IntPtr.Zero, Code, Key, Flags);
-        }
-        InputHook MouseCallback = WatchMouse, KeyboardCallback = WatchKeyboard;
-        var Thread = GetCurrentThreadId();
-        var MouseHook = SetWindowsHookEx(7, MouseCallback, IntPtr.Zero, Thread); // WH_MOUSE
-        var KeyboardHook = SetWindowsHookEx(2, KeyboardCallback, IntPtr.Zero, Thread); // WH_KEYBOARD
-        try
-        {
-            if (IsPointerMoveCanceled) return null;
-            if (!IsLeftButtonDown) return Move.GetDrop(ReleasedWithoutHook: true);
-            var Position = ReadCursor() ?? Cursor;
-            var Packed = (ushort)Position.X | ((int)(ushort)Position.Y << 16);
-            SendMessage(Handle, SystemCommand, new IntPtr(MoveWithMouse), new IntPtr(Packed));
-            // The button can also be released while Windows is entering the loop.
-            return Move.GetDrop(ReleasedWithoutHook: !IsLeftButtonDown);
-        }
-        finally
-        {
-            if (KeyboardHook != IntPtr.Zero) UnhookWindowsHookEx(KeyboardHook);
-            if (MouseHook != IntPtr.Zero) UnhookWindowsHookEx(MouseHook);
-            GC.KeepAlive(KeyboardCallback);
-            GC.KeepAlive(MouseCallback);
-        }
-    }
-
     internal sealed class NativeMoveSession : IDisposable
     {
         private readonly HwndSource Source;
         private readonly MoveWindowVisibility Visibility;
         private readonly IntPtr Handle;
         private readonly PreviewTransfer Transfer;
-        private readonly Func<System.Drawing.Point?> ReadPosition;
         private readonly Func<System.Drawing.Point, Drop?> FindTarget;
+        private readonly DispatcherTimer PreviewTimer;
+        private readonly System.Drawing.Point GrabOffset;
         private System.Drawing.Point LastPosition;
-        private bool Updated;
+        private System.Drawing.Point? LastPreviewPosition;
         private bool Released;
         private bool Canceled;
         private IntPtr PreviewWindow;
         private int PendingDelivery;
-        private bool Entered;
+        internal Drop? PreviewHit { get; private set; }
 
         internal NativeMoveSession(HwndSource Source, MoveWindowVisibility Visibility, PreviewHeader Header, System.Drawing.Point Start,
-            Func<System.Drawing.Point?> ReadPosition, Func<System.Drawing.Point, Drop?> FindTarget)
+            Func<System.Drawing.Point, Drop?> FindTarget)
         {
             this.Source = Source;
             this.Visibility = Visibility;
             this.Handle = Source.Handle;
             this.Transfer = new(Guid.Empty, Header);
             this.LastPosition = Start;
-            this.ReadPosition = ReadPosition;
+            if (ReadBounds(this.Handle) is { } Bounds) this.GrabOffset = new(Start.X - Bounds.X, Start.Y - Bounds.Y);
             this.FindTarget = FindTarget;
+            this.PreviewTimer = new DispatcherTimer(DispatcherPriority.Input, Source.Dispatcher)
+            { Interval = TimeSpan.FromMilliseconds(16) };
+            this.PreviewTimer.Tick += this.UpdateQueuedPreview;
             Source.AddHook(this.ReadMoveMessage);
         }
 
-        internal void Release(System.Drawing.Point? Point)
+        internal bool Update(MoveInput Input)
         {
-            if (this.Released || this.Canceled) return;
-            this.LastPosition = Point ?? this.LastPosition;
+            if (this.Canceled || this.Released) return false;
+            if (Input.Canceled)
+            {
+                this.Canceled = true;
+                this.PreviewTimer.Stop();
+                this.Visibility.SetHidden(true);
+                return false;
+            }
+            if (Input.Position is { } Point && Point != this.LastPosition)
+            {
+                this.LastPosition = Point;
+                MoveTo(this.Handle, Point.X - this.GrabOffset.X, Point.Y - this.GrabOffset.Y);
+            }
+            if (Input.ButtonDown)
+            {
+                // Keep only the latest pointer per frame for target hit testing.
+                if (this.LastPreviewPosition != this.LastPosition && !this.PreviewTimer.IsEnabled) this.PreviewTimer.Start();
+                return true;
+            }
             this.Released = true;
+            this.PreviewTimer.Stop();
+            return false;
         }
 
-        internal void Cancel()
-        {
-            if (this.Released || this.Canceled) return;
-            this.Canceled = true;
-            if (this.Entered) this.Visibility.SetHidden(true);
-        }
-
-        internal Drop? GetDrop(bool ReleasedWithoutHook = false)
+        internal Drop? GetDrop()
         {
             if (this.Source.IsDisposed || this.Canceled) return null;
-            if (ReleasedWithoutHook) this.Release(this.ReadPosition());
             if (!this.Released) return null;
             var Point = this.LastPosition;
             return this.FindTarget(Point) ?? new Drop(IntPtr.Zero, 0, Point.X, Point.Y);
@@ -397,25 +374,18 @@ internal static class DetachedTabWindow
                 }
                 Handled = true;
             }
-            else if (Message is EnterMoveLoop or Moving)
-            {
-                this.Entered = true;
-                if (!this.Released && !this.Canceled && this.ReadPosition() is { } Point)
-                    this.UpdatePreview(Point);
-                // Windows owns the moving rectangle and its application to the HWND.
-            }
-            else if (Message is LeftUp or 0x00A2) this.Release(this.ReadPosition());
-            else if (Message == CancelMode || Message == KeyDown && WParam.ToInt32() == Escape) this.Cancel();
             return IntPtr.Zero;
         }
 
-        private void UpdatePreview(System.Drawing.Point Point)
+        private void UpdateQueuedPreview(object? Sender, EventArgs E)
         {
-            if (this.Updated && this.LastPosition == Point) return;
-            this.Updated = true;
-            this.LastPosition = Point;
+            this.PreviewTimer.Stop();
+            var Point = this.LastPosition;
+            if (this.Released || this.Canceled || this.LastPreviewPosition == Point) return;
+            this.LastPreviewPosition = Point;
             var Hit = this.FindTarget(Point);
             var Target = Hit is { } Peer && IsTabWindow(Peer) ? Peer.Window : IntPtr.Zero;
+            this.PreviewHit = Target != IntPtr.Zero ? Hit : null;
             if (this.PreviewWindow != Target)
             {
                 this.ClearPreview();
@@ -455,6 +425,8 @@ internal static class DetachedTabWindow
 
         public void Dispose()
         {
+            this.PreviewTimer.Stop();
+            this.PreviewTimer.Tick -= this.UpdateQueuedPreview;
             this.ClearPreview();
             if (!this.Source.IsDisposed) this.Source.RemoveHook(this.ReadMoveMessage);
         }

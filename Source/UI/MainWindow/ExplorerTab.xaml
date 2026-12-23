@@ -4,6 +4,7 @@
     <ResourceDictionary.MergedDictionaries>
       <ResourceDictionary Source="/CDir;component/Resource/CategoryFolderIcons.xaml" />
     </ResourceDictionary.MergedDictionaries>
+    <controls:FileRowNumberConverter x:Key="FileRowNumber" />
     <!-- Keep the file view's focus cue on its own border so it moves with the pane. -->
     <Style x:Key="FileViewFocusStyle" TargetType="Control">
       <Setter Property="FocusVisualStyle" Value="{x:Null}" />
@@ -231,7 +232,33 @@
       </Grid>
 
     </HierarchicalDataTemplate>
-    <Style x:Key="SidebarFolderChildren" TargetType="TreeView">
+    <ItemsPanelTemplate x:Key="SidebarTreeItemsPanel"><controls:SidebarTreeItemsPanel /></ItemsPanelTemplate>
+    <Style x:Key="SidebarTree" TargetType="TreeView">
+      <Setter Property="ScrollViewer.CanContentScroll" Value="False" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="TreeView">
+            <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}">
+              <ScrollViewer x:Name="_tv_scrollviewer_" CanContentScroll="False" Focusable="False"
+                            HorizontalScrollBarVisibility="{TemplateBinding ScrollViewer.HorizontalScrollBarVisibility}"
+                            VerticalScrollBarVisibility="{TemplateBinding ScrollViewer.VerticalScrollBarVisibility}">
+                <ItemsPresenter x:Name="TreeItems" />
+              </ScrollViewer>
+            </Border>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+      <Style.Triggers>
+        <DataTrigger Binding="{Binding UseVirtualization, RelativeSource={RelativeSource Self}}" Value="True">
+          <Setter Property="ItemsPanel" Value="{StaticResource SidebarTreeItemsPanel}" />
+          <Setter Property="VirtualizingPanel.IsVirtualizing" Value="True" />
+          <Setter Property="VirtualizingPanel.ScrollUnit" Value="Pixel" />
+          <Setter Property="VirtualizingPanel.VirtualizationMode" Value="Recycling" />
+        </DataTrigger>
+      </Style.Triggers>
+    </Style>
+    <Style x:Key="SidebarFolderChildren" TargetType="TreeView" BasedOn="{StaticResource SidebarTree}">
       <Setter Property="FocusVisualStyle" Value="{x:Null}" />
       <Setter Property="Tag" Value="SidebarFolderChildren" />
       <Setter Property="ItemsSource" Value="{Binding Node.Children}" />
@@ -295,7 +322,16 @@
       <EventSetter Event="Expanded" Handler="TreeItemExpanded" />
       <EventSetter Event="Selected" Handler="TreeItemSelected" />
       <EventSetter Event="RequestBringIntoView" Handler="SidebarHeaderRequestBringIntoView" />
-      <Style.Triggers><Trigger Property="IsSelected" Value="True"><Setter Property="Background" Value="{StaticResource TreeSelected}" /><Setter Property="Foreground" Value="{StaticResource HighlightText}" /></Trigger></Style.Triggers>
+      <Style.Triggers>
+        <Trigger Property="IsSelected" Value="True"><Setter Property="Background" Value="{StaticResource TreeSelected}" /><Setter Property="Foreground" Value="{StaticResource HighlightText}" /></Trigger>
+        <!-- Drive headers participate in shared column sizing across the directory tree. -->
+        <DataTrigger Binding="{Binding IsDrive}" Value="True">
+          <Setter Property="VirtualizingPanel.IsContainerVirtualizable" Value="False" />
+        </DataTrigger>
+        <DataTrigger Binding="{Binding UseVirtualization, RelativeSource={RelativeSource AncestorType=controls:SidebarVirtualizedTree}}" Value="True">
+          <Setter Property="ItemsPanel" Value="{StaticResource SidebarTreeItemsPanel}" />
+        </DataTrigger>
+      </Style.Triggers>
     </Style>
     <Style x:Key="FileMetadataText" TargetType="TextBlock" BasedOn="{x:Static DataGridTextColumn.DefaultElementStyle}">
       <Setter Property="Foreground" Value="{StaticResource Muted}" />
@@ -362,6 +398,7 @@
               <Setter Property="Foreground" Value="{StaticResource Ink}" />
             </DataTrigger>
             <DataTrigger Binding="{Binding Column, RelativeSource={RelativeSource Self}}" Value="{x:Null}"><Setter TargetName="SortArrow" Property="Visibility" Value="Collapsed" /></DataTrigger>
+            <DataTrigger Binding="{Binding Column.CanUserSort, RelativeSource={RelativeSource Self}}" Value="False"><Setter TargetName="SortArrow" Property="Visibility" Value="Collapsed" /></DataTrigger>
           </ControlTemplate.Triggers>
         </ControlTemplate>
       </Setter.Value></Setter>
@@ -602,7 +639,9 @@
                               <ContentPresenter Content="{Binding Node}" ContentTemplate="{StaticResource BookmarkFolderContent}" />
                             </Button>
                             <controls:AnimatedDisclosure Grid.Row="1" Grid.ColumnSpan="2" IsExpanded="{Binding Node.IsExpanded}">
-                              <TreeView Style="{StaticResource SidebarFolderChildren}" />
+                              <controls:SidebarTreeViewport>
+                                <controls:SidebarVirtualizedTree Style="{StaticResource SidebarFolderChildren}" />
+                              </controls:SidebarTreeViewport>
                             </controls:AnimatedDisclosure></Grid>
                           </DataTemplate></ItemsControl.ItemTemplate>
                         </ItemsControl>
@@ -629,7 +668,9 @@
                     </Grid>
                   </Button>
                   <controls:AnimatedDisclosure Grid.Row="1" Grid.ColumnSpan="2" IsExpanded="{Binding Node.IsExpanded}">
-                    <TreeView Style="{StaticResource SidebarFolderChildren}" />
+                    <controls:SidebarTreeViewport>
+                      <controls:SidebarVirtualizedTree Style="{StaticResource SidebarFolderChildren}" />
+                    </controls:SidebarTreeViewport>
                   </controls:AnimatedDisclosure></Grid>
                   <DataTemplate.Triggers><DataTrigger Binding="{Binding IsVirtual}" Value="True">
                     <Setter TargetName="FavoriteBranch" Property="Visibility" Value="Collapsed" />
@@ -642,8 +683,9 @@
               </StackPanel>
             </Expander>
             <Expander x:Name="DirectoryTreeSection" Margin="0,6,0,0" Style="{StaticResource SidebarSection}" ScrollViewer.HorizontalScrollBarVisibility="Disabled" Header="{DynamicResource TextDirectoryTree}" ContextMenu="{StaticResource BuiltInCategoryContextMenu}">
-              <TreeView x:Name="FolderTree" Grid.IsSharedSizeScope="True" Background="Transparent" BorderThickness="0" Padding="0" FocusVisualStyle="{x:Null}" SelectedItemChanged="FolderTreeSelectedItemChanged" PreviewMouseWheel="FolderTreeMouseWheel" ScrollViewer.VerticalScrollBarVisibility="Disabled">
-                <TreeView.Style><Style TargetType="TreeView">
+              <controls:SidebarTreeViewport>
+              <controls:SidebarVirtualizedTree x:Name="FolderTree" UseVirtualization="True" Grid.IsSharedSizeScope="True" Background="Transparent" BorderThickness="0" Padding="0" FocusVisualStyle="{x:Null}" SelectedItemChanged="FolderTreeSelectedItemChanged" PreviewMouseWheel="FolderTreeMouseWheel" ScrollViewer.VerticalScrollBarVisibility="Disabled">
+                <TreeView.Style><Style TargetType="TreeView" BasedOn="{StaticResource SidebarTree}">
                   <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Auto" />
                 </Style></TreeView.Style>
                 <TreeView.ItemTemplate><HierarchicalDataTemplate DataType="{x:Type models:FolderNode}" ItemsSource="{Binding Children}">
@@ -696,7 +738,8 @@
                     </Grid>
                   </Grid>
                 </HierarchicalDataTemplate></TreeView.ItemTemplate>
-              </TreeView>
+              </controls:SidebarVirtualizedTree>
+              </controls:SidebarTreeViewport>
             </Expander>
               </ItemsControl>
             </ScrollViewer>
@@ -821,6 +864,21 @@
                 <DataGridTextColumn Header="{DynamicResource TextModifiedColumn}" Binding="{Binding DisplayModified}" Width="200" SortMemberPath="Modified" ElementStyle="{StaticResource FileMetadataText}" />
                 <DataGridTextColumn Header="{DynamicResource TextTypeColumn}" Binding="{Binding TypeName}" Width="120" SortMemberPath="TypeName" ElementStyle="{StaticResource FileMetadataText}" />
                 <DataGridTextColumn Header="{DynamicResource TextSizeColumn}" Binding="{Binding DisplaySize}" Width="104" SortMemberPath="Size" ElementStyle="{StaticResource FileMetadataText}" />
+                <DataGridTemplateColumn x:Name="RowNumberColumn" Header="{DynamicResource TextRowNumberColumn}" Width="Auto" SortMemberPath="RowNumber" CanUserSort="False" CanUserReorder="False">
+                  <DataGridTemplateColumn.CellTemplate>
+                    <DataTemplate>
+                      <TextBlock x:Name="RowNumberText" Style="{StaticResource FileMetadataText}" VerticalAlignment="Center" TextAlignment="Left" Margin="0">
+                        <TextBlock.Text>
+                          <MultiBinding Converter="{StaticResource FileRowNumber}" Mode="OneWay">
+                            <Binding RelativeSource="{RelativeSource AncestorType=DataGridRow}" />
+                            <Binding Path="Item" RelativeSource="{RelativeSource AncestorType=DataGridRow}" />
+                            <Binding Path="RowNumberRevision" RelativeSource="{RelativeSource AncestorType=local:ExplorerTab}" />
+                          </MultiBinding>
+                        </TextBlock.Text>
+                      </TextBlock>
+                    </DataTemplate>
+                  </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
                 <DataGridTextColumn x:Name="SearchPathColumn" Header="{DynamicResource TextAbsolutePathColumn}" Binding="{Binding FullPath}" Width="360" MinWidth="180" SortMemberPath="FullPath" Visibility="Collapsed">
                   <DataGridTextColumn.ElementStyle><Style TargetType="TextBlock" BasedOn="{StaticResource FileMetadataText}"><Setter Property="TextTrimming" Value="CharacterEllipsis" /><Setter Property="ToolTip" Value="{Binding FullPath}" /><Setter Property="VerticalAlignment" Value="Center" /></Style></DataGridTextColumn.ElementStyle>
                 </DataGridTextColumn>
