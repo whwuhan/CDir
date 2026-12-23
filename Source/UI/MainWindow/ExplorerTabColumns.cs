@@ -78,8 +78,13 @@ public partial class ExplorerTab
             Action.Click += (_, Args) =>
             {
                 Args.Handled = true;
-                this.HostWindow.ApplyFolderViewRecursively(this.CurrentPath, Reset ? FileViewMode.Details : this.Settings.FileView,
-                    Reset ? 0 : this.Settings.FileViewIconSize, Reset ? default : this.CurrentFolderGrouping);
+                if (Reset)
+                {
+                    this.HostWindow.RememberFolderView(this.CurrentPath, FileViewMode.Details);
+                    this.HostWindow.RememberFolderGrouping(this, default, UserAction: false);
+                }
+                else this.HostWindow.ApplyFolderViewRecursively(this.CurrentPath, this.Settings.FileView,
+                    this.Settings.FileViewIconSize, this.CurrentFolderGrouping);
                 if (!this.SaveSettings()) this.ShowNotice(LanguageService.Text("SettingsSaveError"), true);
                 else this.ShowNotice(LanguageService.Text(Reset ? "FolderViewsReset" : "FolderViewApplied"));
             };
