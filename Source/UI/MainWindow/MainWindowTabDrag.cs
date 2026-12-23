@@ -101,7 +101,7 @@ public partial class MainWindow
         return true;
     }
 
-    private sealed record TabDragResult(TabWindowBounds? Bounds, Point? MoveFrom, DetachedTabWindow.Drop? Attachment);
+    private sealed record TabDragResult(TabWindowBounds? Bounds, Point Screen, bool ButtonDown, DetachedTabWindow.Drop? Attachment);
 
     private TabWindowBounds TabBoundsAt(Point Pointer, Point GrabPoint)
     {
@@ -137,10 +137,11 @@ public partial class MainWindow
         async Task<ReleasedTabMove?> Track(Func<DetachedTabWindow.MoveInput> ReadInput, Func<Task> WaitForInput)
         {
             var Result = await this.TrackTabPointerAsync(Page, GrabPoint, Data, SourceWindow, ActiveBeforeDrag, ReadInput, WaitForInput);
-            if (Result is null || Result.Bounds is null && Result.Attachment is null) return null;
+            if (Result is null) return null;
             this.ActiveTabDrag = null;
             this.ClearIncomingTabFeedback();
-            return await this.TrackTabMoveAsync(Page, ActiveBeforeDrag, Result, GrabPoint, ReadInput, WaitForInput);
+            return await this.TrackTabMoveAsync(Page, ActiveBeforeDrag, Result, GrabPoint, ReadInput, WaitForInput,
+                AppMain.SmokeTest ? IntPtr.Zero : SourceWindow);
         }
     }
 
@@ -173,7 +174,7 @@ public partial class MainWindow
             {
                 var Detached = !Inside || this.IsTabDetachPosition(Page, Position);
                 if (Detached && Input.ButtonDown && Inside)
-                    return new(this.TabBoundsAt(Screen, GrabPoint), Screen, null);
+                    return new(this.TabBoundsAt(Screen, GrabPoint), Screen, true, null);
                 var Hit = DetachedTabWindow.FindDrop(Cursor);
                 var Peer = Hit is { } Other && Other.Window != SourceWindow && DetachedTabWindow.IsTabWindow(Other) ? Hit : null;
                 if (Peer is not null || Detached)
@@ -182,11 +183,11 @@ public partial class MainWindow
                     {
                         var Local = Window.PointFromScreen(Screen);
                         if (Input.ButtonDown && Window.CanPreviewIncomingTab && Window.TabStripAt(Local) is not null)
-                            return new(null, Screen, Destination);
+                            return new(null, Screen, true, Destination);
                         if (!Input.ButtonDown && Window.IncomingTabTargetAt(Local) is not null)
-                            return new(null, null, Destination);
+                            return new(null, Screen, false, Destination);
                     }
-                    return new(this.TabBoundsAt(Screen, GrabPoint), Input.ButtonDown ? Screen : null, Peer);
+                    return new(this.TabBoundsAt(Screen, GrabPoint), Screen, Input.ButtonDown, Peer);
                 }
             }
             if (Strip is not null)
@@ -195,17 +196,17 @@ public partial class MainWindow
                 var Row = this.TabRowAt(Strip, Position);
                 var Pinned = ReferenceEquals(Row, Strip.PinnedTabRow);
                 var RowPoint = this.TranslatePoint(Position, Row);
-                if (!Input.ButtonDown) { this.CompleteTabDrop(Data, Pinned, RowPoint); return new(null, null, null); }
+                if (!Input.ButtonDown) { this.CompleteTabDrop(Data, Pinned, RowPoint); return null; }
                 this.UpdateTabDragFeedback(Data, Pinned, RowPoint, EnsureLayout: false, GrabX: GrabPoint.X);
             }
             else if (this.SplitTargetAt(Position) is { } Pane)
             {
                 var PanePoint = this.TranslatePoint(Position, Pane);
-                if (!Input.ButtonDown) { this.CompleteSplitDrop(Data, Pane, PanePoint); return new(null, null, null); }
+                if (!Input.ButtonDown) { this.CompleteSplitDrop(Data, Pane, PanePoint); return null; }
                 this.UpdateSplitFeedback(Data, Pane, PanePoint);
             }
             else this.ClearIncomingTabFeedback();
-            if (!Input.ButtonDown) return new(null, null, null);
+            if (!Input.ButtonDown) return null;
             await WaitForInput();
         }
         return null;
@@ -305,8 +306,7 @@ public partial class MainWindow
         if (GrabX is { } Offset)
         {
             var Marker = PinnedRow ? this.PinnedTabDropMarker : this.NormalTabDropMarker;
-            this.MoveTabVisual(Row, Marker, Canvas.GetLeft(Marker) + Row.BorderThickness.Left,
-                Position.X - Offset, this.VisibleTabPreviewWidth);
+            this.MoveTabVisual(Marker, Canvas.GetLeft(Marker) + Row.BorderThickness.Left, Position.X - Offset);
         }
         return DragDropEffects.Move;
     }
@@ -343,14 +343,12 @@ public partial class MainWindow
                 }
             }
         }
-        this.MoveTabVisual(Row, Surface, Left, PointerLeft, Width, Container);
+        this.MoveTabVisual(Surface, Left, PointerLeft, Container);
     }
 
-    private void MoveTabVisual(Border Row, FrameworkElement Element, double LayoutLeft, double PointerLeft, double Width,
+    private void MoveTabVisual(FrameworkElement Element, double LayoutLeft, double PointerLeft,
         FrameworkElement? Container = null)
     {
-        var Min = Row.BorderThickness.Left;
-        var Max = Math.Max(Min, Row.ActualWidth - Row.BorderThickness.Right - Width);
         if (!ReferenceEquals(this.TabPointerVisual, Element))
         {
             this.ClearTabPointerVisual();
@@ -360,7 +358,8 @@ public partial class MainWindow
             this.RaisedTabPointerContainer = Container;
             if (Container is not null) Panel.SetZIndex(Container, 1);
         }
-        this.TabPointerTranslation!.X = Math.Clamp(PointerLeft, Min, Max) - LayoutLeft;
+        // The row clips the preview. Clamping its position here would move the grab point away from the pointer.
+        this.TabPointerTranslation!.X = PointerLeft - LayoutLeft;
     }
 
     private void ClearTabPointerVisual()
@@ -417,9 +416,20 @@ public partial class MainWindow
         Marker.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         var PreviewWidth = Marker.DesiredSize.Width;
         this.VisibleTabPreviewWidth = PreviewWidth;
-        var Source = DraggedPage is null ? null : this.GetTabContainer(Items, DraggedPage);
-        var SourceLeft = Source?.TranslatePoint(new Point(), Row).X ?? double.PositiveInfinity;
-        var SourceWidth = Source?.ActualWidth ?? 0;
+        var SourcePane = DraggedPage is null ? null : this.PaneFor(DraggedPage);
+        var SourcePinnedRow = this.SeparatePinnedTabs && DraggedPage?.IsTabPinned == true;
+        var SourceItems = SourcePinnedRow ? SourcePane?.PinnedTabHeaders : SourcePane?.TabHeaders;
+        var Source = SourceItems is not null && DraggedPage is not null ? this.GetTabContainer(SourceItems, DraggedPage) : null;
+        if (Source is not null && VisualTreeHelper.GetChildrenCount(Source) > 0
+            && VisualTreeHelper.GetChild(Source, 0) is FrameworkElement SourceSurface)
+        {
+            SourceSurface.Opacity = 0;
+            this.HiddenTabPreviewSource = SourceSurface;
+        }
+        // Only remove the source slot from insertion geometry when it belongs to this row.
+        var DestinationSource = ReferenceEquals(SourceItems, Items) ? Source : null;
+        var SourceLeft = DestinationSource?.TranslatePoint(new Point(), Row).X ?? double.PositiveInfinity;
+        var SourceWidth = DestinationSource?.ActualWidth ?? 0;
         if (X > SourceLeft) X -= SourceWidth;
         var Width = Row.ActualWidth - Row.BorderThickness.Left - Row.BorderThickness.Right;
         var Left = Math.Clamp(X - Row.BorderThickness.Left, 0, Math.Max(0, Width - PreviewWidth));
@@ -429,15 +439,9 @@ public partial class MainWindow
         var LeadingOffset = Math.Min(0, Left + Row.BorderThickness.Left - X);
         foreach (var Item in Items.Items)
         {
-            if (Items.ItemContainerGenerator.ContainerFromItem(Item) is not FrameworkElement Container
+            if (Items.ItemContainerGenerator.ContainerFromItem(Item) is not FrameworkElement Container || ReferenceEquals(Container, Source)
                 || VisualTreeHelper.GetChildrenCount(Container) == 0
                 || VisualTreeHelper.GetChild(Container, 0) is not FrameworkElement Surface) continue;
-            if (ReferenceEquals(Container, Source))
-            {
-                Surface.Opacity = 0;
-                this.HiddenTabPreviewSource = Surface;
-                continue;
-            }
             var ContainerX = Container.TranslatePoint(new Point(), Row).X;
             var RemovalOffset = ContainerX > SourceLeft ? -SourceWidth : 0;
             var InsertionOffset = ContainerX + RemovalOffset >= X - 0.5 ? PreviewWidth : 0;

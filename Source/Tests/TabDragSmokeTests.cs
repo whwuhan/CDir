@@ -79,13 +79,20 @@ public partial class ExplorerTab
             var MovingSource = (HwndSource)PresentationSource.FromVisual(Detached);
             using (var Visibility = new DetachedTabWindow.MoveWindowVisibility(MovingSource))
             {
-                var Start = new System.Drawing.Point(Bounds.X + 30, Bounds.Y + 65);
-                var ReleasePoint = new System.Drawing.Point(Start.X + 15, Start.Y + 5);
+                var Start = new System.Drawing.Point(Bounds.X + 172, Bounds.Y + 94);
+                var Grab = new Point(31, 9);
+                Detached.AlignMovingTabGrab(MovingHandle, new Point(Start.X, Start.Y), Grab, Pinned: false);
+                var MovingHeader = FindVisualChild<Border>((FrameworkElement)Detached.TabHeaders.ItemContainerGenerator.ContainerFromIndex(0))!;
+                Check((MovingHeader.PointToScreen(Grab) - new Point(Start.X, Start.Y)).Length <= 1,
+                    "A detached header starts at its rendered grab point after a large pointer jump");
+                var ReleasePoint = new System.Drawing.Point(Start.X + 137, Start.Y + 45);
                 var FastRelease = await Move.FollowPointerAsync(Detached, MovingSource, Visibility, Start,
                     () => new(ReleasePoint, ButtonDown: false), () => throw new InvalidOperationException("Unexpected input wait"),
                     _ => null, _ => null);
                 Check(FastRelease?.Drop is { } Hit && Hit.X == ReleasePoint.X && Hit.Y == ReleasePoint.Y && Moved.Parent is null,
                     "A release during tear-out lands once at the actual release point without waiting for the file view");
+                Check((MovingHeader.PointToScreen(Grab) - new Point(ReleasePoint.X, ReleasePoint.Y)).Length <= 1,
+                    "Releasing after a fast move still places the rendered tab under its original grab point");
             }
             var ExistingEntries = Moved.Entries;
             Move.CompleteDetachedPage(Detached);
@@ -519,6 +526,8 @@ public partial class ExplorerTab
             var TabPointer = new System.Drawing.Point((int)TabScreen.X, (int)TabScreen.Y);
             var OtherSlotScreen = Probe.NormalTabRow.PointToScreen(At(C));
             var OtherSlotPointer = new System.Drawing.Point((int)OtherSlotScreen.X, (int)OtherSlotScreen.Y);
+            var EdgeScreen = Probe.NormalTabRow.PointToScreen(new Point(2, 8));
+            var EdgePointer = new System.Drawing.Point((int)EdgeScreen.X, (int)EdgeScreen.Y);
             var DraggedContainer = Header(A);
             var DraggedSurface = (FrameworkElement)VisualTreeHelper.GetChild(DraggedContainer, 0);
             var NeighborSurface = (FrameworkElement)VisualTreeHelper.GetChild(Header(B), 0);
@@ -548,17 +557,23 @@ public partial class ExplorerTab
                     "Starting a tab drag inside its window creates no temporary window");
                 Check(Probe.ActiveTabDrag?.Page == A,
                     "Crossing the threshold starts an owned Move session for the pressed tab");
-                Check(!Marker.IsVisible && Presenter.Content is null && ReferenceEquals(NeighborSurface.RenderTransform, NeighborShift)
-                    && DraggedSurface.RenderTransform.Value.OffsetX > PreviewOffset,
-                    "The live tab follows the pointer without rebuilding its header or shifting a neighbor again within a slot");
+                if (StartCount == 4)
+                {
+                    Check(!Marker.IsVisible && Presenter.Content is null && ReferenceEquals(NeighborSurface.RenderTransform, NeighborShift)
+                        && DraggedSurface.RenderTransform.Value.OffsetX > PreviewOffset,
+                        "The live tab follows the pointer without rebuilding its header or shifting a neighbor again within a slot");
+                    return new(EdgePointer, true);
+                }
+                Check(Math.Abs(DraggedSurface.PointToScreen(new Point(21, 8)).X - EdgePointer.X) <= 1,
+                    "A fast move to the row edge preserves the pointer's grab point on the tab");
                 return new(TabPointer, true, Canceled: true);
             };
-            var ReorderGrab = Probe.NormalTabRow.TranslatePoint(At(A), Probe.TabBar);
+            var ReorderGrab = Probe.NormalTabRow.TranslatePoint(At(A) + new Vector(20, 0), Probe.TabBar);
             Check(Probe.PrepareTabDrag(HeaderButtons[0], 1, ReorderGrab)
                 && Probe.TryStartTabDrag(new Point(ReorderGrab.X + 100, ReorderGrab.Y), true),
                 "The tab drag starts from the title button");
             await WaitForTabPointerDragAsync(Probe);
-            Check(StartCount == 4 && Probe.ActiveTabDrag is null && !Marker.IsVisible && Marker.RenderTransform.Value.IsIdentity
+            Check(StartCount == 5 && Probe.ActiveTabDrag is null && !Marker.IsVisible && Marker.RenderTransform.Value.IsIdentity
                 && NeighborSurface.RenderTransform.Value.IsIdentity && DraggedSurface.RenderTransform.Value.IsIdentity && Panel.GetZIndex(DraggedContainer) == 0
                 && Probe.Tabs.SequenceEqual(new[] { A, B, C, D, E }),
                 "Cancelling a drag clears feedback and preserves all tab order");
@@ -602,6 +617,34 @@ public partial class ExplorerTab
                 && Equals(NormalPreview.Children.OfType<Button>().Single(Button => Button.Name == "PinTabButton").Content, "\uE718"),
                 "The ordinary insertion preview shows the cleared pin state before the drop");
             Probe.ShowIncomingTabFeedback(null, Pinned: false);
+            var OrdinarySurface = (FrameworkElement)VisualTreeHelper.GetChild(Header(E), 0);
+            var OrdinaryTitle = Buttons(E)[0];
+            var OrdinaryGrab = Probe.NormalTabRow.TranslatePoint(At(E), Probe.TabBar);
+            var PinnedScreen = Probe.PinnedTabRow.PointToScreen(At(C));
+            var PinnedPointer = new System.Drawing.Point((int)PinnedScreen.X, (int)PinnedScreen.Y);
+            var CrossRowSamples = 0;
+            Probe.ReadTabDragInputForTests = () =>
+            {
+                if (++CrossRowSamples == 1) return new(PinnedPointer, true);
+                Check(Probe.PinnedTabDropMarker.IsVisible && !Probe.NormalTabDropMarker.IsVisible
+                    && OrdinarySurface.Opacity == 0 && !E.IsTabPinned,
+                    "Dragging onto a pinned tab shows only the pinned-row preview before the drop");
+                return new(PinnedPointer, true, Canceled: true);
+            };
+            Check(Probe.PrepareTabDrag(OrdinaryTitle, 1, OrdinaryGrab)
+                && Probe.TryStartTabDrag(new Point(OrdinaryGrab.X, OrdinaryGrab.Y - 20), true),
+                "The pointer drag can start toward the pinned row");
+            await WaitForTabPointerDragAsync(Probe);
+            Probe.ReadTabDragInputForTests = null;
+            Check(CrossRowSamples == 2 && !Probe.PinnedTabDropMarker.IsVisible && OrdinarySurface.Opacity == 1 && !E.IsTabPinned,
+                "Cancelling a pinned-row preview restores the ordinary header");
+            var PinnedSurface = (FrameworkElement)VisualTreeHelper.GetChild(Header(C), 0);
+            Check(Probe.UpdateTabDragFeedback(Begin(C), false, At(E)) == DragDropEffects.Move
+                && Probe.NormalTabDropMarker.IsVisible && !Probe.PinnedTabDropMarker.IsVisible && PinnedSurface.Opacity == 0,
+                "Dragging out of the pinned row shows only the ordinary-row preview");
+            Probe.ActiveTabDrag = null;
+            Probe.CompleteTabDrop(new DataObject(), false, new Point());
+            Check(PinnedSurface.Opacity == 1 && C.IsTabPinned, "Clearing the preview restores the pinned header");
             Drop(B, true, At(C), "BCAED");
             Drop(D, false, At(E), "BCADE");
             Drop(D, true, At(C), "BDCAE");
