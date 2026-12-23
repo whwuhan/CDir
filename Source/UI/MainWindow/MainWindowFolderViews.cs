@@ -31,7 +31,7 @@ public partial class MainWindow
     internal void RegisterFolderViews(AppSettings Settings)
     {
         // Every snapshot contains the complete registry. Pending tabs must not
-        // reintroduce old descendant overrides after a recursive Apply or Reset.
+        // reintroduce old descendant overrides after a recursive Apply.
         if (this.FolderViewsLoaded) return;
         this.FolderViewsLoaded = true;
         foreach (var Entry in Settings.FolderViews ?? [])

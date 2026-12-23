@@ -431,7 +431,7 @@
   "ApplyViewToSubfolders": "将当前视图应用到所有子文件夹",
   "ResetFolderViews": "重置文件夹视图",
   "FolderViewApplied": "已将当前视图应用到此文件夹及全部子文件夹。",
-  "FolderViewsReset": "已将此文件夹及全部子文件夹重置为详细信息视图。",
+  "FolderViewsReset": "已将当前文件夹重置为详细信息视图。",
   "ViewMenu": "查看(&V)",
   "SortBy": "排序方式(&O)",
   "GroupByDropdown": "分组依据",

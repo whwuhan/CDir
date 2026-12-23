@@ -431,7 +431,7 @@
   "ApplyViewToSubfolders": "すべてのサブフォルダーに表示を適用",
   "ResetFolderViews": "フォルダー表示をリセット",
   "FolderViewApplied": "このフォルダーとすべてのサブフォルダーに表示を適用しました。",
-  "FolderViewsReset": "このフォルダーとすべてのサブフォルダーを詳細表示にリセットしました。",
+  "FolderViewsReset": "このフォルダーを詳細表示にリセットしました。",
   "ViewMenu": "表示",
   "SortBy": "並べ替え",
   "GroupByDropdown": "グループ化",

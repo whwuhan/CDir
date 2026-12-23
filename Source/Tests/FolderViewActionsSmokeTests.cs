@@ -63,7 +63,7 @@ public partial class ExplorerTab
             var Apply = Menu.Items.OfType<MenuItem>().Single(Item => Equals(Item.Tag, "ApplyViewToSubfolders"));
             var Reset = Menu.Items.OfType<MenuItem>().Single(Item => Equals(Item.Tag, "ResetFolderViews"));
             Check(Menu.Items[Menu.Items.IndexOf(Apply) - 1] is Separator && Menu.Items[Menu.Items.IndexOf(Reset) + 1] is Separator,
-                "Recursive Apply and Reset actions occupy their own separated dropdown section");
+                "Apply and Reset actions occupy their own separated dropdown section");
             Apply.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); Menu.IsOpen = false;
             Check(Probe.FolderViewFor(Deep) == FileViewMode.LargeIcons && Probe.FolderViewFor(Sibling) == FileViewMode.SmallIcons,
                 "Applying the view replaces existing deepest-folder choices and preserves similarly named sibling folders");
@@ -141,23 +141,44 @@ public partial class ExplorerTab
             Check(Probe.FolderViewFor(Deep) == FileViewMode.Tiles && Probe.FolderViewFor(Future) == FileViewMode.Tiles
                 && Page.CurrentFolderGrouping == TypeDescending && Probe.FolderGroupingFor(Future) == TypeDescending,
                 "Recursive view and grouping rules persist through application restart at every depth");
+            var CurrentFolder = Probe.AddTab(Root);
+            await CurrentFolder.WaitUntilReadyAsync();
+            Descendant = Probe.AddTab(Deep);
+            await Descendant.WaitUntilReadyAsync();
+            Descendant.ChangeFileView(FileViewMode.LargeIcons, 112);
+            await Descendant.ExecuteBackgroundCommandAsync("CDir.Group.Size");
+            var DeepGrouping = Descendant.CurrentFolderGrouping;
+            Probe.SelectTab(Page);
             Page.ColumnMenuClick(Page.ColumnMenuButton, new RoutedEventArgs(Button.ClickEvent));
             Menu = Page.ColumnMenuButton.ContextMenu!;
             Menu.Items.OfType<MenuItem>().Single(Item => Equals(Item.Tag, "ResetFolderViews")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             Menu.IsOpen = false;
-            Check(Page.IsDetailsView && Probe.FolderViewFor(Deep) == FileViewMode.Details && Probe.FolderViewFor(Future) == FileViewMode.Details
+            var Unvisited = Path.Combine(Root, "Unvisited After Reset");
+            Check(Page.IsDetailsView && CurrentFolder.IsDetailsView && CurrentFolder.FileGroupProperty.Length == 0
                 && Page.View!.GroupDescriptions.Count == 0 && Page.CurrentFolderGrouping == new FolderGrouping("", false)
-                && Probe.FolderGroupingFor(Deep) == default(FolderGrouping) && Probe.FolderGroupingFor(Future) == default(FolderGrouping)
                 && Probe.FolderViewFor(Sibling) == FileViewMode.SmallIcons && Probe.FolderGroupingFor(Sibling)?.Property == nameof(FileEntry.Name),
-                "Reset clears grouping and restores Details throughout the subtree while preserving unrelated folders");
+                "Reset restores ungrouped Details in every tab at the current folder and preserves unrelated folders");
+            Check(Descendant.Settings.FileView == FileViewMode.LargeIcons && Descendant.Settings.FileViewIconSize == 112
+                && Descendant.CurrentFolderGrouping == DeepGrouping && Probe.FolderViewFor(Unvisited) == FileViewMode.Tiles
+                && Probe.FolderGroupingFor(Unvisited) == TypeDescending,
+                "Reset preserves open subfolder overrides and the recursive defaults for unvisited subfolders");
             await Page.NavigateAsync(Deep);
-            Check(Page.IsDetailsView && Page.FileGroupProperty.Length == 0 && Page.View!.GroupDescriptions.Count == 0,
-                "Opening a descendant after Reset uses an ungrouped details view");
+            Check(Page.Settings.FileView == FileViewMode.LargeIcons && Page.Settings.FileViewIconSize == 112 && Page.CurrentFolderGrouping == DeepGrouping,
+                "Opening a subfolder after Reset restores its own view, icon size, and grouping");
+            await Page.NavigateAsync(Root);
             Probe.PersistWorkspaceNow(); Probe.RequestExit(); Probe = null;
             await Open(); Page = Probe!.ActiveTab!;
-            Check(Page.IsDetailsView && Page.FileGroupProperty.Length == 0
-                && Probe.FolderGroupingFor(Future) == default(FolderGrouping),
-                "Reset persists for the open folder and future descendants after reopening");
+            Check(Page.IsDetailsView && Page.FileGroupProperty.Length == 0 && Probe.FolderViewFor(Deep) == FileViewMode.LargeIcons
+                && Probe.FolderIconSizeFor(Deep) == 112 && Probe.FolderGroupingFor(Deep) == DeepGrouping
+                && Probe.FolderViewFor(Future) == FileViewMode.Tiles && Probe.FolderGroupingFor(Future) == TypeDescending,
+                "The current-folder reset and existing descendant settings persist after reopening");
+            Page.ColumnMenuClick(Page.ColumnMenuButton, new RoutedEventArgs(Button.ClickEvent));
+            Menu = Page.ColumnMenuButton.ContextMenu!;
+            Menu.Items.OfType<MenuItem>().Single(Item => Equals(Item.Tag, "ApplyViewToSubfolders")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Menu.IsOpen = false;
+            Check(Probe.FolderViewFor(Deep) == FileViewMode.Details && Probe.FolderIconSizeFor(Deep) == 0
+                && string.IsNullOrEmpty(Probe.FolderGroupingFor(Deep)?.Property) && Probe.FolderViewFor(Future) == FileViewMode.Details,
+                "Explicit Apply propagates the reset view to existing and future subfolders");
         }
         finally { Probe?.RequestExit(); }
     }
