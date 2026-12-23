@@ -22,6 +22,7 @@ public partial class WorkspacePaneView : UserControl
 
     public WorkspacePaneView() => InitializeComponent();
 
+
     private void TabBarPreviewMouseDown(object Sender, MouseButtonEventArgs E)
     { this.Host.ActivatePane(this); this.Host.TabBarPreviewMouseDown(Sender, E); }
     private void NewTabClick(object Sender, RoutedEventArgs E)

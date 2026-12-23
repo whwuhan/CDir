@@ -8,26 +8,46 @@ namespace CDir.UI;
 
 public partial class MainWindow
 {
-    private readonly HashSet<ExplorerTab> SendingTabs = [];
-    private bool LocalTabDrop;
     private IntPtr NativeTabPreviewSource;
+    private (IntPtr Source, DetachedTabWindow.PreviewTransfer Transfer)? IncomingPreviewHeader;
+    private ExplorerTab? PendingNativeTab;
 
     private IntPtr NativeTabPreviewMessage(IntPtr Window, int Message, IntPtr WParam, IntPtr LParam, ref bool Handled)
     {
+        if (DetachedTabWindow.ReadPreviewHeader(Message, WParam, LParam) is { } Transfer)
+        {
+            this.IncomingPreviewHeader = (WParam, Transfer);
+            Handled = true;
+            return new IntPtr(1);
+        }
         if (!DetachedTabWindow.ReadPreviewMessage(Message, WParam, LParam, out var Screen, out var Pinned)) return IntPtr.Zero;
-        if (Screen is { } Point && this.ActiveTabDrag is null)
+        if (Screen is { } Point)
         {
-            this.NativeTabPreviewSource = LParam;
-            var Position = this.PointFromScreen(Point);
-            this.ShowIncomingTabFeedback(this.IncomingTabTargetAt(Position, AllowDuringTabMove: true), Pinned);
+            var Header = this.IncomingPreviewHeader is { } Preview && Preview.Source == LParam && Preview.Transfer.Ticket == Guid.Empty
+                ? Preview.Transfer.Header : null;
+            var RevealTarget = this.ShowNativeIncomingTabFeedback(this.PointFromScreen(Point), Pinned, Header);
+            if (RevealTarget) this.NativeTabPreviewSource = LParam;
+            else this.ClearNativeTabPreview(LParam);
+            DetachedTabWindow.ReplyToPreview(LParam, Window, RevealTarget);
         }
-        else if (this.NativeTabPreviewSource == LParam)
-        {
-            this.NativeTabPreviewSource = IntPtr.Zero;
-            this.ClearIncomingTabFeedback();
-        }
+        else this.ClearNativeTabPreview(LParam);
         Handled = true;
         return IntPtr.Zero;
+    }
+
+    private void ClearNativeTabPreview(IntPtr Source)
+    {
+        if (this.NativeTabPreviewSource != Source) return;
+        this.NativeTabPreviewSource = IntPtr.Zero;
+        this.ClearIncomingTabFeedback();
+    }
+
+    internal bool ShowNativeIncomingTabFeedback(Point Position, bool Pinned, DetachedTabWindow.PreviewHeader? Header = null)
+    {
+        if (this.ActiveTabDrag is not null || !this.AcceptsIncomingTab || !new Rect(this.RenderSize).Contains(Position)) return false;
+        var Target = this.IncomingTabTargetAt(Position, AllowDuringTabMove: true);
+        this.ShowIncomingTabFeedback(Target, Pinned, Header);
+        return Target is not null;
     }
 
     internal static bool ReadTabTicket(IDataObject Data, out Guid Ticket)
@@ -56,22 +76,28 @@ public partial class MainWindow
         return null;
     }
 
-    internal void ShowIncomingTabFeedback(IncomingTabTarget? Target, bool Pinned)
+    internal void ShowIncomingTabFeedback(IncomingTabTarget? Target, bool Pinned, DetachedTabWindow.PreviewHeader? Header = null)
     {
-        this.ClearIncomingTabFeedback();
-        if (Target is null) return;
+        if (Target is null)
+        {
+            this.ClearIncomingTabFeedback();
+            return;
+        }
         var Pane = Target.Pane;
         if (Target.Dock is { } Dock)
         {
-            ShowSplitFeedback(Pane, Dock);
+            this.ClearTabDropFeedback();
+            this.ShowSplitFeedback(Pane, Dock);
             return;
         }
+        this.ClearSplitFeedback();
         var Row = this.TabRowAt(Pane, Target.Position);
         var PinnedRow = ReferenceEquals(Row, Pane.PinnedTabRow);
         var Scroll = PinnedRow ? Pane.PinnedTabScroll : Pane.TabScroll;
         this.ScrollTabDropRow(Row, Scroll, this.TranslatePoint(Target.Position, Row).X);
-        var (_, _, X) = this.IncomingTabPlacement(Pane, Target.Position, Pinned);
-        ShowTabDropMarker(Row, PinnedRow ? Pane.PinnedTabDropMarker : Pane.NormalTabDropMarker, X);
+        var (_, DestinationPinned, X) = this.IncomingTabPlacement(Pane, Target.Position, Pinned, EnsureLayout: false);
+        Header ??= new(Localization.LanguageService.Text("NewTab"), "", DestinationPinned);
+        this.ShowTabDropMarker(Pane, PinnedRow, X, Header with { IsTabPinned = DestinationPinned, IsTabSelected = true });
     }
 
     private void ClearIncomingTabFeedback()
@@ -95,7 +121,9 @@ public partial class MainWindow
         var Target = Page is not null && !Source!.CanSendTab(Page) ? null : this.IncomingTabTargetAt(E.GetPosition(this));
         if (!Drop)
         {
-            this.ShowIncomingTabFeedback(Target, Page?.IsTabPinned ?? E.Data.GetDataPresent(TabExchange.PinnedFormat, false));
+            var Header = Page is not null ? DetachedTabWindow.PreviewHeader.FromTab(Page)
+                : this.IncomingPreviewHeader is { } Preview && Preview.Transfer.Ticket == Ticket ? Preview.Transfer.Header : null;
+            this.ShowIncomingTabFeedback(Target, Header?.IsTabPinned ?? E.Data.GetDataPresent(TabExchange.PinnedFormat, false), Header);
             if (Target is not null) E.Effects = DragDropEffects.Move;
             return true;
         }
@@ -103,7 +131,6 @@ public partial class MainWindow
         if (Target is null) return true;
         if (Page is not null)
         {
-            Source!.LocalTabDrop = true;
             var Move = new TabWindowMove(Page);
             var Attached = false;
             try { Attached = Move.DropAt(this, Target); }
@@ -115,7 +142,9 @@ public partial class MainWindow
         return true;
     }
 
-    private bool AcceptsIncomingTab => !this.WorkspaceClosed && !this.RestoringWorkspace && !this.SessionIsEnding;
+    private bool AcceptsIncomingTab => !this.WorkspaceClosed && !this.RestoringWorkspace && !this.SessionIsEnding
+        && this.PendingNativeTab is null && this.Tabs.Count > 0;
+    private bool CanPreviewIncomingTab => this.ActiveTabDrag is null && this.AcceptsIncomingTab;
 
     private async void ReceiveTab(Guid Ticket, IncomingTabTarget Target)
     {
@@ -128,7 +157,7 @@ public partial class MainWindow
         catch (Exception Error) { this.ActiveTab?.ShowTabTransferError(Error); }
     }
 
-    internal static Task<bool> ReceiveNativeTabAsync(long Handle, int X, int Y, WorkspaceTabState State)
+    internal static Task<Action<bool>?> ReceiveNativeTabAsync(long Handle, int X, int Y, WorkspaceTabState State)
     {
         foreach (var Window in UserWindows())
         {
@@ -138,58 +167,86 @@ public partial class MainWindow
             if (Window.IncomingTabTargetAt(Position) is { } Target) return Window.ImportNativeTabAsync(Target, State);
             if (new Rect(Window.RenderSize).Contains(Position)) break;
         }
-        return Task.FromResult(false);
+        return Task.FromResult<Action<bool>?>(null);
     }
 
-    private async Task<bool> ImportNativeTabAsync(IncomingTabTarget Target, WorkspaceTabState State)
+    internal async Task<Action<bool>?> ImportNativeTabAsync(IncomingTabTarget Target, WorkspaceTabState State)
     {
         this.ClearIncomingTabFeedback();
         try
         {
-            if (!await this.ImportTabAsync(State, Target)) return false;
-            this.Activate();
-            return true;
+            if (!await this.ImportTabAsync(State, Target, StageNativeDrop: true) || this.PendingNativeTab is not { } Page) return null;
+            return Committed => this.Dispatcher.BeginInvoke(() => this.CompleteNativeDrop(Page, Target, Committed),
+                System.Windows.Threading.DispatcherPriority.Background);
         }
         catch (Exception Error)
         {
             this.ActiveTab?.ShowTabTransferError(Error);
-            return false;
+            return null;
         }
     }
 
-    internal async Task<bool> ImportTabAsync(WorkspaceTabState State, IncomingTabTarget? Target = null)
+    internal async Task<bool> ImportTabAsync(WorkspaceTabState State, IncomingTabTarget? Target = null, bool StageNativeDrop = false)
     {
+        if (StageNativeDrop && (Target is null || this.PendingNativeTab is not null)) return false;
         (int Index, bool Pinned, double MarkerX)? Placement = Target is { Dock: null }
             ? this.IncomingTabPlacement(Target.Pane, Target.Position, State.IsPinned) : null;
-        var Page = new ExplorerTab(this, InitialPath: State.Settings.LastPath, InitialSettings: State.Settings,
-            InitialRoots: this.ActiveTab?.CloneRootNodes());
+        var Roots = StageNativeDrop ? this.ActiveTab?.CloneRootEntries() : this.ActiveTab?.CloneRootNodes();
+        var Page = new ExplorerTab(this, InitialRoots: Roots, InitialWorkspace: State,
+            IncomingGrouping: new FolderGrouping(State.Group, State.GroupDescending));
         this.ApplyCurrentUIPreferences(Page);
         Page.SetTabAlias(State.Alias);
         Page.SetTabPinned(Placement?.Pinned ?? State.IsPinned);
         var Pane = Target?.Pane;
-        if (Target is { Dock: { } Dock }) Pane = this.CreateSplitPane(Target.Pane, Dock);
+        if (!StageNativeDrop && Target is { Dock: { } Dock }) Pane = this.CreateSplitPane(Target.Pane, Dock);
         var Accepted = false;
         try
         {
-            this.AttachTab(Page, InsertAt: Placement?.Index, Destination: Pane);
-            if (Target?.Dock is not null) this.UpdatePaneMinimums();
+            if (StageNativeDrop) this.PendingNativeTab = Page;
+            this.AttachTab(Page, Activate: !StageNativeDrop, InsertAt: Placement?.Index, Destination: Pane, UpdateHeaders: !StageNativeDrop);
+            if (!StageNativeDrop && Target?.Dock is not null) this.UpdatePaneMinimums();
             Accepted = await Page.RestoreWorkspaceTabAsync(State, PreserveColumnWidths: true)
                 && this.Tabs.Contains(Page) && string.Equals(Page.TabPath, State.Settings.LastPath, StringComparison.OrdinalIgnoreCase);
-            if (Accepted) this.PersistWorkspaceNow();
+            if (Accepted && !StageNativeDrop)
+            {
+                this.RememberTransferredFolderGrouping(Page);
+                this.PersistWorkspaceNow();
+            }
             return Accepted;
         }
         finally
         {
-            if (!Accepted && !this.WorkspaceClosed && this.Tabs.Contains(Page)) this.CloseTab(Page);
+            if (!Accepted)
+            {
+                if (StageNativeDrop) this.PendingNativeTab = null;
+                if (!this.WorkspaceClosed && this.Tabs.Contains(Page)) this.CloseTab(Page);
+            }
         }
     }
 
-    private bool CanSendTab(ExplorerTab Page) => this.TrackInstances && !this.RestoringWorkspace && this.Tabs.Contains(Page)
-        && Page.CanCaptureWorkspaceTab && !Page.IsOperationBusy && !this.SendingTabs.Contains(Page);
+    private void CompleteNativeDrop(ExplorerTab Page, IncomingTabTarget Target, bool Committed)
+    {
+        if (!ReferenceEquals(this.PendingNativeTab, Page)) return;
+        this.PendingNativeTab = null;
+        if (this.WorkspaceClosed || !this.Tabs.Contains(Page)) return;
+        if (!Committed) { this.CloseTab(Page); return; }
+        this.RememberTransferredFolderGrouping(Page);
+        if (Target.Dock is { } Dock)
+        {
+            var Pane = this.CreateSplitPane(Target.Pane, Dock);
+            this.TransferTab(Page, Target.Pane, Pane);
+            this.UpdatePaneMinimums();
+        }
+        else this.RefreshTabHeaders();
+        this.SelectTab(Page);
+        if (!AppMain.SmokeTest) this.Activate();
+    }
 
-    private WorkspaceState CaptureTabForTransfer(ExplorerTab Page) =>
-        new() { Tabs = [Page.CaptureWorkspaceTab()], UiZoomPercent = this.UiZoomPercent,
-            Width = this.ActualWidth, Height = this.ActualHeight };
+    private bool CanMoveTab(ExplorerTab Page) => this.TrackInstances && !this.RestoringWorkspace && this.Tabs.Contains(Page)
+        && (Page.IsInitialContentReady || Page.CanCaptureWorkspaceTab) && !Page.IsOperationBusy;
+
+    private bool CanSendTab(ExplorerTab Page) => this.TrackInstances && !this.RestoringWorkspace && this.Tabs.Contains(Page)
+        && Page.CanCaptureWorkspaceTab && !Page.IsOperationBusy;
 
     internal void DiscardIncomingTab()
     {
@@ -198,26 +255,6 @@ public partial class MainWindow
         this.RequestExit();
     }
 
-    private async void SendTab(ExplorerTab Page, Guid Ticket)
-    {
-        if (!this.CanSendTab(Page)) return;
-        this.SendingTabs.Add(Page);
-        try
-        {
-            var State = this.CaptureTabForTransfer(Page);
-            if (await TabExchange.SendAsync(Ticket, State)) this.RemoveSentTab(Page, State.Tabs[0].Settings.LastPath);
-        }
-        catch (Exception Error) { Page.ShowTabTransferError(Error); }
-        finally { this.SendingTabs.Remove(Page); }
-    }
-
-    private void RemoveSentTab(ExplorerTab Page, string? Path)
-    {
-        if (this.WorkspaceClosed || !this.Tabs.Contains(Page) || Page.IsOperationBusy
-            || !string.Equals(Page.TabPath, Path, StringComparison.OrdinalIgnoreCase)) return;
-        if (this.Tabs.Count == 1) { this.RemoveTab(Page, Dispose: true); this.Close(); }
-        else this.CloseTab(Page);
-    }
 }
 
 public partial class ExplorerTab

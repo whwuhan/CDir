@@ -53,12 +53,20 @@ public partial class ExplorerTab
         }
         MenuItem Command(MenuItem Menu, string Key) => Menu.Items.OfType<MenuItem>().Single(Item => Equals(Item.Tag, "CDir.Group." + Key));
         void Click(MenuItem Menu, string Key) => Command(Menu, Key).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        bool HasRowNumbers(ExplorerTab Page, int ExpectedRows)
+        {
+            var Rows = Visuals<DataGridRow>(Page.FileGrid).ToArray();
+            return Rows.Length == ExpectedRows && Rows.All(Row =>
+                Visuals<TextBlock>(Row).SingleOrDefault(Text => Text.Name == "RowNumberText")?.Text
+                    == (Page.FileGrid.Items.IndexOf(Row.Item) + 1).ToString());
+        }
         var Measurements = new List<object>();
         try
         {
             await Open(); var Page = Probe!.ActiveTab!;
             Page.SelectPath(Alpha); await Settle();
             var GroupMenu = OpenMenu(Page);
+            Check(HasRowNumbers(Page, 3), "Details numbers begin at one in the current file order");
             Check(GroupMenu.Items.OfType<MenuItem>().Count() == 7 && Command(GroupMenu, "None").IsChecked
                 && !Command(GroupMenu, "Ascending").IsEnabled && !Command(GroupMenu, "Descending").IsEnabled,
                 "The top-right dropdown offers four grouping fields, both directions and None with accurate initial states");
@@ -89,6 +97,7 @@ public partial class ExplorerTab
                 "Descending and Ascending are mutually exclusive grouping directions");
             var Ranks = Page.View!.Cast<FileEntry>().Select(Entry => Entry.ViewGroupOrder).ToArray();
             Check(Ranks.Zip(Ranks.Skip(1)).All(Pair => Pair.First >= Pair.Second), "Size groups follow numeric bucket order rather than translated label order");
+            Check(HasRowNumbers(Page, 3), "Details numbers follow descending group order without counting group headers");
             await Page.ExecuteBackgroundCommandAsync("CDir.Group.TypeName"); await Settle();
             Check(Command(GroupMenu, "TypeName").IsChecked && !Command(GroupMenu, "Size").IsChecked,
                 "Native background grouping commands synchronize the open dropdown");
@@ -101,6 +110,7 @@ public partial class ExplorerTab
             Page.SearchBox.Text = "/file"; await Page.WaitForSearchSmokeAsync(); await Settle();
             Check(Page.FileGroupProperty == nameof(FileEntry.Modified) && Page.View.Cast<FileEntry>().Count() == 2,
                 "Grouping retains the active search filter");
+            Check(HasRowNumbers(Page, 2), "Filtering renumbers the matching entries from one");
             Page.SearchBox.Clear(); await Page.WaitForSearchSmokeAsync();
             GroupMenu.IsSubmenuOpen = false; Page.ColumnMenuButton.ContextMenu!.IsOpen = false;
             await Page.NavigateAsync(ShellLocations.Computer);
@@ -159,7 +169,32 @@ public partial class ExplorerTab
                 && Equals(PinButton(Alpha).Content, "\uE718"),
                 "Unpinning restores the previous column sort and pin action");
 
+            const string Created = "System.DateCreated";
+            var Gamma = Path.Combine(Root, "Gamma.txt");
+            File.WriteAllText(Gamma, "Another file in the newer group");
+            var Today = DateTime.Today;
+            File.SetCreationTime(Alpha, Today.AddDays(-1).AddHours(10));
+            File.SetCreationTime(Beta, Today.AddHours(12));
+            File.SetCreationTime(Gamma, Today.AddHours(10));
+            await Page.RefreshAndFitColumnsAsync();
+            await Page.ExecuteBackgroundCommandAsync("CDir.Group." + Created);
+            await Page.ExecuteBackgroundCommandAsync("CDir.Group.Descending");
+            await Page.ExecuteBackgroundCommandAsync("CDir.Sort." + Created);
+            await Page.ExecuteBackgroundCommandAsync("CDir.Sort.Ascending");
+            await Page.ShellColumnsTask;
+            Probe.PersistWorkspaceNow(); Probe.RequestExit(); Probe = null;
+            await Open(); Page = Probe!.ActiveTab!;
+            await Page.ShellColumnsTask;
+            Check(Page.ColumnsByKey[Created].Visibility == Visibility.Collapsed
+                && Page.View!.Groups?.Cast<System.Windows.Data.CollectionViewGroup>()
+                    .Any(Group => Group.Items.OfType<FileEntry>().Where(Entry => !Entry.IsDirectory)
+                        .Select(Entry => Entry.FullPath).SequenceEqual([Gamma, Beta])) == true
+                && Page.View!.Cast<FileEntry>().Where(Entry => !Entry.IsDirectory).Select(Entry => Entry.FullPath)
+                    .SequenceEqual([Gamma, Beta, Alpha]),
+                "Reopening loads hidden Shell values and restores both group order and sorting within groups without refreshing");
+
             Page.FileGroupProperty = ""; Page.FileGroupDescending = false;
+            Page.SortProperty = nameof(FileEntry.Size); Page.SortDirection = System.ComponentModel.ListSortDirection.Descending;
             var Entries = Enumerable.Range(0, 10000).Select(Index => new FileEntry
             {
                 Name = $"{(char)('A' + Index % 26)} File {Index:00000}.txt", FullPath = Path.Combine(Root, $"Synthetic {Index:00000}.txt"),
@@ -221,6 +256,9 @@ public partial class ExplorerTab
                             Check(Visuals<DataGridRow>(Page.FileGrid).Any(Row => ReferenceEquals(Row.Item, Page.FileGrid.Items[^1]))
                                 && Visuals<DataGridRow>(Page.FileGrid).Count() < 300,
                                 "Virtualized grouped Details scrolling reaches the last file for " + Key);
+                            var LastRow = Visuals<DataGridRow>(Page.FileGrid).Single(Row => ReferenceEquals(Row.Item, Page.FileGrid.Items[^1]));
+                            Check(Visuals<TextBlock>(LastRow).SingleOrDefault(Text => Text.Name == "RowNumberText")?.Text == Entries.Length.ToString(),
+                                "The recycled last row shows its full-list number when grouped by " + Key);
                             Viewer.ScrollToTop(); await Settle();
                         }
                     }

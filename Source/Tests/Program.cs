@@ -152,6 +152,16 @@ internal sealed partial class RegressionRunner
             var Folders = this.Service.GetDirectories(Directory, false);
             Check(Folders.Count == 1 && Folders[0].Name == "子文件夹", "Tree enumeration should include directories only.");
         });
+        this.Test("Tab preload gives up on a folder over budget without returning a partial list", () =>
+        {
+            var Folder = this.MakeDirectory("tab preload");
+            File.WriteAllText(System.IO.Path.Combine(Folder, "one.txt"), "1");
+            File.WriteAllText(System.IO.Path.Combine(Folder, "two.txt"), "2");
+            Check(this.Service.TryReadTabPreload(Folder, false, Limit: 1, CancellationToken.None) is null,
+                "An oversized directory must be opened by normal navigation.");
+            Check(this.Service.TryReadTabPreload(Folder, false, Limit: 2, CancellationToken.None) is { Count: 2 },
+                "A directory exactly at the limit should return the full list.");
+        });
         this.Test("Canceled directory enumeration stops before touching an unavailable path", () =>
         {
             using var Cancellation = new CancellationTokenSource(); Cancellation.Cancel();

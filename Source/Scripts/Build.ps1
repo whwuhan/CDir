@@ -7,6 +7,7 @@ param(
     [ValidateRange(0, 65534)][Nullable[int]]$MajorVersion,
     [switch]$FatalBugFix,
     [switch]$FeatureRelease,
+    [switch]$ResetPatch,
     [ValidateRange(0, 100)]
     [int]$CpuPercent = 0
 )
@@ -21,7 +22,7 @@ $ProjectFile = Join-Path $SourceRoot 'CDir.csproj'
 $DotnetPath = (Get-Command dotnet -ErrorAction Stop).Source
 $RunnerPath = Initialize-QuietRunner
 $BuildArguments = @('--nologo', '--disable-build-servers', '-nr:false', '-p:UseSharedCompilation=false')
-if (-not ($Publish -or $Package) -and ($null -ne $MajorVersion -or $FatalBugFix -or $FeatureRelease)) {
+if (-not ($Publish -or $Package) -and ($null -ne $MajorVersion -or $FatalBugFix -or $FeatureRelease -or $ResetPatch)) {
     throw 'Manual version changes require -Publish or -Package.'
 }
 
@@ -31,7 +32,7 @@ if ($Publish -or $Package) {
         $ReleaseLock = [IO.File]::Open((Join-Path $ProjectRoot 'Build\ReleaseVersion.lock'), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
     } catch { throw 'Another release owns the version lock; wait for it to finish.' }
     try {
-    $ReleasePlan = Get-ReleasePlan -SourceRoot $SourceRoot -MajorVersion $MajorVersion -FatalBugFix:$FatalBugFix -FeatureRelease:$FeatureRelease
+    $ReleasePlan = Get-ReleasePlan -SourceRoot $SourceRoot -MajorVersion $MajorVersion -FatalBugFix:$FatalBugFix -FeatureRelease:$FeatureRelease -ResetPatch:$ResetPatch
     $VersionArguments = @(('-p:Version=' + $ReleasePlan.Version), '-p:IncludeSourceRevisionInInformationalVersion=false')
     $PublishDirectory = Join-Path $ProjectRoot 'Publish\CDirWinX64'
     $Executable = Join-Path $PublishDirectory 'CDir.exe'

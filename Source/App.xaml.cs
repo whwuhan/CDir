@@ -88,6 +88,9 @@ public partial class AppMain : Application
                     using var Receipt = await TabExchange.ReceiveAsync(Ticket.Value, Parent);
                     var Saved = Receipt.State.Tabs.Single();
                     // Restore the received view against the child's own fixture.
+                    if (Saved.Settings.LastPath is { } SentPath && StartupPath is { } Fixture
+                        && Saved.Settings.FolderGroupings is { } Groupings && Groupings.Remove(SentPath, out var Grouping))
+                        Groupings[Fixture] = Grouping;
                     Saved.Settings.LastPath = StartupPath;
                     var Window = new MainWindow(Path.Combine(SmokeRoot!, "TabTransferSettings.json"),
                         RestoreWorkspace: true, InitialWorkspace: Receipt.State, IncomingTab: true)
@@ -102,7 +105,10 @@ public partial class AppMain : Application
                         || Current.Settings.FileView != Saved.Settings.FileView
                         || !Current.ColumnWidths.TryGetValue(nameof(Models.FileEntry.Name), out var Width)
                         || Math.Abs(Width - Saved.ColumnWidths[nameof(Models.FileEntry.Name)]) > 1)
-                        throw new InvalidDataException("The child window did not restore the received tab view.");
+                        throw new InvalidDataException($"The child window did not restore the received tab view "
+                            + $"(restored={Window.RestoredIncomingTab}, alias={Current.Alias}, sort={Current.Sort}/{Saved.Sort}, "
+                            + $"group={Current.Group}/{Saved.Group}, filter={Current.Search}/{Saved.Search}, "
+                            + $"view={Current.Settings.FileView}/{Saved.Settings.FileView}, name width={Current.ColumnWidths.GetValueOrDefault(nameof(Models.FileEntry.Name))}).");
                     await Receipt.ConfirmAsync();
                     Shutdown(0);
                     return;

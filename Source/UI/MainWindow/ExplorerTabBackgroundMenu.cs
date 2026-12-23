@@ -16,6 +16,35 @@ public partial class ExplorerTab
     private bool FileGroupDescending;
     private bool RefreshingFileLayout;
     private Action<string>? FileLayoutStage;
+    private readonly FolderGrouping? IncomingFolderGrouping;
+    internal FolderGrouping CurrentFolderGrouping => new(this.FileGroupProperty, this.FileGroupDescending);
+
+    private void RestoreFolderGrouping()
+    {
+        var Grouping = this.HostWindow.FolderGroupingFor(this.CurrentPath);
+        if (Grouping is null && !this.IsInitialContentReady && this.InitialPath is { } Path && SamePath(Path, this.CurrentPath))
+            Grouping = this.IncomingFolderGrouping;
+        this.ApplyFolderGrouping(Grouping ?? default, Refresh: false);
+    }
+
+    internal void ApplyFolderGrouping(FolderGrouping Grouping, bool Refresh, bool UserAction = false)
+    {
+        var Property = Grouping.Property is { Length: > 0 } Key && this.IsColumnKey(Key) ? Key : "";
+        var Descending = Grouping.Descending;
+        if (Property == this.FileGroupProperty && Descending == this.FileGroupDescending) return;
+        this.FileGroupProperty = Property;
+        this.FileGroupDescending = Descending;
+        if (Refresh && this.View is not null)
+        {
+            this.RefreshBackgroundLayout(Reveal: UserAction, Persist: UserAction);
+            this.LoadHiddenColumnValues(Property);
+        }
+        else
+        {
+            this.FileTiles.Resources["FileViewGrouped"] = !this.IsComputer && Property.Length > 0;
+            this.UpdateGroupingMenu();
+        }
+    }
 
     private MenuItem CreateGroupingMenu()
     {
@@ -62,7 +91,7 @@ public partial class ExplorerTab
     private static readonly string[] BackgroundSortKeys = [nameof(FileEntry.Name), nameof(FileEntry.Modified), nameof(FileEntry.TypeName), nameof(FileEntry.Size)];
     private const long UnspecifiedGroupOrder = long.MaxValue;
 
-    // Sort By and Group By list every column in the column menu, shown or hidden, in
+    // Sort By and Group By list file properties in the column menu, shown or hidden, in
     // display order, using Windows' own column names rather than this application's UI
     // language. Hiding a column must not remove it as a way to sort or group the folder.
     private IReadOnlyList<(string Key, string Header)> ExplorerGroupColumns()
@@ -70,15 +99,16 @@ public partial class ExplorerTab
         var Catalog = this.IsRecycleBin ? RecycleColumnsByKey.Value : WindowsColumnsByKey.Value;
         var EnabledSet = this.Settings.EnabledColumns is { Count: > 0 } List ? new HashSet<string>(List, StringComparer.Ordinal) : null;
         return this.FileGrid.Columns
-            .Where(Column => Column.Visibility == Visibility.Visible || Column.SortMemberPath != nameof(FileEntry.FullPath)
-                && this.ColumnAvailable(Column.SortMemberPath) && EnabledSet?.Contains(Column.SortMemberPath) == true)
+            .Where(Column => Column.SortMemberPath != RowNumberColumnKey
+                && (Column.Visibility == Visibility.Visible || Column.SortMemberPath != nameof(FileEntry.FullPath)
+                    && this.ColumnAvailable(Column.SortMemberPath) && EnabledSet?.Contains(Column.SortMemberPath) == true))
             .OrderBy(Column => Column.DisplayIndex)
             .Select(Column => (Column.SortMemberPath, Catalog.TryGetValue(Column.SortMemberPath, out var Definition)
                 ? Definition.Header : Convert.ToString(Column.Header, LanguageService.Culture) ?? Column.SortMemberPath))
             .ToArray();
     }
 
-    private bool IsColumnKey(string Key) => Key.Length > 0 && this.ColumnsByKey.ContainsKey(Key);
+    private bool IsColumnKey(string Key) => Key != RowNumberColumnKey && this.ColumnsByKey.ContainsKey(Key);
 
     // Visible Windows property columns already have their values; a hidden one is read
     // only once it orders or groups the view, and the view refreshes when they arrive.
@@ -228,7 +258,7 @@ public partial class ExplorerTab
             _ => this.ColumnGroup(Entry, Today).Order
         };
     }
-    private void RefreshBackgroundLayout(bool Reveal = true)
+    private void RefreshBackgroundLayout(bool Reveal = true, bool Persist = true)
     {
         this.CancelInlineRename();
         this.EndMarqueeSelection();
@@ -266,7 +296,7 @@ public partial class ExplorerTab
             else FindVisualChild<ScrollViewer>(this.FileGrid)?.ScrollToTop();
         }
         this.FileLayoutStage?.Invoke("Reveal");
-        this.HostWindow.PersistWorkspaceNow();
+        if (Persist) this.HostWindow.PersistWorkspaceNow();
         this.FileLayoutStage?.Invoke("Persist");
     }
     private async Task PasteShortcutAsync()
@@ -313,10 +343,7 @@ public partial class ExplorerTab
             var Property = Key == "None" ? "" : this.IsColumnKey(Key) ? Key : this.FileGroupProperty;
             var Descending = Key is "Ascending" or "Descending" ? Key == "Descending" : this.FileGroupDescending;
             if (Property == this.FileGroupProperty && Descending == this.FileGroupDescending) { this.UpdateGroupingMenu(); return true; }
-            this.FileGroupProperty = Property;
-            this.FileGroupDescending = Descending;
-            this.RefreshBackgroundLayout();
-            this.LoadHiddenColumnValues(this.FileGroupProperty);
+            this.HostWindow.RememberFolderGrouping(this, new(Property, Descending));
         }
         else if (Verb == "CDir.Customize")
         {

@@ -16,7 +16,9 @@ public partial class ExplorerTab
         var InitialEnabled = this.Settings.ShowGridLines;
         var InitialPath = this.CurrentPath;
         var InitialSearch = this.SearchBox.Text;
-        var InitialColumnWidth = this.FileGrid.Columns[0].Width;
+        var FirstVisibleColumn = this.FileGrid.Columns.Where(Column => Column.Visibility == Visibility.Visible)
+            .MinBy(Column => Column.DisplayIndex)!;
+        var InitialColumnWidth = FirstVisibleColumn.Width;
         var Fixture = Path.Combine(Path.GetTempPath(), "CDirGridLines-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Fixture);
         var SettingsFile = Path.Combine(Fixture, "settings.json");
@@ -88,23 +90,26 @@ public partial class ExplorerTab
                 "Loading a saved enabled preference restores the rendered grid");
 
             // Preferences may refit columns immediately; compare with the current layout.
+            var Scroll = FindVisualChild<ScrollViewer>(this.FileGrid)!;
+            Scroll.ScrollToHorizontalOffset(0);
+            await Settle();
             var BeforeResize = RenderGuides();
-            this.FileGrid.Columns[0].Width = new DataGridLength(this.FileGrid.Columns[0].ActualWidth + 40);
+            FirstVisibleColumn.Width = new DataGridLength(FirstVisibleColumn.ActualWidth + 40);
             await Settle();
             var Resized = RenderGuides();
-            Check(Math.Abs(Resized.Columns[0] - BeforeResize.Columns[0] - 40) <= 1,
-                "Vertical grid lines follow resized column boundaries");
-            this.FileGrid.Columns[0].Width = new DataGridLength(this.FileGrid.ActualWidth + 120);
+            Check(BeforeResize.Columns.Length > 0 && Resized.Columns.Length > 0
+                && Math.Abs(Resized.Columns[0] - BeforeResize.Columns[0] - 40) <= 1,
+                $"Vertical grid lines follow resized column boundaries (before={string.Join(',', BeforeResize.Columns)}, after={string.Join(',', Resized.Columns)}, offset={Scroll.HorizontalOffset})");
+            FirstVisibleColumn.Width = new DataGridLength(this.FileGrid.ActualWidth + 120);
             await Settle();
             var BeforeScroll = RenderGuides();
-            var Scroll = FindVisualChild<ScrollViewer>(this.FileGrid)!;
             Scroll.ScrollToHorizontalOffset(240);
             await Settle();
             var Scrolled = RenderGuides();
             Check(Scroll.HorizontalOffset > 0 && Scrolled.Columns.Length > 0
                 && !Scrolled.Columns.SequenceEqual(BeforeScroll.Columns),
                 "Horizontal scrolling keeps the guides aligned with the scrolled columns");
-            this.FileGrid.Columns[0].Width = InitialColumnWidth;
+            FirstVisibleColumn.Width = InitialColumnWidth;
             Scroll.ScrollToHorizontalOffset(0);
             await Settle();
 
@@ -162,7 +167,7 @@ public partial class ExplorerTab
         finally
         {
             this.SearchBox.Text = "";
-            this.FileGrid.Columns[0].Width = InitialColumnWidth;
+            FirstVisibleColumn.Width = InitialColumnWidth;
             this.ChangeGridLines(InitialEnabled);
             await this.NavigateAsync(InitialPath, RecordHistory: false);
             this.SearchBox.Text = InitialSearch;

@@ -1,6 +1,6 @@
 <Project>
   <PropertyGroup>
-    <Version>3.6.90</Version>
-    <LastPublishedSourceHash>06C99EC516AE7A763D90D565336F8A11378FEB002AC4A6A4B02AC5DA766F7EC0</LastPublishedSourceHash>
-  <LastPublishedVersion>3.6.90</LastPublishedVersion></PropertyGroup>
+    <Version>3.7.0</Version>
+    <LastPublishedSourceHash>DC13D838B9F02BD1BB971044223945E4149727C86C319DC979430251C3C49B4B</LastPublishedSourceHash>
+  <LastPublishedVersion>3.7.0</LastPublishedVersion></PropertyGroup>
 </Project>

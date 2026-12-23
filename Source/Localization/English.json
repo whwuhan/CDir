@@ -206,6 +206,7 @@
   "MoveComplete": "Move complete",
   "MovingFiles": "Moving files…",
   "NameColumn": "Name",
+  "RowNumberColumn": "No.",
   "AbsolutePathColumn": "Absolute Path",
   "NewFolder": "New Folder",
   "NewFolderTooltip": "New folder (Ctrl + Shift + N)",

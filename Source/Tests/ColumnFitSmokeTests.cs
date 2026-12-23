@@ -29,7 +29,12 @@ public partial class ExplorerTab
         File.WriteAllText(Path.Combine(Folder, LongName), "Longest");
         var Empty = Directory.CreateDirectory(Path.Combine(Root, "Empty")).FullName;
         var SettingsFile = Path.Combine(Root, "Settings.json");
-        File.WriteAllText(SettingsFile, JsonSerializer.Serialize(new AppSettings { LastPath = Folder, ExitOnClose = true }));
+        var Settings = new AppSettings { LastPath = Folder, ExitOnClose = true };
+        File.WriteAllText(SettingsFile, JsonSerializer.Serialize(Settings));
+        File.WriteAllText(SettingsFile + ".workspace.json", JsonSerializer.Serialize(new WorkspaceState
+        {
+            Tabs = [new WorkspaceTabState { Settings = Settings, ColumnWidths = new() { [RowNumberColumnKey] = 68 } }]
+        }));
         MainWindow? Probe = null;
         async Task Settle() { await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle); Probe!.UpdateLayout(); }
         async Task Open()
@@ -70,6 +75,10 @@ public partial class ExplorerTab
         {
             await Open();
             var A = Probe!.ActiveTab!; A.SetTabAlias("Fit Column");
+            var Number = A.RowNumberColumn;
+            Check(Number.Width.IsAuto && Number.ActualWidth > 0 && Number.ActualWidth < 68
+                && !A.CaptureWorkspaceTab().ColumnWidths.ContainsKey(ColumnWidthKey(Number)),
+                "An older sequence column width is replaced by content sizing that stays automatic when saved");
             var B = Probe.AddTab(); await B.WaitUntilReadyAsync(); B.SetTabAlias("Independent Tab"); Probe.SelectTab(A); await Settle();
             var Name = Column(A, nameof(FileEntry.Name)); var Other = Column(B, nameof(FileEntry.Name));
             var OtherWidth = (Other.Width.UnitType, Other.Width.Value);
@@ -91,6 +100,10 @@ public partial class ExplorerTab
                 "The fit menu keeps readable menu fonts and compact item spacing");
             Capture("ColumnFitMenu", Menu, Menu.ActualWidth, Menu.ActualHeight);
             Menu.IsOpen = false; Fit.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); await Settle();
+            var NumberWidth = Math.Max(TextWidth(A, Number.Header.ToString()!, Header(A, Number).FontSize) + 17,
+                TextWidth(A, "888", A.FileGrid.FontSize) + 16);
+            Check(Number.Width.IsAbsolute && Math.Abs(Number.ActualWidth - NumberWidth) <= 3,
+                "Fitting the sequence column measures its header and the largest row number without a sort gutter");
             var NameCellAllowance = 42 + 12 + FilePinButtonWidth;
             var ContentWidth = TextWidth(A, LongName, A.FileGrid.FontSize) + NameCellAllowance;
             Check(Name.Width.IsAbsolute && Name.ActualWidth >= ContentWidth && Name.ActualWidth <= ContentWidth + 5,
@@ -126,12 +139,15 @@ public partial class ExplorerTab
             Check(Name.ActualWidth >= HeaderWidth && Name.ActualWidth <= HeaderWidth + 5,
                 "An empty folder fits the complete header and sort gutter using the configured header font");
             var SavedWidth = Name.ActualWidth;
+            var SavedNumberWidth = Number.ActualWidth;
             Check(A.ChangeShortcut("ToggleSidebar", "Alt+1") && A.CaptureSaveSettings().ShortcutDefaultsRevision == 1,
                 "The one-time shortcut upgrade marker is included in saved preferences");
             Probe.PersistWorkspaceNow(); Probe.RequestExit(); Probe = null; await Open();
             A = Probe!.Tabs.Single(Page => Page.TabAlias == "Fit Column"); Probe.SelectTab(A); await Settle();
             Check(Math.Abs(Column(A, nameof(FileEntry.Name)).ActualWidth - SavedWidth) < 1,
                 "A fitted column narrower than the initial minimum survives workspace restoration");
+            Check(Math.Abs(A.RowNumberColumn.ActualWidth - SavedNumberWidth) < 1,
+                "A compact sequence column width survives workspace restoration");
             Check(A.ShortcutBindings["ToggleSidebar"] == "Alt+1", "A personal sidebar reassignment to Alt+1 survives a complete workspace reload");
             await A.NavigateAsync(Folder, RecordHistory: false); await Settle();
             await Press(A.FileGrid, Key.E, ModifierKeys.Alt);

@@ -86,6 +86,15 @@ public partial class ExplorerTab
                 var Arrow = (ShapePath)Header.Template.FindName("SortArrow", Header);
                 // Enter the native header click handler without moving the desktop pointer or sending global input.
                 var Click = typeof(DataGridColumnHeader).GetMethod("OnClick", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                if (Column == this.RowNumberColumn)
+                {
+                    var Sort = (this.SortProperty, this.SortDirection);
+                    Click.Invoke(Header, null);
+                    Check((this.SortProperty, this.SortDirection) == Sort && Arrow.Visibility == Visibility.Collapsed
+                        && Column.CanUserResize && !Column.CanUserReorder,
+                        "The resizable number header has no sort gutter and its click leaves file sorting unchanged");
+                    continue;
+                }
                 Column.SortDirection = null;
                 for (var Step = 0; Step < 3; Step++)
                 {

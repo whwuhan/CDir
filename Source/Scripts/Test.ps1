@@ -13,6 +13,7 @@ param(
     [ValidateRange(0, 65534)][Nullable[int]]$MajorVersion,
     [switch]$FatalBugFix,
     [switch]$FeatureRelease,
+    [switch]$ResetPatch,
     [switch]$Published
 )
 $ErrorActionPreference = 'Stop'
@@ -28,6 +29,7 @@ if ($Published -and ($Group.Count -gt 0 -or $UIGroup.Count -eq 0)) { throw '-Pub
 if ($PublishConfiguration -and ($UIGroup.Count -eq 0 -or $Published -or $SkipBuild)) {
     throw '-PublishConfiguration requires UI groups and a fresh build; do not combine it with -Published or -SkipBuild.'
 }
+if ($ResetPatch -and -not $PublishConfiguration) { throw '-ResetPatch requires -PublishConfiguration to test the release candidate.' }
 if ($FatalBugFix -and -not $PublishConfiguration) { throw '-FatalBugFix requires -PublishConfiguration to test the release candidate.' }
 if ($FeatureRelease -and -not $PublishConfiguration) { throw '-FeatureRelease requires -PublishConfiguration to test the release candidate.' }
 if ($null -ne $MajorVersion -and -not $PublishConfiguration) { throw '-MajorVersion requires -PublishConfiguration to test the release candidate.' }
@@ -78,7 +80,7 @@ try {
             $UIBuildArguments = @('build', (Join-Path $SourceRoot 'CDir.csproj'), '-c', $Configuration)
             if ($PublishConfiguration) {
                 . (Join-Path $PSScriptRoot 'ReleaseVersion.ps1')
-                $ReleasePlan = Get-ReleasePlan -SourceRoot $SourceRoot -MajorVersion $MajorVersion -FatalBugFix:$FatalBugFix -FeatureRelease:$FeatureRelease
+                $ReleasePlan = Get-ReleasePlan -SourceRoot $SourceRoot -MajorVersion $MajorVersion -FatalBugFix:$FatalBugFix -FeatureRelease:$FeatureRelease -ResetPatch:$ResetPatch
                 Write-Host ('Testing release candidate: v' + $ReleasePlan.Version + ' (version will not be advanced).')
                 $UIBuildArguments += @('--no-incremental', '-r', 'win-x64', '--self-contained', 'true',
                     '-p:PublishSingleFile=false', '-p:PublishTrimmed=false', '-p:DebugType=None', '-p:DebugSymbols=false',

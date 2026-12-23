@@ -42,6 +42,24 @@ public partial class ExplorerTab
             Check(DisabledReads == 0 && this.Entries.Where(Entry => Entry.IsDirectory).All(Entry => Entry.Size is null)
                 && this.Entries.Single(Entry => SamePath(Entry.FullPath, FilePath)).Size == 123,
                 "Unchecked folder-size calculation performs no scans and preserves normal file sizes");
+            var OriginalSort = this.SortProperty;
+            this.SortProperty = nameof(FileEntry.Size);
+            this.ApplySort();
+            var ViewChanges = 0;
+            void CountViewChanges(object? Sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs E) => ViewChanges++;
+            this.View!.CollectionChanged += CountViewChanges;
+            try
+            {
+                this.SetTabSelected(false);
+                this.SetTabSelected(true);
+                Check(ViewChanges == 0, "Selecting a size-sorted tab with folder totals disabled does not refresh its file view");
+            }
+            finally
+            {
+                this.View.CollectionChanged -= CountViewChanges;
+                this.SortProperty = OriginalSort;
+                this.ApplySort();
+            }
             this.ReadFolderSize = Reader;
             await this.RunPreferencesSmokeChecksAsync(Passed, CalculateFolderSizes: true);
             var NestedEntry = this.Entries.Single(Entry => SamePath(Entry.FullPath, Nested));
@@ -76,7 +94,7 @@ public partial class ExplorerTab
                 OffUi = !Dispatcher.CheckAccess(); Started.TrySetResult(Token);
                 return await Release.Task;
             };
-            await this.RefreshAsync(true);
+            await this.RefreshAsync(true, RebuildRows: true);
             var Stale = this.Entries.First(Entry => Entry.IsDirectory);
             var Pending = this.FolderSizeTask;
             AppMain.RecordSmokeProgress($"Folder sizes: waiting for blocked reader (entries={this.Entries.Count}, active={this.IsTabSelected}, hidden={string.Join(',', this.Settings.HiddenColumns ?? [])}, task={Pending.Status})");

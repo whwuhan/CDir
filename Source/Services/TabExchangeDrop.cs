@@ -12,7 +12,10 @@ internal static partial class TabExchange
         ? $"CDir.TestTabDrop.{ProcessId}" : $"CDir.TabDrop.{ProcessId}";
     private sealed record NativeDrop(int X, int Y, WorkspaceTabState Tab, long Handle = 0);
 
-    internal static async Task<bool> TrySendDetachedTabAsync(int Target, int X, int Y, WorkspaceTabState Tab, long Handle = 0)
+    internal static Task<bool> TrySendDetachedTabAsync(int Target, int X, int Y, WorkspaceTabState Tab, long Handle = 0) =>
+        Task.Run(() => SendDetachedTabAsync(Target, X, Y, Tab, Handle));
+
+    private static async Task<bool> SendDetachedTabAsync(int Target, int X, int Y, WorkspaceTabState Tab, long Handle)
     {
         if (AppMain.SmokeTest ? Target != Environment.ProcessId : !InstanceWorkspaceService.IsUserInstance(Target)) return false;
         using var Timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
@@ -26,6 +29,8 @@ internal static partial class TabExchange
             await Pipe.WriteAsync(BitConverter.GetBytes(Bytes.Length), Timeout.Token).ConfigureAwait(false);
             await Pipe.WriteAsync(Bytes, Timeout.Token).ConfigureAwait(false);
             var Reply = new byte[1];
+            if (await Pipe.ReadAsync(Reply, Timeout.Token).ConfigureAwait(false) != 1 || Reply[0] != 1) return false;
+            await Pipe.WriteAsync(Reply, Timeout.Token).ConfigureAwait(false);
             return await Pipe.ReadAsync(Reply, Timeout.Token).ConfigureAwait(false) == 1 && Reply[0] == 1;
         }
         catch (Exception Error) when (Error is IOException or TimeoutException or OperationCanceledException
@@ -36,7 +41,7 @@ internal static partial class TabExchange
         }
     }
 
-    internal static async Task ListenForDetachedDropsAsync(Func<long, int, int, WorkspaceTabState, Task<bool>> Import, CancellationToken Stop)
+    internal static async Task ListenForDetachedDropsAsync(Func<long, int, int, WorkspaceTabState, Task<Action<bool>?>> Import, CancellationToken Stop)
     {
         while (!Stop.IsCancellationRequested)
         {
@@ -55,8 +60,22 @@ internal static partial class TabExchange
                 var Bytes = new byte[Size];
                 await Pipe.ReadExactlyAsync(Bytes, Request.Token).ConfigureAwait(false);
                 var Drop = JsonSerializer.Deserialize<NativeDrop>(Bytes);
-                var Accepted = Drop?.Tab?.Settings is not null && await Import(Drop.Handle, Drop.X, Drop.Y, Drop.Tab).ConfigureAwait(false);
-                await Pipe.WriteAsync(new byte[] { Accepted ? (byte)1 : (byte)0 }, Stop).ConfigureAwait(false);
+                var Complete = Drop?.Tab?.Settings is not null ? await Import(Drop.Handle, Drop.X, Drop.Y, Drop.Tab).ConfigureAwait(false) : null;
+                var Committed = false;
+                try
+                {
+                    using var Decision = CancellationTokenSource.CreateLinkedTokenSource(Stop);
+                    Decision.CancelAfter(TimeSpan.FromSeconds(5));
+                    var Reply = new byte[] { Complete is not null ? (byte)1 : (byte)0 };
+                    await Pipe.WriteAsync(Reply, Decision.Token).ConfigureAwait(false);
+                    // Keep the recipient hidden until the source agrees to transfer ownership.
+                    if (Complete is not null && await Pipe.ReadAsync(Reply, Decision.Token).ConfigureAwait(false) == 1 && Reply[0] == 1)
+                    {
+                        await Pipe.WriteAsync(Reply, Decision.Token).ConfigureAwait(false);
+                        Committed = true;
+                    }
+                }
+                finally { Complete?.Invoke(Committed); }
             }
             catch (Exception Error) when (Error is IOException or UnauthorizedAccessException or ArgumentException
                 or InvalidOperationException or JsonException or OperationCanceledException or System.ComponentModel.Win32Exception)

@@ -11,32 +11,29 @@ namespace CDir.UI;
 
 public partial class MainWindow
 {
-    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "GetCursorPos")]
-    private static extern bool GetTabCursor(out System.Drawing.Point Cursor);
-
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    private static extern bool GetWindowRect(IntPtr Window, out DragWindowRect Bounds);
-
-    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
-    private struct DragWindowRect
-    {
-        public int Left, Top, Right, Bottom;
-    }
-
-    // During OLE drag the pointer can leave every WPF HWND. Mouse.SetCursor
-    // then has no active input provider, so set the native drag cursor directly.
-    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "LoadCursorW")]
-    private static extern IntPtr LoadDragCursor(IntPtr Instance, IntPtr Resource);
-    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SetCursor")]
-    private static extern IntPtr SetDragCursor(IntPtr Cursor);
-
     internal const string TabDragFormat = "CDir.TabHeader";
     internal sealed record TabDragPayload(MainWindow Owner, ExplorerTab Page, Guid Ticket = default);
+    private sealed record TabDropHeader(DetachedTabWindow.PreviewHeader Page)
+    {
+        public bool IsDropPreview => true;
+    }
+    private readonly record struct TabPreviewPlacement(WorkspacePaneView Pane, bool PinnedRow, double X, double ScrollOffset,
+        Size RowSize, Size HeadersSize, int Count, DetachedTabWindow.PreviewHeader Header, ExplorerTab? DraggedPage);
+    private readonly record struct LiveTabPlacement(FrameworkElement Container, double Left, double Width, double Slot,
+        double ScrollOffset, Size HeadersSize, int Count);
     private const double TabStripMargin = 16;
     private (ExplorerTab Page, Point Origin, Point GrabPoint)? TabDragCandidate;
     private long LastTabDragScrollAt;
+    private readonly List<FrameworkElement> ShiftedTabPreviewElements = [];
+    private FrameworkElement? HiddenTabPreviewSource;
+    private TabPreviewPlacement? VisibleTabPreview;
+    private LiveTabPlacement? VisibleLiveTabPreview;
+    private double VisibleTabPreviewWidth;
+    private FrameworkElement? TabPointerVisual;
+    private FrameworkElement? RaisedTabPointerContainer;
+    private TranslateTransform? TabPointerTranslation;
     internal TabDragPayload? ActiveTabDrag;
-    internal Func<DependencyObject, object, DragDropEffects, DragDropEffects> StartTabDragDrop = DragDrop.DoDragDrop;
+    internal Func<DetachedTabWindow.MoveInput>? ReadTabDragInputForTests;
 
     private TabHeader? DragHeaderFromSource(DependencyObject? Source)
     {
@@ -54,6 +51,7 @@ public partial class MainWindow
     internal bool PrepareTabDrag(DependencyObject Source, int ClickCount, Point Position)
     {
         this.TabDragCandidate = null;
+        if (this.TabWindowDragActive) return false;
         if (this.PaneFromSource(Source) is { } Pane) this.ActivatePane(Pane);
         if (ClickCount != 1 || this.DragHeaderFromSource(Source) is not { } Header || !this.Tabs.Contains(Header.Page)) return false;
         var GrabPoint = new Point(40, 12);
@@ -66,20 +64,6 @@ public partial class MainWindow
         }
         this.TabDragCandidate = (Header.Page, Position, GrabPoint);
         return true;
-    }
-
-    internal static bool UseDetachCursor(DragDropEffects Effect, bool Outside, bool CanSend) =>
-        (Effect & ~DragDropEffects.Scroll) == DragDropEffects.None && Outside && CanSend;
-
-    private Point? DetachedTabPosition(ExplorerTab Page, IntPtr SourceWindow, bool ButtonHeld = false)
-    {
-        if (!GetTabCursor(out var Cursor) || !GetWindowRect(SourceWindow, out var Bounds)) return null;
-        var Screen = new Point(Cursor.X, Cursor.Y);
-        var Outside = Cursor.X < Bounds.Left || Cursor.X >= Bounds.Right || Cursor.Y < Bounds.Top || Cursor.Y >= Bounds.Bottom;
-        // Keep OLE routing alive across the navigation controls so the pointer
-        // can reach a split edge in the same window.
-        return Outside || (!ButtonHeld || this.Tabs.Count == 1) && this.IsTabDetachPosition(Page, this.PointFromScreen(Screen))
-            ? Screen : null;
     }
 
     internal bool IsTabDetachPosition(ExplorerTab Page, Point WindowPoint)
@@ -106,22 +90,18 @@ public partial class MainWindow
     internal bool TryStartTabDrag(Point Position, bool LeftPressed)
     {
         if (!LeftPressed) { this.TabDragCandidate = null; return false; }
-        if (this.ActiveTabDrag is not null || this.TabDragCandidate is not { } Candidate) return false;
+        if (this.TabWindowDragActive || this.ActiveTabDrag is not null || this.TabDragCandidate is not { } Candidate) return false;
         if (Math.Abs(Position.X - Candidate.Origin.X) < SystemParameters.MinimumHorizontalDragDistance
             && Math.Abs(Position.Y - Candidate.Origin.Y) < SystemParameters.MinimumVerticalDragDistance) return false;
         this.TabDragCandidate = null;
         if (!this.Tabs.Contains(Candidate.Page)) return false;
         if (Mouse.Captured is UIElement Captured && this.DragHeaderFromSource(Captured)?.Page == Candidate.Page)
             Captured.ReleaseMouseCapture();
-        var Result = this.RunTabDragLoop(Candidate.Page, Candidate.GrabPoint);
-        if (Result.Bounds is not null || Result.Attachment is not null)
-            this.MoveTabBetweenWindows(Candidate.Page, Result);
-        else if (Result.Ticket is { } Ticket) this.SendTab(Candidate.Page, Ticket);
+        this.StartTabPointerDrag(Candidate.Page, Candidate.GrabPoint);
         return true;
     }
 
-    private sealed record TabDragResult(TabWindowBounds? Bounds = null, bool TakeOver = false, bool Canceled = false,
-        Guid? Ticket = null, DetachedTabWindow.Drop? Attachment = null);
+    private sealed record TabDragResult(TabWindowBounds? Bounds, Point? MoveFrom, DetachedTabWindow.Drop? Attachment);
 
     private TabWindowBounds TabBoundsAt(Point Pointer, Point GrabPoint)
     {
@@ -132,103 +112,103 @@ public partial class MainWindow
         return DetachedTabWindow.AtPointer(Pointer, GrabPoint, ChromeHeight, Size, Dpi);
     }
 
-    private TabDragResult RunTabDragLoop(ExplorerTab Page, Point GrabPoint)
+    private async void StartTabPointerDrag(ExplorerTab Page, Point GrabPoint)
     {
-        var Ticket = Guid.NewGuid();
-        var Payload = new TabDragPayload(this, Page, Ticket);
+        var Payload = new TabDragPayload(this, Page);
         var Data = new DataObject();
         Data.SetData(TabDragFormat, Payload);
-        if (this.TrackInstances)
-        {
-            Data.SetData(TabExchange.Format, new System.IO.MemoryStream(Ticket.ToByteArray()), false);
-            if (Page.IsTabPinned) Data.SetData(TabExchange.PinnedFormat, new System.IO.MemoryStream([1]), false);
-        }
-        this.LocalTabDrop = false;
-        TabWindowBounds? Release = null;
-        DetachedTabWindow.Drop? Attachment = null;
-        var TakeOver = false;
-        var Canceled = false;
-        var Source = this.TabBar;
         var SourceWindow = new WindowInteropHelper(this).Handle;
-        var LastEffect = DragDropEffects.None;
-        var Ending = false;
-
-        void Continue(object Sender, QueryContinueDragEventArgs E)
-        {
-            if (Ending) return;
-            if (E.EscapePressed || E.Action == DragAction.Cancel
-                || (E.KeyStates & (DragDropKeyStates.RightMouseButton | DragDropKeyStates.MiddleMouseButton)) != 0)
-            {
-                Ending = Canceled = true;
-                E.Action = DragAction.Cancel;
-                E.Handled = true;
-                return;
-            }
-            if (!this.CanSendTab(Page)) return;
-            var Held = (E.KeyStates & DragDropKeyStates.LeftMouseButton) != 0;
-            var Hit = DetachedTabWindow.FindDropAtCursor(IntPtr.Zero);
-            if (Hit is { } Peer && Peer.Window != SourceWindow && DetachedTabWindow.IsTabWindow(Peer))
-            {
-                // Let the foreign OLE target preview and receive its drop. A
-                // quick local release may land before OLE sent it DragOver.
-                if (Held || (LastEffect & DragDropEffects.Move) != 0) return;
-                if (FindLocalTabWindow(Peer) is { } Target
-                    && Target.IncomingTabTargetAt(Target.PointFromScreen(new Point(Peer.X, Peer.Y))) is not null)
-                    Attachment = Peer;
-                else if (Peer.Process != Environment.ProcessId)
-                {
-                    Attachment = Peer;
-                    Release = this.TabBoundsAt(new Point(Peer.X, Peer.Y), GrabPoint);
-                }
-            }
-            if (Attachment is null && UseDetachCursor(LastEffect, true, true)
-                && this.DetachedTabPosition(Page, SourceWindow, ButtonHeld: Held) is { } Pointer)
-            {
-                Release = this.TabBoundsAt(Pointer, GrabPoint);
-                TakeOver = Held;
-            }
-            if (Release is null && Attachment is null) return;
-            Ending = true;
-            // Release OLE capture before moving the window or attaching to another strip.
-            E.Action = DragAction.Cancel;
-            E.Handled = true;
-        }
-
-        void Feedback(object Sender, GiveFeedbackEventArgs E)
-        {
-            LastEffect = E.Effects;
-            if (Ending || !this.CanSendTab(Page)
-                || !UseDetachCursor(E.Effects, this.DetachedTabPosition(Page, SourceWindow, ButtonHeld: true).HasValue, true)) return;
-            const int ArrowCursorResource = 32512; // IDC_ARROW
-            SetDragCursor(LoadDragCursor(IntPtr.Zero, (IntPtr)ArrowCursorResource));
-            E.UseDefaultCursors = false;
-            E.Handled = true;
-        }
-
-        Source.AddHandler(DragDrop.PreviewQueryContinueDragEvent, new QueryContinueDragEventHandler(Continue), handledEventsToo: true);
-        Source.AddHandler(DragDrop.PreviewGiveFeedbackEvent, new GiveFeedbackEventHandler(Feedback), handledEventsToo: true);
+        var ActiveBeforeDrag = this.ActivePane;
+        ReleasedTabMove? Release;
         this.ActiveTabDrag = Payload;
         try
         {
-            var Effect = this.StartTabDragDrop(Source, Data, DragDropEffects.Move);
-            if (!this.LocalTabDrop && !Canceled && Attachment is null && Release is null && Effect == DragDropEffects.None
-                && !DetachedTabWindow.IsLeftButtonDown && this.CanSendTab(Page)
-                && this.DetachedTabPosition(Page, SourceWindow) is { } Drop)
-                Release = this.TabBoundsAt(Drop, GrabPoint);
-            return this.LocalTabDrop ? new()
-                : new(Release, TakeOver, Canceled, Release is null && Attachment is null && Effect == DragDropEffects.Move ? Ticket : null,
-                    Attachment);
+            Release = AppMain.SmokeTest && this.ReadTabDragInputForTests is { } ReadTestInput
+                ? await Track(ReadTestInput, () => Task.Delay(16))
+                : await DetachedTabWindow.WithPointerCaptureAsync(this, SourceWindow, Track);
         }
         finally
         {
-            Ending = true;
-            Source.RemoveHandler(DragDrop.PreviewGiveFeedbackEvent, new GiveFeedbackEventHandler(Feedback));
-            Source.RemoveHandler(DragDrop.PreviewQueryContinueDragEvent, new QueryContinueDragEventHandler(Continue));
             this.ActiveTabDrag = null;
-            this.ClearTabDropFeedback();
-            this.ClearSplitFeedback();
-            Mouse.UpdateCursor();
+            this.ClearIncomingTabFeedback();
         }
+        if (Release is not null) await this.CompleteTabMoveAsync(Page, Release);
+
+        async Task<ReleasedTabMove?> Track(Func<DetachedTabWindow.MoveInput> ReadInput, Func<Task> WaitForInput)
+        {
+            var Result = await this.TrackTabPointerAsync(Page, GrabPoint, Data, SourceWindow, ActiveBeforeDrag, ReadInput, WaitForInput);
+            if (Result is null || Result.Bounds is null && Result.Attachment is null) return null;
+            this.ActiveTabDrag = null;
+            this.ClearIncomingTabFeedback();
+            return await this.TrackTabMoveAsync(Page, ActiveBeforeDrag, Result, GrabPoint, ReadInput, WaitForInput);
+        }
+    }
+
+    private async Task<TabDragResult?> TrackTabPointerAsync(ExplorerTab Page, Point GrabPoint, IDataObject Data,
+        IntPtr SourceWindow, WorkspacePaneView ActiveBeforeDrag, Func<DetachedTabWindow.MoveInput> ReadInput,
+        Func<Task>? WaitForInput = null)
+    {
+        WaitForInput ??= () => Task.Delay(16);
+        System.Drawing.Point? LastPosition = null;
+        while (!this.WorkspaceClosed && this.Tabs.Contains(Page))
+        {
+            var Input = ReadInput();
+            if (Input.Canceled)
+            {
+                this.ActivatePane(ActiveBeforeDrag);
+                return null;
+            }
+            if (Input.Position is null && Input.ButtonDown)
+            {
+                await WaitForInput();
+                continue;
+            }
+            if ((Input.Position ?? LastPosition) is not { } Cursor) return null;
+            LastPosition = Cursor;
+            var Screen = new Point(Cursor.X, Cursor.Y);
+            var Position = this.PointFromScreen(Screen);
+            var Inside = new Rect(this.RenderSize).Contains(Position);
+            var Strip = this.TabStripAt(Position);
+            if (Strip is null && this.CanMoveTab(Page))
+            {
+                var Detached = !Inside || this.IsTabDetachPosition(Page, Position);
+                if (Detached && Input.ButtonDown && Inside)
+                    return new(this.TabBoundsAt(Screen, GrabPoint), Screen, null);
+                var Hit = DetachedTabWindow.FindDrop(Cursor);
+                var Peer = Hit is { } Other && Other.Window != SourceWindow && DetachedTabWindow.IsTabWindow(Other) ? Hit : null;
+                if (Peer is not null || Detached)
+                {
+                    if (Peer is { } Destination && FindLocalTabWindow(Destination) is { } Window)
+                    {
+                        var Local = Window.PointFromScreen(Screen);
+                        if (Input.ButtonDown && Window.CanPreviewIncomingTab && Window.TabStripAt(Local) is not null)
+                            return new(null, Screen, Destination);
+                        if (!Input.ButtonDown && Window.IncomingTabTargetAt(Local) is not null)
+                            return new(null, null, Destination);
+                    }
+                    return new(this.TabBoundsAt(Screen, GrabPoint), Input.ButtonDown ? Screen : null, Peer);
+                }
+            }
+            if (Strip is not null)
+            {
+                this.ActivatePane(Strip);
+                var Row = this.TabRowAt(Strip, Position);
+                var Pinned = ReferenceEquals(Row, Strip.PinnedTabRow);
+                var RowPoint = this.TranslatePoint(Position, Row);
+                if (!Input.ButtonDown) { this.CompleteTabDrop(Data, Pinned, RowPoint); return new(null, null, null); }
+                this.UpdateTabDragFeedback(Data, Pinned, RowPoint, EnsureLayout: false, GrabX: GrabPoint.X);
+            }
+            else if (this.SplitTargetAt(Position) is { } Pane)
+            {
+                var PanePoint = this.TranslatePoint(Position, Pane);
+                if (!Input.ButtonDown) { this.CompleteSplitDrop(Data, Pane, PanePoint); return new(null, null, null); }
+                this.UpdateSplitFeedback(Data, Pane, PanePoint);
+            }
+            else this.ClearIncomingTabFeedback();
+            if (!Input.ButtonDown) return new(null, null, null);
+            await WaitForInput();
+        }
+        return null;
     }
 
     private void TabHeaderDragMouseDown(object Sender, MouseButtonEventArgs E)
@@ -258,66 +238,219 @@ public partial class MainWindow
         var Row = PinnedRow ? this.PinnedTabRow : this.NormalTabRow;
         var Items = PinnedRow ? this.PinnedTabHeaders : this.TabHeaders;
         if (EnsureLayout) Items.UpdateLayout();
-        var DraggedPage = Page;
-        var TargetPinned = Pinned;
-        var Others = this.Headers.Where(Header => ReferenceEquals(Header.Page.Parent, this.TabPages) && Header.Page.IsTabPinned == TargetPinned
-            && !ReferenceEquals(Header.Page, DraggedPage)).ToArray();
+        var Pages = this.TabPages;
+        var HasNeighbor = false;
         var Slot = 0;
-        foreach (var Header in Others)
+        foreach (var Header in this.Headers)
         {
+            if (ReferenceEquals(Header.Page, Page) || Header.Page.IsTabPinned != Pinned || !ReferenceEquals(Header.Page.Parent, Pages))
+                continue;
             if (Items.ItemContainerGenerator.ContainerFromItem(Header) is not FrameworkElement Container) return false;
+            HasNeighbor = true;
             var Left = Container.TranslatePoint(new Point(), Row).X;
+            MarkerX = Left;
             if (Position.X < Left + Container.ActualWidth / 2) break;
+            MarkerX += Container.ActualWidth;
             Slot++;
         }
+        var DraggedPage = Page;
         Destination = (Pinned ? 0 : this.PaneTabs(this.ActivePane).Count(Tab => Tab.IsTabPinned && !ReferenceEquals(Tab, DraggedPage))) + Slot;
-        if (Slot < Others.Length)
-            MarkerX = ((FrameworkElement)Items.ItemContainerGenerator.ContainerFromItem(Others[Slot])).TranslatePoint(new Point(), Row).X;
-        else if (Others.Length > 0)
+        if (!HasNeighbor)
         {
-            var Last = (FrameworkElement)Items.ItemContainerGenerator.ContainerFromItem(Others[^1]);
-            MarkerX = Last.TranslatePoint(new Point(Last.ActualWidth, 0), Row).X;
+            MarkerX = this.GetTabContainer(Items, Page) is { } Self
+                ? Self.TranslatePoint(new Point(), Row).X : Pinned ? 0 : NewTabInsertionX(this.ActivePane, Row);
         }
-        else if (Items.ItemContainerGenerator.ContainerFromItem(this.Headers.Single(Header => ReferenceEquals(Header.Page, DraggedPage))) is FrameworkElement Self)
-            MarkerX = Self.TranslatePoint(new Point(), Row).X;
-        else MarkerX = Pinned ? 0 : this.NewTabButton.TranslatePoint(new Point(), Row).X;
         return true;
     }
 
-    internal DragDropEffects UpdateTabDragFeedback(IDataObject Data, bool PinnedRow, Point Position, bool EnsureLayout = true)
+    internal DragDropEffects UpdateTabDragFeedback(IDataObject Data, bool PinnedRow, Point Position,
+        bool EnsureLayout = true, double? GrabX = null)
     {
-        this.ClearTabDropFeedback();
         this.ClearSplitFeedback();
-        if (!this.TryTabDropPlan(Data, PinnedRow, Position, out _, out _, out _, out var MarkerX, EnsureLayout)) return DragDropEffects.None;
+        if (!this.TryTabDropPlan(Data, PinnedRow, Position, out var Page, out var Pinned, out var Destination, out var MarkerX, EnsureLayout))
+        {
+            this.ClearTabDropFeedback();
+            return DragDropEffects.None;
+        }
         var Row = PinnedRow ? this.PinnedTabRow : this.NormalTabRow;
         var Scroll = PinnedRow ? this.PinnedTabScroll : this.TabScroll;
-        if (this.ScrollTabDropRow(Row, Scroll, Position.X))
-            this.TryTabDropPlan(Data, PinnedRow, Position, out _, out _, out _, out MarkerX);
-        ShowTabDropMarker(Row, PinnedRow ? this.PinnedTabDropMarker : this.NormalTabDropMarker, MarkerX);
+        if (this.ScrollTabDropRow(Row, Scroll, Position.X, EnsureLayout) && EnsureLayout
+            && !this.TryTabDropPlan(Data, PinnedRow, Position, out _, out _, out Destination, out MarkerX, EnsureLayout: false))
+        {
+            this.ClearTabDropFeedback();
+            return DragDropEffects.None;
+        }
+        var SamePane = ReferenceEquals(this.PaneFor(Page), this.ActivePane);
+        if (SamePane && Page.IsTabPinned == Pinned)
+        {
+            var Items = PinnedRow ? this.PinnedTabHeaders : this.TabHeaders;
+            if (GrabX is { } Grab && this.GetTabContainer(Items, Page) is { } Container
+                && VisualTreeHelper.GetChildrenCount(Container) > 0 && VisualTreeHelper.GetChild(Container, 0) is FrameworkElement Surface)
+            {
+                this.MoveLiveTab(Row, Scroll, Items, Container, Surface, MarkerX, Position.X - Grab);
+                return DragDropEffects.Move;
+            }
+            if (this.PaneTabs(this.ActivePane).ElementAtOrDefault(Destination) == Page)
+            {
+                if (this.VisibleTabPreview is not null || this.VisibleLiveTabPreview is not null) this.ClearTabDropFeedback();
+                return DragDropEffects.Move;
+            }
+        }
+        var Header = DetachedTabWindow.PreviewHeader.FromTab(Page) with
+        {
+            IsTabPinned = Pinned,
+            IsTabSelected = Page.IsTabSelected || !SamePane
+        };
+        this.ShowTabDropMarker(this.ActivePane, PinnedRow, MarkerX, Header, Page);
+        if (GrabX is { } Offset)
+        {
+            var Marker = PinnedRow ? this.PinnedTabDropMarker : this.NormalTabDropMarker;
+            this.MoveTabVisual(Row, Marker, Canvas.GetLeft(Marker) + Row.BorderThickness.Left,
+                Position.X - Offset, this.VisibleTabPreviewWidth);
+        }
         return DragDropEffects.Move;
     }
 
-    private bool ScrollTabDropRow(Border Row, ScrollViewer Scroll, double X)
+    private FrameworkElement? GetTabContainer(ItemsControl Items, ExplorerTab Page) =>
+        Items.ItemContainerGenerator.ContainerFromItem(this.Headers.Single(Header => ReferenceEquals(Header.Page, Page))) as FrameworkElement;
+
+    // The live header tracks every pointer update. Adjacent headers only shift
+    // when the insertion slot changes, using their existing layout slots.
+    private void MoveLiveTab(Border Row, ScrollViewer Scroll, ItemsControl Items, FrameworkElement Container,
+        FrameworkElement Surface, double MarkerX, double PointerLeft)
+    {
+        var Left = Container.TranslatePoint(new Point(), Row).X;
+        var Width = Container.ActualWidth;
+        var Slot = MarkerX > Left ? MarkerX - Width : MarkerX;
+        var Placement = new LiveTabPlacement(Container, Left, Width, Slot, Scroll.HorizontalOffset, Items.RenderSize, Items.Items.Count);
+        if (this.VisibleLiveTabPreview != Placement)
+        {
+            this.ClearTabDropFeedback();
+            this.VisibleLiveTabPreview = Placement;
+            if (Math.Abs(Slot - Left) >= 0.5)
+            {
+                foreach (var Item in Items.Items)
+                {
+                    if (Items.ItemContainerGenerator.ContainerFromItem(Item) is not FrameworkElement Neighbor
+                        || ReferenceEquals(Neighbor, Container) || VisualTreeHelper.GetChildrenCount(Neighbor) == 0
+                        || VisualTreeHelper.GetChild(Neighbor, 0) is not FrameworkElement NeighborSurface) continue;
+                    var X = Neighbor.TranslatePoint(new Point(), Row).X;
+                    var Removed = X > Left ? -Width : 0;
+                    var Shift = Removed + (X + Removed >= Slot - 0.5 ? Width : 0);
+                    if (Shift == 0) continue;
+                    NeighborSurface.RenderTransform = new TranslateTransform(Shift, 0);
+                    this.ShiftedTabPreviewElements.Add(NeighborSurface);
+                }
+            }
+        }
+        this.MoveTabVisual(Row, Surface, Left, PointerLeft, Width, Container);
+    }
+
+    private void MoveTabVisual(Border Row, FrameworkElement Element, double LayoutLeft, double PointerLeft, double Width,
+        FrameworkElement? Container = null)
+    {
+        var Min = Row.BorderThickness.Left;
+        var Max = Math.Max(Min, Row.ActualWidth - Row.BorderThickness.Right - Width);
+        if (!ReferenceEquals(this.TabPointerVisual, Element))
+        {
+            this.ClearTabPointerVisual();
+            this.TabPointerVisual = Element;
+            this.TabPointerTranslation = new TranslateTransform();
+            Element.RenderTransform = this.TabPointerTranslation;
+            this.RaisedTabPointerContainer = Container;
+            if (Container is not null) Panel.SetZIndex(Container, 1);
+        }
+        this.TabPointerTranslation!.X = Math.Clamp(PointerLeft, Min, Max) - LayoutLeft;
+    }
+
+    private void ClearTabPointerVisual()
+    {
+        this.TabPointerVisual?.ClearValue(UIElement.RenderTransformProperty);
+        this.RaisedTabPointerContainer?.ClearValue(Panel.ZIndexProperty);
+        this.TabPointerVisual = null;
+        this.RaisedTabPointerContainer = null;
+        this.TabPointerTranslation = null;
+    }
+
+    private bool ScrollTabDropRow(Border Row, ScrollViewer Scroll, double X, bool EnsureLayout = true)
     {
         if (Scroll.ScrollableWidth > 0 && Environment.TickCount64 - this.LastTabDragScrollAt >= 50)
         {
             var Step = X < 24 ? -24 : X > Row.ActualWidth - 24 ? 24 : 0;
-            if (Step != 0)
+            var Offset = Math.Clamp(Scroll.HorizontalOffset + Step, 0, Scroll.ScrollableWidth);
+            if (Offset != Scroll.HorizontalOffset)
             {
                 this.LastTabDragScrollAt = Environment.TickCount64;
-                Scroll.ScrollToHorizontalOffset(Scroll.HorizontalOffset + Step);
-                Scroll.UpdateLayout();
+                Scroll.ScrollToHorizontalOffset(Offset);
+                if (EnsureLayout) Scroll.UpdateLayout();
                 return true;
             }
         }
         return false;
     }
 
-    private static void ShowTabDropMarker(Border Row, Border Marker, double X)
+    private static double NewTabInsertionX(WorkspacePaneView Pane, Border Row)
     {
-        Marker.Margin = new Thickness(Math.Clamp(X - Row.BorderThickness.Left, 0,
-            Math.Max(0, Row.ActualWidth - Row.BorderThickness.Left - Row.BorderThickness.Right - Marker.Width)), 0, 0, 0);
+        // The preview translates the painted button. Its layout slot remains
+        // the anchor for inserting into an empty group.
+        var Offset = VisualTreeHelper.GetOffset(Pane.NewTabButton);
+        return VisualTreeHelper.GetParent(Pane.NewTabButton) is UIElement Parent
+            ? Parent.TranslatePoint(new Point(Offset.X, Offset.Y), Row).X : 0;
+    }
+
+    private void ShowTabDropMarker(WorkspacePaneView Pane, bool PinnedRow, double X, DetachedTabWindow.PreviewHeader Header,
+        ExplorerTab? DraggedPage = null)
+    {
+        var Row = PinnedRow ? Pane.PinnedTabRow : Pane.NormalTabRow;
+        var Marker = PinnedRow ? Pane.PinnedTabDropMarker : Pane.NormalTabDropMarker;
+        var Items = PinnedRow ? Pane.PinnedTabHeaders : Pane.TabHeaders;
+        var Scroll = PinnedRow ? Pane.PinnedTabScroll : Pane.TabScroll;
+        var Placement = new TabPreviewPlacement(Pane, PinnedRow, X, Scroll.HorizontalOffset, Row.RenderSize, Items.RenderSize,
+            Items.Items.Count, Header, DraggedPage);
+        if (this.VisibleTabPreview == Placement && Marker.DesiredSize.Width == this.VisibleTabPreviewWidth) return;
+        this.ClearTabDropFeedback(Marker);
+        this.VisibleTabPreview = Placement;
+        var Presenter = (ContentPresenter)Marker.Child;
+        if (Presenter.Content is not TabDropHeader Current || Current.Page != Header)
+            Presenter.Content = new TabDropHeader(Header);
         Marker.Visibility = Visibility.Visible;
+        Marker.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        var PreviewWidth = Marker.DesiredSize.Width;
+        this.VisibleTabPreviewWidth = PreviewWidth;
+        var Source = DraggedPage is null ? null : this.GetTabContainer(Items, DraggedPage);
+        var SourceLeft = Source?.TranslatePoint(new Point(), Row).X ?? double.PositiveInfinity;
+        var SourceWidth = Source?.ActualWidth ?? 0;
+        if (X > SourceLeft) X -= SourceWidth;
+        var Width = Row.ActualWidth - Row.BorderThickness.Left - Row.BorderThickness.Right;
+        var Left = Math.Clamp(X - Row.BorderThickness.Left, 0, Math.Max(0, Width - PreviewWidth));
+        Canvas.SetLeft(Marker, Left);
+        // Keep the container geometry used by the drop calculation unchanged.
+        // Paint the final order, closing the old slot when reordering in this row.
+        var LeadingOffset = Math.Min(0, Left + Row.BorderThickness.Left - X);
+        foreach (var Item in Items.Items)
+        {
+            if (Items.ItemContainerGenerator.ContainerFromItem(Item) is not FrameworkElement Container
+                || VisualTreeHelper.GetChildrenCount(Container) == 0
+                || VisualTreeHelper.GetChild(Container, 0) is not FrameworkElement Surface) continue;
+            if (ReferenceEquals(Container, Source))
+            {
+                Surface.Opacity = 0;
+                this.HiddenTabPreviewSource = Surface;
+                continue;
+            }
+            var ContainerX = Container.TranslatePoint(new Point(), Row).X;
+            var RemovalOffset = ContainerX > SourceLeft ? -SourceWidth : 0;
+            var InsertionOffset = ContainerX + RemovalOffset >= X - 0.5 ? PreviewWidth : 0;
+            Shift(Surface, LeadingOffset + RemovalOffset + InsertionOffset);
+        }
+        if (!PinnedRow) Shift(Pane.NewTabButton, LeadingOffset - SourceWidth + PreviewWidth);
+
+        void Shift(FrameworkElement Element, double Offset)
+        {
+            if (Offset == 0) return;
+            Element.RenderTransform = new TranslateTransform(Offset, 0);
+            this.ShiftedTabPreviewElements.Add(Element);
+        }
     }
 
     internal bool CompleteTabDrop(IDataObject Data, bool PinnedRow, Point Position)
@@ -336,12 +469,20 @@ public partial class MainWindow
         finally { this.ClearTabDropFeedback(); }
     }
 
-    private void ClearTabDropFeedback()
+    private void ClearTabDropFeedback(Border? Keep = null)
     {
+        this.ClearTabPointerVisual();
+        if (this.VisibleTabPreview is null && this.VisibleLiveTabPreview is null) return;
+        this.VisibleTabPreview = null;
+        this.VisibleLiveTabPreview = null;
+        this.HiddenTabPreviewSource?.ClearValue(UIElement.OpacityProperty);
+        this.HiddenTabPreviewSource = null;
+        foreach (var Element in this.ShiftedTabPreviewElements) Element.ClearValue(UIElement.RenderTransformProperty);
+        this.ShiftedTabPreviewElements.Clear();
         foreach (var Pane in this.Panes)
         {
-            Pane.PinnedTabDropMarker.Visibility = Visibility.Collapsed;
-            Pane.NormalTabDropMarker.Visibility = Visibility.Collapsed;
+            if (!ReferenceEquals(Pane.PinnedTabDropMarker, Keep)) Pane.PinnedTabDropMarker.Visibility = Visibility.Collapsed;
+            if (!ReferenceEquals(Pane.NormalTabDropMarker, Keep)) Pane.NormalTabDropMarker.Visibility = Visibility.Collapsed;
         }
     }
 

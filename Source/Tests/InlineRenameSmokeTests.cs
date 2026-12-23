@@ -51,6 +51,56 @@ public partial class ExplorerTab
             File.WriteAllText(Path.Combine(Fixture, "Taken.txt"), "Keep this file");
             await this.NavigateAsync(Fixture, RecordHistory: false);
             this.SelectPath(Original);
+            var NameColumn = this.FileGrid.Columns.Single(Column => Column.SortMemberPath == nameof(FileEntry.Name));
+            var OriginalWidth = NameColumn.Width;
+            var Viewer = FindVisualChild<ScrollViewer>(this.FileGrid)!;
+            var OriginalOffset = Viewer.HorizontalOffset;
+            try
+            {
+                NameColumn.Width = this.FileGrid.ActualWidth + 160;
+                Viewer.ScrollToHorizontalOffset(20);
+                this.UpdateLayout();
+                await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
+                var Offset = Viewer.HorizontalOffset;
+                Check(Offset > 0, "The rename fixture has a wide name column and a horizontal scroll offset");
+                var HorizontalChanges = 0;
+                void Scrolled(object Sender, ScrollChangedEventArgs E)
+                {
+                    if (ReferenceEquals(E.OriginalSource, Viewer) && E.HorizontalChange != 0) HorizontalChanges++;
+                }
+                Viewer.ScrollChanged += Scrolled;
+                try
+                {
+                    var Input = new KeyEventArgs(this.UnmodifiedSmokeKeyboard, PresentationSource.FromVisual(this.FileGrid), 0, Key.F2)
+                        { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+                    this.FileGrid.RaiseEvent(Input);
+                    await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
+                    Check(Input.Handled && this.InlineRenameBox is { IsVisible: true }, "F2 opens the editor in a wide name column");
+                    this.InlineRenameBox!.BringIntoView();
+                    await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
+                    Check(Viewer.HorizontalOffset == Offset && HorizontalChanges == 0,
+                        "F2 and the visible editor's bring-into-view request preserve the horizontal offset without a jump");
+                }
+                finally { Viewer.ScrollChanged -= Scrolled; }
+
+                this.CancelInlineRename();
+                Viewer.ScrollToRightEnd();
+                await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
+                var OffscreenOffset = Viewer.HorizontalOffset;
+                await this.RenameAsync();
+                await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
+                var Viewport = FindVisualChild<ScrollContentPresenter>(Viewer)!;
+                Check(this.InlineRenameBox is { IsVisible: true } Revealed && Viewer.HorizontalOffset < OffscreenOffset
+                    && Revealed.TranslatePoint(new Point(), Viewport).X >= -1,
+                    "Renaming still reveals the filename when its start is outside the horizontal viewport");
+            }
+            finally
+            {
+                this.CancelInlineRename();
+                NameColumn.Width = OriginalWidth;
+                Viewer.ScrollToHorizontalOffset(OriginalOffset);
+                this.UpdateLayout();
+            }
             var RenameKey = new KeyEventArgs(this.UnmodifiedSmokeKeyboard, PresentationSource.FromVisual(this.FileGrid), 0, Key.F2)
                 { RoutedEvent = Keyboard.PreviewKeyDownEvent };
             this.FileGrid.RaiseEvent(RenameKey);

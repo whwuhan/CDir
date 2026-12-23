@@ -22,7 +22,19 @@ public partial class ExplorerTab
         File.WriteAllText(Marker, FixtureId);
         var Root = new FolderNode("Long Sidebar " + new string('W', 100), Fixture) { IsLoaded = true };
         Root.Children.Clear();
+        var InitialRoots = this.Roots.ToArray();
         var InitialOffset = this.SidebarScroll.VerticalOffset;
+        void UseRoots(IEnumerable<FolderNode> Roots)
+        {
+            var WasSyncing = this.SyncingTree;
+            this.SyncingTree = true;
+            try
+            {
+                this.Roots.Clear();
+                foreach (var Item in Roots) this.Roots.Add(Item);
+            }
+            finally { this.SyncingTree = WasSyncing; }
+        }
         void Check(bool Condition, string Name)
         {
             if (!Condition) throw new InvalidOperationException("Sidebar scrolling UI smoke test failed: " + Name);
@@ -190,7 +202,7 @@ public partial class ExplorerTab
                 Child.Children.Clear();
                 Root.Children.Add(Child);
             }
-            this.Roots.Add(Root);
+            UseRoots([Root]);
             Root.IsExpanded = true;
             await Settle();
             this.SidebarScroll.ScrollToTop();
@@ -201,11 +213,13 @@ public partial class ExplorerTab
                 && VerticalBars.Length == 1 && Inner.ScrollableHeight == 0
                 && Inner.ComputedVerticalScrollBarVisibility != Visibility.Visible,
                 "A long folder tree has exactly one visible vertical scrollbar owned by the outer sidebar");
-            var HorizontalBar = Bars(this.FolderTree).Single(Bar => Bar.Orientation == Orientation.Horizontal && Bar.IsVisible);
+            var HorizontalBar = Bars(this.FolderTree).SingleOrDefault(Bar => Bar.Orientation == Orientation.Horizontal && Bar.IsVisible);
+            Check(HorizontalBar is not null,
+                $"The visible long folder has a horizontal scrollbar (extent={Inner.ExtentWidth}, viewport={Inner.ViewportWidth})");
             var VerticalBar = VerticalBars.Single();
-            Check(VerticalBar.ActualWidth == 12 && HorizontalBar.ActualHeight == 12,
-                $"Both sidebar scrollbar orientations still reserve twelve pixels (vertical={VerticalBar.ActualWidth}, horizontal={HorizontalBar.ActualHeight})");
-            foreach (var Bar in new[] { VerticalBar, HorizontalBar })
+            Check(VerticalBar.ActualWidth == 12 && HorizontalBar!.ActualHeight == 12,
+                $"Both sidebar scrollbar orientations still reserve twelve pixels (vertical={VerticalBar.ActualWidth}, horizontal={HorizontalBar!.ActualHeight})");
+            foreach (var Bar in new[] { VerticalBar, HorizontalBar! })
             {
                 // The tree's own ScrollViewer handles BringIntoView for its scrollbar,
                 // so position the outer viewport explicitly before testing horizontal input.
@@ -323,7 +337,6 @@ public partial class ExplorerTab
             finally { NameColumn.Width = InitialWidth; FileViewer.ScrollToLeftEnd(); await Settle(); }
             var Container = (TreeViewItem)this.FolderTree.ItemContainerGenerator.ContainerFromItem(Root);
             var First = (TreeViewItem)Container.ItemContainerGenerator.ContainerFromItem(Root.Children[0]);
-            var Last = (TreeViewItem)Container.ItemContainerGenerator.ContainerFromItem(Root.Children[^1]);
             if (SystemParameters.WheelScrollLines != 0)
             {
                 First.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, -120)
@@ -345,6 +358,7 @@ public partial class ExplorerTab
             Check(this.StickySidebarSection.TranslatePoint(new Point(), this.SidebarScroll).Y == 0
                 && this.StickySidebarRoot.TranslatePoint(new Point(), this.SidebarScroll).Y >= this.StickySidebarSection.ActualHeight,
                 "Pinned category and root remain ordered at the top of the sidebar viewport");
+            var Last = (TreeViewItem)Container.ItemContainerGenerator.ContainerFromItem(Root.Children[^1]);
             var LastTop = Last.TranslatePoint(new Point(), this.SidebarScroll).Y;
             Check(LastTop >= 0 && LastTop + 20 <= this.SidebarScroll.ViewportHeight + 1,
                 "The outer sidebar scrollbar reaches the final folder without clipping it");
@@ -360,9 +374,11 @@ public partial class ExplorerTab
                 using var Stream = File.Create(Path.Combine(Path.GetDirectoryName(Screenshot)!, "SidebarSingleScroll.png"));
                 Encoder.Save(Stream);
             }
-            First.BringIntoView(new Rect(0, 0, 100, 24));
+            var RevealedFirst = this.RevealSidebarTreeContainer(Container, Root.Children[0]);
+            Check(RevealedFirst is not null, "A virtualized first folder can be realized for a bring-into-view request");
+            RevealedFirst!.BringIntoView(new Rect(0, 0, 100, 24));
             await Settle();
-            var FirstTop = First.TranslatePoint(new Point(), this.SidebarScroll).Y;
+            var FirstTop = RevealedFirst.TranslatePoint(new Point(), this.SidebarScroll).Y;
             Check(this.SidebarScroll.VerticalOffset < BottomOffset && FirstTop >= -1 && FirstTop + 20 <= this.SidebarScroll.ViewportHeight + 1,
                 "Bringing a folder into view scrolls the outer sidebar to its header");
             this.SidebarScroll.ScrollToEnd();
@@ -424,7 +440,7 @@ public partial class ExplorerTab
         }
         finally
         {
-            this.Roots.Remove(Root);
+            UseRoots(InitialRoots);
             this.SidebarScroll.ScrollToVerticalOffset(InitialOffset);
             if (!AppMain.IsInsideSmokeScope(Fixture) || !File.Exists(Marker) || File.ReadAllText(Marker) != FixtureId
                 || (File.GetAttributes(Fixture) & FileAttributes.ReparsePoint) != 0)

@@ -185,6 +185,7 @@ public partial class ExplorerTab
     // this run's owned temporary directory; clipboard and recycle bin are untouched.
     private async Task RunExtendedSmokeChecksAsync(List<string> Passed)
     {
+        await this.RunWatchedAncestorRenameSmokeChecksAsync(Passed);
         await this.RunFileLaunchSmokeChecksAsync(Passed);
         await this.RunFileHistorySmokeChecksAsync(Passed);
         this.RunWindowAppearanceSmokeChecks(Passed);

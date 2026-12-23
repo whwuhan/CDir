@@ -19,17 +19,22 @@ public partial class ExplorerTab
     private void QueueFolderSizes()
     {
         this.CancelFolderSizes();
-        if (!this.Settings.CalculateFolderSizes)
-        {
-            foreach (var Entry in this.Entries) Entry.ResetFolderSize();
-            if (this.SortProperty == nameof(FileEntry.Size)) this.View?.Refresh();
-            return;
-        }
-        if (this.WindowClosed || !this.IsTabSelected || this.IsVirtualLocation || this.Entries.Count == 0
+        if (!this.Settings.CalculateFolderSizes || this.WindowClosed || !this.IsTabSelected || this.IsVirtualLocation || this.Entries.Count == 0
             || this.Settings.HiddenColumns?.Contains(nameof(FileEntry.Size)) == true) return;
         var Cancellation = new CancellationTokenSource();
         this.FolderSizeCancellation = Cancellation;
         this.FolderSizeTask = this.UpdateFolderSizesAsync(this.Entries, this.NavigationVersion, Cancellation);
+    }
+
+    private void ApplyFolderSizePreference(bool Calculate)
+    {
+        if (Calculate == this.Settings.CalculateFolderSizes) return;
+        this.Settings.CalculateFolderSizes = Calculate;
+        if (Calculate) { this.QueueFolderSizes(); return; }
+        this.CancelFolderSizes();
+        foreach (var Entry in this.Entries) Entry.ResetFolderSize();
+        foreach (var Entry in this.FolderEntries) Entry.ResetFolderSize();
+        if (this.SortProperty == nameof(FileEntry.Size) || this.FileGroupProperty == nameof(FileEntry.Size)) this.View?.Refresh();
     }
 
     private async Task UpdateFolderSizesAsync(IReadOnlyList<FileEntry> Listed, int Version, CancellationTokenSource Cancellation)

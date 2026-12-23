@@ -13,7 +13,7 @@ public partial class MainWindow
     private SessionWorkspaceStore? SessionStore;
     private bool SessionIsEnding;
     private readonly bool TrackInstances;
-    private bool TabWindowDragActive;
+    internal bool TabWindowDragActive { get; private set; }
     internal WorkspaceState[] RestoredOtherWindows { get; private set; } = [];
     private DateTimeOffset LastActivatedUtc = DateTimeOffset.UtcNow;
     internal bool MultiInstanceDetected;
@@ -26,7 +26,7 @@ public partial class MainWindow
     internal int WorkspaceCaptureCount { get; private set; }
 
     internal static MainWindow[] UserWindows() => Application.Current.Windows.OfType<MainWindow>()
-        .Where(Window => Window.TrackInstances && !Window.WorkspaceClosed)
+        .Where(Window => Window.TrackInstances && !Window.WorkspaceClosed && !(Window.TabWindowDragActive && Window.Tabs.Count == 0))
         .OrderByDescending(Window => Window.LastActivatedUtc).ToArray();
 
     internal static WorkspaceState? CaptureUserWindows(bool PeerRequest = false)
@@ -179,7 +179,7 @@ public partial class MainWindow
 
     internal WorkspaceState? CaptureWorkspace()
     {
-        if (this.TabWindowDragActive || this.ClosingTabBatch || this.RestoringWorkspace || this.WorkspaceClosed || this.Tabs.Count == 0 || this.Tabs.Any(Tab => !Tab.CanCaptureWorkspaceTab)
+        if (this.TabWindowDragActive || this.PendingNativeTab is not null || this.ClosingTabBatch || this.RestoringWorkspace || this.WorkspaceClosed || this.Tabs.Count == 0 || this.Tabs.Any(Tab => !Tab.CanCaptureWorkspaceTab)
             || this.Panes.Any(Pane => Pane.Selected is null || !ReferenceEquals(Pane.Selected.Parent, Pane.TabPages))) return null;
         this.WorkspaceCaptureCount++;
         var Bounds = this.CapturePersistenceBounds();
@@ -364,9 +364,9 @@ public partial class MainWindow
                     if (this.WorkspaceClosed) return;
                     var State = Saved.Tabs[Index];
                     var Deferred = !Visible.Contains(Index);
-                    var Page = new ExplorerTab(this, InitialPath: State.Settings.LastPath, InitialSettings: State.Settings,
+                    var Page = new ExplorerTab(this,
                         InitialRoots: Deferred ? null : Roots.Select(Root => Root.CloneRootEntry()).ToArray(), RefreshInheritedRoots: false,
-                        DeferredWorkspace: Deferred ? State : null);
+                        InitialWorkspace: State, DeferWorkspace: Deferred);
                     this.ApplyCurrentUIPreferences(Page);
                     Page.SetTabAlias(State.Alias ?? ""); Page.SetTabPinned(State.IsPinned);
                     var Slot = this.Tabs.Count(Tab => Indices.TryGetValue(Tab, out var Position) && Position < Index);
@@ -415,6 +415,7 @@ public partial class MainWindow
             this.RestoringWorkspace = false;
             this.StartWorkspaceTimer();
             this.PersistWorkspaceNow();
+            this.StartIdleTabPreloading();
         }
     }
 
@@ -425,9 +426,24 @@ public partial class MainWindow
         this.WorkspaceTimer.Tick += (_, _) => this.PersistWorkspaceNow(FromTimer: true);
         this.WorkspaceTimer.Start();
     }
+
+    private bool WorkspaceSaveQueued;
+
+    internal void QueueWorkspaceSave()
+    {
+        if (this.WorkspaceSaveQueued || this.WorkspacePath is null || this.RestoringWorkspace
+            || this.TabWindowDragActive || this.WorkspaceClosed) return;
+        this.WorkspaceSaveQueued = true;
+        this.Dispatcher.BeginInvoke(() =>
+        {
+            this.WorkspaceSaveQueued = false;
+            this.PersistWorkspaceNow();
+        }, DispatcherPriority.ApplicationIdle);
+    }
+
     internal bool PersistWorkspaceNow(bool FromTimer = false)
     {
-        if (this.TabWindowDragActive || this.SessionIsEnding || this.ClosingTabBatch || this.WorkspacePath is null || this.RestoringWorkspace || this.WorkspaceClosed
+        if (this.TabWindowDragActive || this.PendingNativeTab is not null || this.SessionIsEnding || this.ClosingTabBatch || this.WorkspacePath is null || this.RestoringWorkspace || this.WorkspaceClosed
             || this.Tabs.Count == 0 || this.Tabs.Any(Tab => !Tab.CanCaptureWorkspaceTab)) return false;
         if (FromTimer && this.TrackInstances && !ReferenceEquals(UserWindows().FirstOrDefault(), this)) return false;
         try

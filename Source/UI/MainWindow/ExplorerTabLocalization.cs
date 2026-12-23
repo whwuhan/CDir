@@ -203,25 +203,31 @@ public partial class ExplorerTab
         return Restored;
     }
 
-    internal AppSettings CaptureSaveSettings()
+    internal AppSettings CaptureSaveSettings(MainWindow? SettingsWindow = null)
     {
-        var Bounds = this.HostWindow.CapturePersistenceBounds();
+        SettingsWindow ??= this.HostWindow;
+        var Bounds = SettingsWindow.CapturePersistenceBounds();
+        var PreserveSavedSidebar = this.HasDeferredWorkspace
+            && (!this.DeferredFileViewReady || this.NavigationVersion == this.InitialNavigationVersion);
         return new AppSettings
         {
-            LastPath = this.HasDeferredWorkspace || string.IsNullOrEmpty(this.CurrentPath) ? this.Settings.LastPath : this.CurrentPath,
+            LastPath = this.HasDeferredWorkspace && !this.DeferredFileViewReady || string.IsNullOrEmpty(this.CurrentPath)
+                ? this.Settings.LastPath : this.CurrentPath,
             FileView = this.Settings.FileView,
             FileViewIconSize = this.Settings.FileViewIconSize,
             PinnedFilePaths = this.CapturePinnedFilePaths(),
-            FolderViews = this.HostWindow.CaptureFolderViews(),
-            FolderViewDefaults = this.HostWindow.CaptureFolderViewDefaults(),
-            FolderViewIconSizes = this.HostWindow.CaptureFolderIconSizes(),
-            FolderViewDefaultIconSizes = this.HostWindow.CaptureFolderDefaultIconSizes(),
+            FolderViews = SettingsWindow.CaptureFolderViews(),
+            FolderViewDefaults = SettingsWindow.CaptureFolderViewDefaults(),
+            FolderViewIconSizes = SettingsWindow.CaptureFolderIconSizes(),
+            FolderViewDefaultIconSizes = SettingsWindow.CaptureFolderDefaultIconSizes(),
+            FolderGroupings = SettingsWindow.CaptureFolderGroupings(),
+            FolderGroupingDefaults = SettingsWindow.CaptureFolderGroupingDefaults(),
             ShowHidden = this.Settings.ShowHidden,
             ShowSidebar = this.Settings.ShowSidebar,
             SidebarWidth = this.Settings.ShowSidebar ? this.SidebarColumn.Width.Value : this.ExpandedSidebarWidth.Value,
-            SidebarScrollOffset = this.HasDeferredWorkspace ? this.Settings.SidebarScrollOffset : this.SidebarScroll.VerticalOffset,
-            NavigationTreeKey = this.HasDeferredWorkspace ? this.Settings.NavigationTreeKey : this.NavigationTreeKey,
-            SidebarTreeLayouts = this.HasDeferredWorkspace ? this.Settings.SidebarTreeLayouts : this.CaptureSidebarTreeLayouts(),
+            SidebarScrollOffset = PreserveSavedSidebar ? this.Settings.SidebarScrollOffset : this.SidebarScroll.VerticalOffset,
+            NavigationTreeKey = PreserveSavedSidebar ? this.Settings.NavigationTreeKey : this.NavigationTreeKey,
+            SidebarTreeLayouts = PreserveSavedSidebar ? this.Settings.SidebarTreeLayouts : this.CaptureSidebarTreeLayouts(),
             ShowGridLines = this.Settings.ShowGridLines,
             Use12HourClock = this.Settings.Use12HourClock,
             ExitOnClose = this.Settings.ExitOnClose,
@@ -247,7 +253,7 @@ public partial class ExplorerTab
             DirectoryTreeExpanded = this.DirectoryTreeSection.IsExpanded,
             Width = Bounds.Width,
             Height = Bounds.Height,
-            Maximized = this.HostWindow.PersistenceMaximized,
+            Maximized = SettingsWindow.PersistenceMaximized,
             Language = LanguageService.CurrentLanguage,
             CustomCategories = this.CustomCategories.Select(Category => Category.Clone()).ToList(),
             SidebarOrder = this.SidebarSections.Select(this.SidebarSectionKey).ToList(),

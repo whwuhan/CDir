@@ -45,7 +45,7 @@ public partial class ExplorerTab
     private void CompleteColumnFit()
     {
         // Fitting can move every formerly visible column out of the viewport.
-        // Start at Name again and let WPF realize the new horizontal range;
+        // Start at the first column again and let WPF realize the new horizontal range;
         // retaining the old far-right offset can leave headers and rows blank.
         FindVisualChild<ScrollViewer>(this.FileGrid)?.ScrollToHorizontalOffset(0);
     }
@@ -91,9 +91,11 @@ public partial class ExplorerTab
         foreach (var Column in this.FileGrid.Columns.Where(Item => Item.Visibility == Visibility.Visible).ToArray())
         {
             var Header = Convert.ToString(Column.Header, Culture) ?? "";
+            var HeaderPadding = ColumnHeaderPadding(Column);
             var Padding = this.ColumnTextPadding(Column.SortMemberPath);
             var Texts = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var Entry in Entries)
+            if (Column.SortMemberPath == RowNumberColumnKey) Texts.Add(this.RowNumberWidthSample());
+            else foreach (var Entry in Entries)
             {
                 if (!Current()) return;
                 Texts.Add(ColumnText(Entry, Column.SortMemberPath));
@@ -109,7 +111,7 @@ public partial class ExplorerTab
                 if (Probe is not null) await Probe();
                 double Measure(string Text, double Size) => new FormattedText(Text, Culture, Direction,
                     Typeface, Size, Brushes.Black, Dpi).WidthIncludingTrailingWhitespace;
-                var Maximum = Measure(Header, HeaderSize) + 39;
+                var Maximum = Measure(Header, HeaderSize) + HeaderPadding;
                 foreach (var Text in Texts)
                 {
                     if (Volatile.Read(ref this.ColumnFitVersion) != Fit || Volatile.Read(ref this.NavigationVersion) != Version
@@ -125,8 +127,17 @@ public partial class ExplorerTab
         if (Current()) this.CompleteColumnFit();
     }
 
-    private double ColumnTextPadding(string Key) => Key == nameof(FileEntry.Name)
-        ? 55 + (this.IsVirtualLocation ? 0 : FilePinButtonWidth) : 21;
+    // Both sides have 8px padding, followed by a 1px border and an optional 22px sort gutter.
+    private static int ColumnHeaderPadding(DataGridColumn Column) => Column.CanUserSort ? 39 : 17;
+
+    private double ColumnTextPadding(string Key) => Key switch
+    {
+        nameof(FileEntry.Name) => 55 + (this.IsVirtualLocation ? 0 : FilePinButtonWidth),
+        RowNumberColumnKey => 16,
+        _ => 21
+    };
+
+    private string RowNumberWidthSample() => new('8', this.FileGrid.Items.Count.ToString(LanguageService.Culture).Length);
 
     private static string ColumnText(FileEntry Entry, string Key) => Key switch
     {
@@ -147,14 +158,16 @@ public partial class ExplorerTab
         var Dpi = VisualTreeHelper.GetDpi(this.FileGrid).PixelsPerDip;
         double Measure(string Text, double Size) => new FormattedText(Text, LanguageService.Culture, this.FileGrid.FlowDirection,
             Typeface, Size, Brushes.Black, Dpi).WidthIncludingTrailingWhitespace;
-        // The header template reserves its arrow gutter even when it is unsorted.
-        var Width = Measure(Convert.ToString(Column.Header, LanguageService.Culture) ?? "", (double)this.FindResource("UIFontHeaders")) + 39;
+        var Width = Measure(Convert.ToString(Column.Header, LanguageService.Culture) ?? "", (double)this.FindResource("UIFontHeaders")) + ColumnHeaderPadding(Column);
+        var Padding = this.ColumnTextPadding(Column.SortMemberPath);
         var Measured = new Dictionary<string, double>(StringComparer.Ordinal);
-        foreach (var Entry in this.FileGrid.Items.OfType<FileEntry>())
+        if (Column.SortMemberPath == RowNumberColumnKey)
+            Width = Math.Max(Width, Measure(this.RowNumberWidthSample(), this.FileGrid.FontSize) + Padding);
+        else foreach (var Entry in this.FileGrid.Items.OfType<FileEntry>())
         {
             var Text = ColumnText(Entry, Column.SortMemberPath);
             if (!Measured.TryGetValue(Text, out var TextWidth)) Measured[Text] = TextWidth = Measure(Text, this.FileGrid.FontSize);
-            Width = Math.Max(Width, TextWidth + this.ColumnTextPadding(Column.SortMemberPath));
+            Width = Math.Max(Width, TextWidth + Padding);
         }
         // Measure model values so virtualized, off-screen rows also participate.
         // A fitted short name must be able to shrink below the initial 230px minimum.

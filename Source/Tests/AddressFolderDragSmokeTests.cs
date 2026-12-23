@@ -48,9 +48,10 @@ public partial class ExplorerTab
             Check(!this.CompleteSidebarDrop(Data, Position) && Category.Folders.Count == 0,
                 "Inactive address drag data cannot add category folders");
             this.ActiveSidebarFolderAddDrag = Payload;
-            Check(this.UpdateSidebarDragFeedback(Data, Position) == DragDropEffects.Link && this.CompleteSidebarDrop(Data, Position)
+            var DropEffect = this.UpdateSidebarDragFeedback(Data, Position);
+            Check(DropEffect == DragDropEffects.Link && this.CompleteSidebarDrop(Data, Position)
                 && SamePath(Category.Folders.Single().FullPath, Current),
-                "Dropping the address folder onto a category adds the current directory as a shortcut");
+                $"Dropping the address folder onto a category adds the current directory as a shortcut (effect={DropEffect}, position={Position}, scroll={this.SidebarScroll.VerticalOffset}, target={this.MainPanelDropCategory(Position)?.Name})");
             Check(this.UpdateSidebarDragFeedback(Data, Position) == DragDropEffects.Link
                 && this.CompleteSidebarDrop(Data, Position) && Category.Folders.Count == 2,
                 "Repeated address folder drops add separate category entries");

@@ -206,6 +206,7 @@
   "MoveComplete": "移動が完了しました",
   "MovingFiles": "ファイルを移動しています…",
   "NameColumn": "名前",
+  "RowNumberColumn": "番号",
   "AbsolutePathColumn": "絶対パス",
   "NewFolder": "新しいフォルダー",
   "NewFolderTooltip": "新しいフォルダー（Ctrl + Shift + N）",

@@ -14,6 +14,10 @@ public partial class ExplorerTab
         var Root = Directory.CreateDirectory(Path.Combine(AppMain.SmokeRoot!, "Browse positions")).FullName;
         for (var Index = 0; Index < 180; Index++) Directory.CreateDirectory(Path.Combine(Root, "Folder " + Index.ToString("D3")));
         var Target = Path.Combine(Root, "Folder 140");
+        File.WriteAllText(Path.Combine(Target, "Child.txt"), "Owned navigation fixture");
+        var NameColumn = this.FileGrid.Columns.Single(Column => Column.SortMemberPath == nameof(FileEntry.Name));
+        var NameWidth = NameColumn.Width;
+        var AutoFit = this.Settings.AutoFitColumnsOnNavigation;
         async Task Settle() { this.UpdateLayout(); await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle); }
         void Check(bool Value, string Message)
         {
@@ -22,6 +26,7 @@ public partial class ExplorerTab
         }
         try
         {
+            this.Settings.AutoFitColumnsOnNavigation = false;
             foreach (var View in new[] { FileViewMode.Details, FileViewMode.LargeIcons, FileViewMode.List, FileViewMode.Tiles })
             {
                 await this.NavigateAsync(Root);
@@ -29,10 +34,23 @@ public partial class ExplorerTab
                 this.SelectPath(Target);
                 await Settle();
                 var Viewer = FindVisualChild<ScrollViewer>(this.ActiveFileControl)!;
+                if (View == FileViewMode.Details)
+                {
+                    NameColumn.Width = 4000;
+                    Viewer.ScrollToHorizontalOffset(160);
+                    await Settle();
+                    Check(Viewer.HorizontalOffset > 0, "The parent folder has a horizontally scrolled details view");
+                }
                 var Offset = Viewer.VerticalOffset;
                 var Horizontal = Viewer.HorizontalOffset;
                 Check(Offset > 0 || Horizontal > 0, View + " history fixture is scrolled away from the start");
                 await this.OpenSelectedAsync();
+                if (View == FileViewMode.Details)
+                {
+                    await Settle();
+                    Check(SamePath(this.CurrentPath, Target) && Viewer.ScrollableWidth > 0 && Viewer.HorizontalOffset < 0.5,
+                        "Opening a different folder starts the details view at the left edge even when its columns overflow");
+                }
                 await this.BackAsync();
                 await Settle();
                 Viewer = FindVisualChild<ScrollViewer>(this.ActiveFileControl)!;
@@ -41,6 +59,7 @@ public partial class ExplorerTab
                     View + " Back restores the entered folder's selection and exact viewport");
                 await this.ForwardAsync();
                 Check(SamePath(this.CurrentPath, Target), View + " Forward retains the child history entry");
+                if (View == FileViewMode.Details) NameColumn.Width = NameWidth;
             }
             this.ChangeFileView(FileViewMode.Details);
             await this.NavigateAsync(Root);
@@ -57,6 +76,13 @@ public partial class ExplorerTab
             await this.NavigateAsync(Path.Combine(Root, "Folder 010"));
             Check(!this.ForwardButton.IsEnabled, "A new navigation discards the old forward branch");
         }
-        finally { this.SearchBox.Clear(); await this.NavigateAsync(Initial); this.ChangeFileView(Mode); }
+        finally
+        {
+            NameColumn.Width = NameWidth;
+            this.Settings.AutoFitColumnsOnNavigation = AutoFit;
+            this.SearchBox.Clear();
+            await this.NavigateAsync(Initial);
+            this.ChangeFileView(Mode);
+        }
     }
 }

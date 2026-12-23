@@ -21,7 +21,8 @@ function Get-ReleasePlan {
         [Parameter(Mandatory)][string]$SourceRoot,
         [Nullable[int]]$MajorVersion,
         [switch]$FatalBugFix,
-        [switch]$FeatureRelease
+        [switch]$FeatureRelease,
+        [switch]$ResetPatch
     )
     $VersionFile = Join-Path $SourceRoot 'Version.props'
     $Original = [IO.File]::ReadAllText($VersionFile)
@@ -48,20 +49,23 @@ function Get-ReleasePlan {
     }
     $PreviousMajor = if ($PreviousVersion) { [int]$PreviousVersion.Split('.')[0] } else { $Parts[0] }
     if ($null -ne $MajorVersion) { $Parts[0] = [int]$MajorVersion }
+    if ($ResetPatch -and -not ($FatalBugFix -or $FeatureRelease)) {
+        throw '-ResetPatch requires an explicitly requested minor release.'
+    }
     $MajorChanged = $Parts[0] -ne $PreviousMajor
     if ($MajorChanged) { $Parts[1] = 0; $Parts[2] = 0 }
     $Hash = Get-ReleaseSourceHash -SourceRoot $SourceRoot
     $PreviousHash = [string]$Document.Project.PropertyGroup.LastPublishedSourceHash
     if ($PreviousHash -and $PreviousHash -cnotmatch '^[A-F0-9]{64}$') { throw 'The last published source hash is invalid.' }
     if (-not $MajorChanged -and $PreviousHash -and $PreviousHash -ne $Hash) {
-        if ($Parts[2] -ge 65534) { throw 'The patch version reached its limit; update Version.props before releasing.' }
+        if (-not $ResetPatch -and $Parts[2] -ge 65534) { throw 'The patch version reached its limit; update Version.props before releasing.' }
         # FeatureRelease requires an explicit user request for a major feature.
         # Combining it with a fatal fix still increments minor only once.
         if ($FatalBugFix -or $FeatureRelease) {
             if ($Parts[1] -ge 65534) { throw 'The minor version reached its limit; only the user may change the major version.' }
             $Parts[1]++
         }
-        $Parts[2]++
+        if ($ResetPatch) { $Parts[2] = 0 } else { $Parts[2]++ }
     }
     [pscustomobject]@{
         Version = $Parts -join '.'

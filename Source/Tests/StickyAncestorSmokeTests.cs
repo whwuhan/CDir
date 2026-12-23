@@ -5,6 +5,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using CDir.Controls;
 using CDir.Models;
 
 namespace CDir.UI;
@@ -83,11 +84,19 @@ public partial class ExplorerTab
                 await this.EnsureChildrenAsync(Favorite.Node);
                 Favorite.Node.IsExpanded = true;
                 await Settle();
-                var ComputerItem = (TreeViewItem)this.FolderTree.ItemContainerGenerator.ContainerFromItem(ComputerRoot);
-                var ComputerChild = (TreeViewItem)ComputerItem.ItemContainerGenerator.ContainerFromItem(ComputerRoot.Children[0]);
+                var ComputerItem = this.RevealSidebarTreeContainer(this.FolderTree, ComputerRoot)
+                    ?? throw new InvalidOperationException("Could not realize the folder tree test root.");
+                var ComputerChild = this.RevealSidebarTreeContainer(ComputerItem, ComputerRoot.Children[0])
+                    ?? throw new InvalidOperationException("Could not realize the folder tree test child.");
+                await Settle();
                 var FavoriteTree = FindVisualChild<TreeView>(this.SidebarRootHeader(this.FavoritesSection, Favorite.Node)!)!;
-                var FavoriteChild = (TreeViewItem)FavoriteTree.ItemContainerGenerator.ContainerFromItem(Favorite.Node.Children[0]);
-                foreach (var Row in new[] { ComputerItem, ComputerChild, FavoriteChild })
+                CheckPathAlignment(ComputerItem);
+                CheckPathAlignment(ComputerChild);
+                var FavoriteChild = this.RevealSidebarTreeContainer(FavoriteTree, Favorite.Node.Children[0])
+                    ?? throw new InvalidOperationException("Could not realize the quick-access test child.");
+                await Settle();
+                CheckPathAlignment(FavoriteChild);
+                void CheckPathAlignment(TreeViewItem Row)
                 {
                     var Label = PathLabel((FrameworkElement)Row.Template.FindName("PART_Header", Row));
                     Check(Label.IsVisible && Label.Text == ((FolderNode)Row.DataContext).FullPath && Label.ActualWidth > 0
@@ -130,8 +139,9 @@ public partial class ExplorerTab
             var FirstItem = (TreeViewItem)SourceTree.ItemContainerGenerator.ContainerFromItem(First);
             var ParentItem = (TreeViewItem)FirstItem.ItemContainerGenerator.ContainerFromItem(Parent);
             var CurrentItem = (TreeViewItem)ParentItem.ItemContainerGenerator.ContainerFromItem(CurrentNode);
-            var Leaf = CurrentNode.Children.First(Node => !Node.IsPlaceholder);
-            var LeafItem = (TreeViewItem)CurrentItem.ItemContainerGenerator.ContainerFromItem(Leaf);
+            var LeafItem = CurrentNode.Children.Select(Node => CurrentItem.ItemContainerGenerator.ContainerFromItem(Node))
+                .OfType<TreeViewItem>().FirstOrDefault(Item => Item.DataContext is FolderNode { IsPlaceholder: false })
+                ?? throw new InvalidOperationException("No leaf folder is realized in the scrolled branch.");
             var TreeRows = new[] { FirstItem, ParentItem, CurrentItem, LeafItem };
             foreach (var TreeRow in TreeRows)
             {
@@ -265,6 +275,7 @@ public partial class ExplorerTab
                 Encoder.Save(Stream);
             }
             var FirstButton = FindVisualChild<Button>(this.StickySidebarAncestors.ItemContainerGenerator.ContainerFromItem(First))!;
+            AppMain.RecordSmokeProgress("Testing navigation and collapse from fixed ancestors");
             this.StickySidebarRootClick(FirstButton, new RoutedEventArgs(Button.ClickEvent));
             await this.SidebarClickTask;
             // Navigation from a pinned row is asynchronous, just like the real tree.
@@ -272,7 +283,9 @@ public partial class ExplorerTab
             while (this.Loading && DateTime.UtcNow < Deadline) await Task.Delay(20);
             await Settle();
             Check(SamePath(this.CurrentPath, First.FullPath), "Clicking a fixed ancestor navigates to that folder");
+            AppMain.RecordSmokeProgress("Returning to the expanded fixed branch");
             await this.NavigateAsync(Current, TreeKey: Key);
+            AppMain.RecordSmokeProgress("Scrolling the fixed branch to the end");
             this.SidebarScroll.ScrollToEnd();
             await Settle();
             var ParentButton = FindVisualChild<Button>(this.StickySidebarAncestors.ItemContainerGenerator.ContainerFromItem(Parent))!;
@@ -280,6 +293,7 @@ public partial class ExplorerTab
             var StayOpen = Menu.StaysOpen;
             try
             {
+                AppMain.RecordSmokeProgress("Opening the fixed ancestor context menu");
                 Menu.StaysOpen = true;
                 Menu.PlacementTarget = ParentButton;
                 Menu.IsOpen = true;
@@ -288,6 +302,7 @@ public partial class ExplorerTab
                 var InvokedPath = (Action.DataContext as FolderNode)?.FullPath;
                 Action.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                 var CollapsedImmediately = !Parent.IsExpanded;
+                AppMain.RecordSmokeProgress("Waiting for the collapsed branch layout");
                 await Settle();
                 Check(!Parent.IsExpanded && Parent.Children.All(Node => !Node.IsExpanded) && Root.IsExpanded && First.IsExpanded
                     && SamePath(this.CurrentPath, Current),
@@ -295,6 +310,7 @@ public partial class ExplorerTab
                     + $" (parent={Parent.IsExpanded}, immediate={CollapsedImmediately}, target={InvokedPath}, expectedTarget={Parent.FullPath}, path={this.CurrentPath})");
             }
             finally { Menu.IsOpen = false; Menu.StaysOpen = StayOpen; }
+            AppMain.RecordSmokeProgress("Testing fixed ancestors in the next branch");
             await this.NavigateAsync(Other, TreeKey: Key);
             await this.NavigateAsync(RootPath, RevealTree: false, SyncNavigationTree: false, TreeKey: Key);
             this.SidebarScroll.ScrollToEnd();

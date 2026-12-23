@@ -186,7 +186,7 @@ public partial class ExplorerTab
             else if (Item.Tag is string Key && ColumnKeys.Contains(Key)) Item.IsEnabled = this.IsDetailsView;
         }
     }
-    private void SyncTileSelection()
+    private void SyncTileSelection(SelectionChangedEventArgs? Change = null)
     {
         // Hidden tiles are resynchronized when a tile view is applied.
         if (this.RefreshingFileLayout || this.SyncingFileViews || this.FileTiles is null || this.IsDetailsView) return;
@@ -196,7 +196,20 @@ public partial class ExplorerTab
             var Count = this.FileGrid.SelectedItems.Count;
             // ListBox.SelectedItems.Add is linear per item; use batched selection for bulk changes.
             if (Count == 0) { this.FileTiles.UnselectAll(); return; }
-            if (Count == this.FileTiles.Items.Count && Count == this.FileGrid.Items.Count) { this.FileTiles.SelectAll(); return; }
+            if (Count == this.FileTiles.Items.Count && Count == this.FileGrid.Items.Count)
+            {
+                if (this.FileTiles.SelectedItems.Count != Count) this.FileTiles.SelectAll();
+                return;
+            }
+            // A single Ctrl-click after Ctrl+A only changes one tile. Avoid
+            // snapshotting both full selections just to apply that difference.
+            if (Change is not null && Change.AddedItems.Count + Change.RemovedItems.Count == 1
+                && this.FileTiles.SelectedItems.Count == Count - Change.AddedItems.Count + Change.RemovedItems.Count)
+            {
+                if (Change.RemovedItems.Count == 1) this.FileTiles.SelectedItems.Remove(Change.RemovedItems[0]);
+                else if (!this.FileTiles.SelectedItems.Contains(Change.AddedItems[0])) this.FileTiles.SelectedItems.Add(Change.AddedItems[0]);
+                if (this.FileTiles.SelectedItems.Count == Count) return;
+            }
             var Selection = this.SelectedEntries().ToHashSet();
             var TileSelection = this.FileTiles.SelectedItems.Cast<FileEntry>().ToHashSet();
             foreach (var Old in this.FileTiles.SelectedItems.Cast<FileEntry>().Where(Entry => !Selection.Contains(Entry)).ToArray()) this.FileTiles.SelectedItems.Remove(Old);

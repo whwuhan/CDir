@@ -11,6 +11,69 @@ namespace CDir.UI;
 
 public partial class ExplorerTab
 {
+    private async Task RunWatchedAncestorRenameSmokeChecksAsync(List<string> Passed)
+    {
+        var Fixture = Directory.CreateDirectory(Path.Combine(AppMain.SmokeRoot!, "WatchedRename-" + Guid.NewGuid().ToString("N"))).FullName;
+        var Parent = Path.Combine(Fixture, "Parent");
+        var Child = Directory.CreateDirectory(Path.Combine(Parent, "Child")).FullName;
+        var InitialPath = this.CurrentPath;
+        var Shell = this.HostWindow;
+        ExplorerTab? Background = null;
+        void Check(bool Condition, string Name)
+        {
+            if (!Condition) throw new InvalidOperationException("Watched ancestor rename check failed: " + Name);
+            Passed.Add(Name);
+            AppMain.RecordSmokeProgress("Watched rename: " + Name);
+        }
+        async Task WaitForEntry(ExplorerTab Page, string Name)
+        {
+            using var Timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            while (!Page.Entries.Any(Entry => Entry.Name == Name)) await Task.Delay(50, Timeout.Token);
+        }
+        try
+        {
+            await this.NavigateAsync(Fixture, RecordHistory: false);
+            Background = Shell.AddTab(Child);
+            await Background.WaitUntilReadyAsync();
+            // Allow the native subscription to finish installing after the first list is ready.
+            await Background.NavigateAsync(Child, RecordHistory: false);
+            Shell.SelectTab(this);
+            Check(!Background.IsTabSelected && Background.Watcher?.Path == Child,
+                "The inactive tab still subscribes to changes inside the nested directory");
+            File.WriteAllText(Path.Combine(Child, "External.txt"), "Created outside CDir");
+            await WaitForEntry(Background, "External.txt");
+            Check(true, "External file creation automatically refreshes the inactive child tab");
+
+            var ExternalName = "Externally renamed";
+            var ExternalPath = Path.Combine(Fixture, ExternalName);
+            Directory.Move(Parent, ExternalPath);
+            await WaitForEntry(this, ExternalName);
+            Check(Directory.Exists(Path.Combine(ExternalPath, "Child")) && !Directory.Exists(Parent),
+                "A direct filesystem rename succeeds with the child open and automatically refreshes the parent listing");
+
+            var MovedChild = Path.Combine(ExternalPath, "Child");
+            await Background.NavigateAsync(MovedChild, RecordHistory: false);
+            Check(!Background.IsTabSelected && Background.Watcher?.Path == MovedChild,
+                "The background tab is subscribed during the Windows Shell rename");
+            this.BeginFileRename(ExternalPath);
+            if (this.InlineRenameBox is null) await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
+            Check(this.InlineRenameBox is not null, "CDir opens the inline rename editor for the watched ancestor");
+            this.InlineRenameBox!.Text = "Renamed by CDir";
+            await this.CommitInlineRenameAsync();
+            await WaitForEntry(this, "Renamed by CDir");
+            Check(Directory.Exists(Path.Combine(Fixture, "Renamed by CDir", "Child")) && !Directory.Exists(ExternalPath),
+                "CDir inline rename through Windows Shell succeeds with the child open in the background");
+        }
+        finally
+        {
+            if (Background is not null) Shell.CloseTab(Background);
+            await this.NavigateAsync(InitialPath, RecordHistory: false);
+            if (!AppMain.IsInsideSmokeScope(Fixture) || (File.GetAttributes(Fixture) & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidOperationException("Unowned watched rename fixture.");
+            Directory.Delete(Fixture, true);
+        }
+    }
+
     private async Task RunOperationRefreshSmokeChecksAsync(List<string> Passed)
     {
         var Fixture = Directory.CreateDirectory(Path.Combine(AppMain.SmokeRoot!, "Refresh-" + Guid.NewGuid().ToString("N")[..8])).FullName;

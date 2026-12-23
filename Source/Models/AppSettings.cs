@@ -29,6 +29,8 @@ internal sealed class AppSettings
     public Dictionary<string, FileViewMode>? FolderViewDefaults { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, int>? FolderViewIconSizes { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, int>? FolderViewDefaultIconSizes { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, FolderGrouping>? FolderGroupings { get; set; }
+    public Dictionary<string, FolderGrouping>? FolderGroupingDefaults { get; set; }
     public bool ShowHidden { get; set; } = DefaultSettings.Current.ShowHidden;
     public bool ShowSidebar { get; set; } = DefaultSettings.Current.ShowSidebar;
     public double SidebarWidth { get; set; } = DefaultSettings.Current.SidebarWidth;
@@ -64,6 +66,8 @@ internal sealed class AppSettings
     public List<string>? SidebarOrder { get; set; } = DefaultSettings.Current.SidebarOrder.ToList();
     public List<RepositoryPair>? RepositoryPairs { get; set; } = [];
 }
+
+internal readonly record struct FolderGrouping(string? Property, bool Descending);
 
 internal sealed class SidebarTreeLayout
 {

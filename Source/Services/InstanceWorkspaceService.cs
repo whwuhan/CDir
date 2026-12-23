@@ -8,7 +8,7 @@ namespace CDir.Services;
 
 // Live snapshots travel over a per-user pipe, independently of the shared settings files.
 internal sealed class InstanceWorkspaceService(Func<Task<WorkspaceState?>> Capture,
-    Func<long, int, int, WorkspaceTabState, Task<bool>>? ImportDetachedTab = null) : IDisposable
+    Func<long, int, int, WorkspaceTabState, Task<Action<bool>?>>? ImportDetachedTab = null) : IDisposable
 {
     private readonly CancellationTokenSource Stop = new();
     private Mutex? UserRegistration;

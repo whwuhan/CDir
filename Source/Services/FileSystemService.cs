@@ -108,6 +108,12 @@ public sealed class FileSystemService
     }
 
     public IReadOnlyList<FileEntry> GetEntries(string Path, bool ShowHidden, bool SortByName = true, CancellationToken Cancellation = default)
+        => ReadEntries(Path, ShowHidden, SortByName, Cancellation, Limit: null)!;
+
+    internal IReadOnlyList<FileEntry>? TryReadTabPreload(string Path, bool ShowHidden, int Limit, CancellationToken Cancellation)
+        => ReadEntries(Path, ShowHidden, SortByName: false, Cancellation, Limit);
+
+    private IReadOnlyList<FileEntry>? ReadEntries(string Path, bool ShowHidden, bool SortByName, CancellationToken Cancellation, int? Limit)
     {
         Cancellation.ThrowIfCancellationRequested();
         var Result = new List<FileEntry>();
@@ -122,7 +128,11 @@ public sealed class FileSystemService
                 return ShowHidden || !IsHidden(Entry.Attributes);
             }
         };
-        foreach (var Item in Enumerator) Result.Add(Item);
+        foreach (var Item in Enumerator)
+        {
+            if (Limit == Result.Count) return null;
+            Result.Add(Item);
+        }
         // The UI applies its chosen comparator once; other callers retain the
         // public folders-first natural order by default.
         Cancellation.ThrowIfCancellationRequested();

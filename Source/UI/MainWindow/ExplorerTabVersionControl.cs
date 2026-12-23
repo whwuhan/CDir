@@ -18,7 +18,7 @@ public partial class ExplorerTab
         SharedSvnQueries = AppMain.SharedSvnQueries
     };
     private readonly DispatcherTimer VersionDebounce = new() { Interval = TimeSpan.FromMilliseconds(100) };
-    private readonly Dictionary<string, FileSystemWatcher> VersionWatchers = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, DirectoryChangeSubscription> VersionWatchers = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, string> VersionMetadataStamps = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, byte> VersionPrimedRoots = new(StringComparer.OrdinalIgnoreCase);
     private IReadOnlyList<VersionSnapshot> VersionSnapshots = [];
@@ -117,8 +117,7 @@ public partial class ExplorerTab
 
     private void SidebarScrollChanged(object Sender, ScrollChangedEventArgs E)
     {
-        this.UpdateStickySidebar();
-        this.UpdateCategoryOverlayScrollBar();
+        this.QueueStickySidebarUpdate();
         if (E.HorizontalChange != 0 && E.OriginalSource is ScrollViewer Viewer) this.RevealCategoryOverlayOnScroll(Viewer);
         if (Math.Abs(E.VerticalChange) > 0 || E.ExtentHeightChange != 0 || E.ViewportHeightChange != 0)
             this.ScheduleVersionRefresh();
@@ -367,37 +366,27 @@ public partial class ExplorerTab
     {
         Path = System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(Path));
         if (this.VersionWatchers.Keys.Any(Root => Path.StartsWith(Root.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase))) return;
-        if (!this.VersionWatchers.ContainsKey(Path)) {
-            FileSystemWatcher? Watcher = null;
-            try
+        if (this.VersionWatchers.ContainsKey(Path)) return;
+        try
+        {
+            this.VersionWatchers.Add(Path, new DirectoryChangeSubscription(Path, Recursive: true, Event =>
             {
-                Watcher = new FileSystemWatcher(Path)
+                if (Event is RenamedEventArgs Renamed)
                 {
-                    IncludeSubdirectories = true, InternalBufferSize = 64 * 1024,
-                    NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.Attributes
-                };
-                FileSystemEventHandler Changed = (_, E) =>
-                {
-                    // A write to an already ignored or untracked file cannot change its badge.
-                    // Creation, deletion, rename and SVN metadata changes still invalidate.
-                    if (E.ChangeType == WatcherChangeTypes.Changed
-                        && (Directory.Exists(E.FullPath) || this.IsUnversionedSvnFile(E.FullPath))) return;
-                    if (this.HasVersionStatusChange(E.FullPath, Replaced: E.ChangeType != WatcherChangeTypes.Changed))
-                        this.InvalidateVersionStatuses(E.FullPath);
-                };
-                Watcher.Changed += Changed;
-                Watcher.Created += Changed;
-                Watcher.Deleted += Changed;
-                Watcher.Renamed += (_, E) => { if (this.HasVersionStatusChange(E.FullPath, Replaced: true)
-                    | this.HasVersionStatusChange(E.OldFullPath, Replaced: true)) this.InvalidateVersionStatuses(); };
-                Watcher.Error += (_, _) => this.InvalidateVersionStatuses();
-                Watcher.EnableRaisingEvents = true;
-                this.VersionWatchers[Path] = Watcher;
-            }
-            catch (Exception Error) when (Error is IOException or UnauthorizedAccessException or ArgumentException)
-            {
-                Watcher?.Dispose(); // F5 remains available when a watcher cannot be installed.
-            }
+                    if (this.HasVersionStatusChange(Renamed.FullPath, Replaced: true)
+                        | this.HasVersionStatusChange(Renamed.OldFullPath, Replaced: true)) this.InvalidateVersionStatuses();
+                    return;
+                }
+                // A write to an already ignored or untracked file cannot change its badge.
+                if (Event.ChangeType == WatcherChangeTypes.Changed
+                    && (Directory.Exists(Event.FullPath) || this.IsUnversionedSvnFile(Event.FullPath))) return;
+                if (this.HasVersionStatusChange(Event.FullPath, Replaced: Event.ChangeType != WatcherChangeTypes.Changed))
+                    this.InvalidateVersionStatuses(Event.FullPath);
+            }, () => this.InvalidateVersionStatuses()));
+        }
+        catch (Exception Error) when (Error is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            // F5 remains available if the root cannot be watched.
         }
     }
 

@@ -218,7 +218,39 @@ public partial class ExplorerTab
                         var Deferred = Probe.Tabs[0];
                         Deferred.SetTabAlias("Renamed before opening");
                         Probe.SetTabPinned(Deferred, false);
-                        Probe.SelectTab(Deferred);
+                        var DeferredFolder = State.Tabs[0].Settings.LastPath!;
+                        var PendingSidebar = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                        Deferred.PageSettings.SidebarTreeLayouts = new()
+                        {
+                            ["folder-tree"] = new() { ExpandedPaths = [DeferredFolder] }
+                        };
+                        Deferred.Roots.Add(new FolderNode("Deferred sidebar", DeferredFolder) { LoadTask = PendingSidebar.Task });
+                        try
+                        {
+                            var Captures = Probe.WorkspaceCaptureCount;
+                            Probe.SelectTab(Deferred);
+                            Check(Probe.ActiveTab == Deferred && Deferred.IsDeferredWorkspaceUnopened
+                                && Probe.WorkspaceCaptureCount == Captures,
+                                "Selecting an unopened tab updates the active header before loading or capturing a workspace");
+                            var FirstSwitch = Stopwatch.StartNew();
+                            while (!Deferred.IsHitTestVisible && FirstSwitch.Elapsed < TimeSpan.FromSeconds(10)) await Task.Delay(10);
+                            Check(Probe.PresentedTab == Deferred && Deferred.IsVisible && Deferred.IsHitTestVisible
+                                && Deferred.HasDeferredWorkspace && !Deferred.IsInitialLayoutReady
+                                && Deferred.SearchBox.Text == "File" && Deferred.SortDirection == System.ComponentModel.ListSortDirection.Descending
+                                && Deferred.SelectedEntries().SingleOrDefault()?.Name == "File 00.txt",
+                                $"The first tab switch shows the restored file view while a sidebar read is blocked ({FirstSwitch.Elapsed.TotalMilliseconds:F0} ms from selection)");
+                            var Warm = VisiblePages.Single(Page => ReferenceEquals(Page.Parent, Deferred.Parent));
+                            Captures = Probe.WorkspaceCaptureCount;
+                            Probe.SelectTab(Warm);
+                            Probe.SelectTab(Deferred);
+                            Check(Probe.PresentedTab == Deferred && Probe.WorkspaceCaptureCount == Captures,
+                                "Switching back to a displayed tab presents it immediately and queues workspace capture");
+                            Deferred.FileGrid.SelectedItem = Deferred.Entries.Single(Entry => Entry.Name == "File 01.txt");
+                            Check(Probe.CaptureWorkspace()!.Tabs[0].SelectedPaths.Single() == Path.Combine(DeferredFolder, "File 01.txt"),
+                                "Workspace capture preserves a new file selection while the deferred sidebar is still restoring");
+                            Deferred.FileGrid.SelectedItem = Deferred.Entries.Single(Entry => Entry.Name == "File 00.txt");
+                        }
+                        finally { PendingSidebar.TrySetResult(); }
                         await Deferred.WaitUntilReadyAsync();
                         await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
                         Check(Deferred.IsInitialLayoutReady && !Deferred.HasDeferredWorkspace && Deferred.IsHitTestVisible
@@ -234,6 +266,42 @@ public partial class ExplorerTab
                 }
                 finally { Heartbeat.Stop(); Probe.RequestExit(); Probe = null; }
             }
+            var PreloadState = new WorkspaceState
+            {
+                Tabs = State.Tabs.Skip(4).Take(3)
+                    .Select(Tab => JsonSerializer.Deserialize<WorkspaceTabState>(JsonSerializer.Serialize(Tab))!).ToList()
+            };
+            Probe = new MainWindow(SettingsFile, RestoreWorkspace: true, InitialWorkspace: PreloadState)
+                { Owner = this.HostWindow, ShowActivated = false, ShowInTaskbar = false };
+            Probe.TabPreloadWindowActiveForTests = () => true;
+            Probe.Show();
+            await Probe.WorkspaceRestored;
+            var Original = Probe.ActiveTab!;
+            var Preloaded = Probe.Tabs[1];
+            var Next = Probe.Tabs[2];
+            var PreloadFavoritesReads = 0;
+            Preloaded.ReadFavoritesForTests = () =>
+            {
+                Interlocked.Increment(ref PreloadFavoritesReads);
+                return CreateQuickAccess(PreloadState.Tabs[1].Settings.LastPath!, "", "", "", "");
+            };
+            Check(Preloaded.IsDeferredWorkspaceUnopened && Next.IsDeferredWorkspaceUnopened,
+                "Idle tab preloading does not read inactive tabs during workspace startup");
+            var PreloadDeadline = Environment.TickCount64 + 10000;
+            while (!Preloaded.CanPresentTabContent && Environment.TickCount64 < PreloadDeadline) await Task.Delay(20);
+            Check(Preloaded.CanPresentTabContent && !Preloaded.IsVisible && Next.IsDeferredWorkspaceUnopened
+                && Probe.ActiveTab == Original && Probe.PresentedTab == Original && PreloadFavoritesReads == 0,
+                "Idle preloading prepares one hidden file view without selecting it or starting its sidebar");
+            var PreloadedEntries = Preloaded.Entries;
+            Probe.SelectTab(Preloaded);
+            Check(Probe.PresentedTab == Preloaded && Preloaded.IsHitTestVisible
+                && ReferenceEquals(Preloaded.Entries, PreloadedEntries)
+                && Preloaded.SelectedEntries().SingleOrDefault()?.Name == "File 00.txt",
+                "First selection presents the preloaded listing and saved selection immediately");
+            await Preloaded.WaitUntilReadyAsync();
+            Check(PreloadFavoritesReads == 1 && Preloaded.IsInitialLayoutReady,
+                "Selecting the preloaded tab then restores its sidebar once");
+            Probe.RequestExit(); Probe = null;
             var TerminalState = new WorkspaceState { Width = 1400, Height = 850, ActiveTab = 2,
                 Tabs = new[] { State.Tabs[0], State.Tabs[4], State.Tabs[11] }
                     .Select(Tab => JsonSerializer.Deserialize<WorkspaceTabState>(JsonSerializer.Serialize(Tab))!).ToList(),

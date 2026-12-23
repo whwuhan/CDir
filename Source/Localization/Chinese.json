@@ -206,6 +206,7 @@
   "MoveComplete": "移动完成",
   "MovingFiles": "正在移动文件…",
   "NameColumn": "名称",
+  "RowNumberColumn": "序号",
   "AbsolutePathColumn": "绝对路径",
   "NewFolder": "新建文件夹",
   "NewFolderTooltip": "新建文件夹（Ctrl + Shift + N）",

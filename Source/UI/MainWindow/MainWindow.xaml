@@ -58,7 +58,7 @@
       </Style.Triggers>
     </Style>
     <DataTemplate x:Key="TabHeaderTemplate">
-                <Border x:Name="TabSurface" PreviewMouseLeftButtonDown="TabHeaderDragMouseDown" PreviewMouseMove="TabHeaderDragMouseMove" PreviewMouseLeftButtonUp="TabHeaderDragMouseUp" Height="{DynamicResource UITabHeight}" BorderBrush="{StaticResource Line}" BorderThickness="1,1,1,0" Margin="0,0,3,0" Background="{StaticResource SurfaceOuter}">
+                <Border x:Name="TabSurface" Cursor="Arrow" ForceCursor="True" PreviewMouseLeftButtonDown="TabHeaderDragMouseDown" PreviewMouseMove="TabHeaderDragMouseMove" PreviewMouseLeftButtonUp="TabHeaderDragMouseUp" Height="{DynamicResource UITabHeight}" BorderBrush="{StaticResource Line}" BorderThickness="1,1,1,0" Margin="0,0,3,0" Background="{StaticResource SurfaceOuter}">
                   <Border.ContextMenu>
                     <ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}" FontSize="{DynamicResource UIFontMenus}" Padding="2" Opened="TabContextMenuOpened">
                       <ContextMenu.Resources>
@@ -97,6 +97,14 @@
                     <MultiDataTrigger.Conditions>
                       <Condition Binding="{Binding Page.IsTabSelected}" Value="True" />
                       <Condition Binding="{Binding IsActivePane, RelativeSource={RelativeSource AncestorType=ui:WorkspacePaneView}}" Value="True" />
+                    </MultiDataTrigger.Conditions>
+                    <Setter TargetName="TabTitleButton" Property="Background" Value="{StaticResource SurfaceSelected}" />
+                    <Setter TargetName="TabTitleButton" Property="Foreground" Value="{StaticResource HighlightText}" />
+                  </MultiDataTrigger>
+                  <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                      <Condition Binding="{Binding IsDropPreview}" Value="True" />
+                      <Condition Binding="{Binding Page.IsTabSelected}" Value="True" />
                     </MultiDataTrigger.Conditions>
                     <Setter TargetName="TabTitleButton" Property="Background" Value="{StaticResource SurfaceSelected}" />
                     <Setter TargetName="TabTitleButton" Property="Foreground" Value="{StaticResource HighlightText}" />
