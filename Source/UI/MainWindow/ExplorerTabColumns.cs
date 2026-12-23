@@ -79,7 +79,7 @@ public partial class ExplorerTab
             {
                 Args.Handled = true;
                 this.HostWindow.ApplyFolderViewRecursively(this.CurrentPath, Reset ? FileViewMode.Details : this.Settings.FileView,
-                    Reset ? 0 : this.Settings.FileViewIconSize);
+                    Reset ? 0 : this.Settings.FileViewIconSize, Reset ? default : this.CurrentFolderGrouping);
                 if (!this.SaveSettings()) this.ShowNotice(LanguageService.Text("SettingsSaveError"), true);
                 else this.ShowNotice(LanguageService.Text(Reset ? "FolderViewsReset" : "FolderViewApplied"));
             };
@@ -291,16 +291,20 @@ public partial class ExplorerTab
     private void ReleaseRemovedColumn(string Key)
     {
         if (this.SortProperty != Key && this.FileGroupProperty != Key) return;
-        if (this.FileGroupProperty == Key) { this.FileGroupProperty = ""; this.FileGroupDescending = false; }
+        var ClearGrouping = this.FileGroupProperty == Key;
         if (this.SortProperty == Key)
         {
             this.SortProperty = this.FileGrid.Columns.Where(Column => Column.Visibility == Visibility.Visible && Column.SortMemberPath != RowNumberColumnKey)
                 .OrderBy(Column => Column.DisplayIndex).First().SortMemberPath;
             this.SortDirection = ListSortDirection.Ascending;
         }
-        this.ApplySort();
-        foreach (var Column in this.FileGrid.Columns)
-            Column.SortDirection = Column.SortMemberPath == this.SortProperty ? this.SortDirection : null;
+        if (ClearGrouping) this.HostWindow.RememberFolderGrouping(this, default);
+        else
+        {
+            this.ApplySort();
+            foreach (var Column in this.FileGrid.Columns)
+                Column.SortDirection = Column.SortMemberPath == this.SortProperty ? this.SortDirection : null;
+        }
     }
 
     private bool ChangeColumnVisibility(string Key, bool Visible)

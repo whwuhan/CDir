@@ -48,7 +48,11 @@ Check ((Get-ReleasePlan -SourceRoot $Fixture).Version -eq '5.0.0') 'Editing the 
 $Fatal = Get-ReleasePlan -SourceRoot $Fixture -FatalBugFix
 Check ($Fatal.Version -eq '1.1.2') 'A fatal bug fix increments minor and patch once without resetting patch or changing major.'
 Check (([xml][IO.File]::ReadAllText($VersionFile)).Project.PropertyGroup.Version -eq '1.0.1') 'Planning a fatal fix consumes neither minor nor patch.'
+$ResetFatal = Get-ReleasePlan -SourceRoot $Fixture -FatalBugFix -ResetPatch
+Check ($ResetFatal.Version -eq '1.1.0') 'An explicit reset bumps minor and starts patch at zero.'
+Check (Rejects { Get-ReleasePlan -SourceRoot $Fixture -ResetPatch }) 'Clearing patch requires an explicit minor release.'
 Complete-ReleaseVersion -Plan $Fatal
+Check ((Get-ReleasePlan -SourceRoot $Fixture -FatalBugFix -ResetPatch).Version -eq '1.1.2') 'A retry with unchanged source does not reset the published patch.'
 Check ((Get-ReleasePlan -SourceRoot $Fixture -FatalBugFix).Version -eq '1.1.2') 'Repackaging the same fatal fix cannot increment minor twice.'
 [IO.File]::WriteAllText($CodeFile, 'a later source change')
 $Later = Get-ReleasePlan -SourceRoot $Fixture

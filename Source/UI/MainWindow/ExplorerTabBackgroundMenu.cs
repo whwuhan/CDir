@@ -16,6 +16,35 @@ public partial class ExplorerTab
     private bool FileGroupDescending;
     private bool RefreshingFileLayout;
     private Action<string>? FileLayoutStage;
+    private readonly FolderGrouping? IncomingFolderGrouping;
+    internal FolderGrouping CurrentFolderGrouping => new(this.FileGroupProperty, this.FileGroupDescending);
+
+    private void RestoreFolderGrouping()
+    {
+        var Grouping = this.HostWindow.FolderGroupingFor(this.CurrentPath);
+        if (Grouping is null && !this.IsInitialContentReady && this.InitialPath is { } Path && SamePath(Path, this.CurrentPath))
+            Grouping = this.IncomingFolderGrouping;
+        this.ApplyFolderGrouping(Grouping ?? default, Refresh: false);
+    }
+
+    internal void ApplyFolderGrouping(FolderGrouping Grouping, bool Refresh, bool UserAction = false)
+    {
+        var Property = Grouping.Property is { Length: > 0 } Key && this.IsColumnKey(Key) ? Key : "";
+        var Descending = Grouping.Descending;
+        if (Property == this.FileGroupProperty && Descending == this.FileGroupDescending) return;
+        this.FileGroupProperty = Property;
+        this.FileGroupDescending = Descending;
+        if (Refresh && this.View is not null)
+        {
+            this.RefreshBackgroundLayout(Reveal: UserAction, Persist: UserAction);
+            this.LoadHiddenColumnValues(Property);
+        }
+        else
+        {
+            this.FileTiles.Resources["FileViewGrouped"] = !this.IsComputer && Property.Length > 0;
+            this.UpdateGroupingMenu();
+        }
+    }
 
     private MenuItem CreateGroupingMenu()
     {
@@ -229,7 +258,7 @@ public partial class ExplorerTab
             _ => this.ColumnGroup(Entry, Today).Order
         };
     }
-    private void RefreshBackgroundLayout(bool Reveal = true)
+    private void RefreshBackgroundLayout(bool Reveal = true, bool Persist = true)
     {
         this.CancelInlineRename();
         this.EndMarqueeSelection();
@@ -267,7 +296,7 @@ public partial class ExplorerTab
             else FindVisualChild<ScrollViewer>(this.FileGrid)?.ScrollToTop();
         }
         this.FileLayoutStage?.Invoke("Reveal");
-        this.HostWindow.PersistWorkspaceNow();
+        if (Persist) this.HostWindow.PersistWorkspaceNow();
         this.FileLayoutStage?.Invoke("Persist");
     }
     private async Task PasteShortcutAsync()
@@ -314,10 +343,7 @@ public partial class ExplorerTab
             var Property = Key == "None" ? "" : this.IsColumnKey(Key) ? Key : this.FileGroupProperty;
             var Descending = Key is "Ascending" or "Descending" ? Key == "Descending" : this.FileGroupDescending;
             if (Property == this.FileGroupProperty && Descending == this.FileGroupDescending) { this.UpdateGroupingMenu(); return true; }
-            this.FileGroupProperty = Property;
-            this.FileGroupDescending = Descending;
-            this.RefreshBackgroundLayout();
-            this.LoadHiddenColumnValues(this.FileGroupProperty);
+            this.HostWindow.RememberFolderGrouping(this, new(Property, Descending));
         }
         else if (Verb == "CDir.Customize")
         {

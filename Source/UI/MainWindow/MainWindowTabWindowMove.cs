@@ -315,6 +315,8 @@ public partial class MainWindow
                 return;
             }
             var Final = this.Page.HostWindow;
+            if (Commit && !ReferenceEquals(Final, this.Origin) && !Final.WorkspaceClosed)
+                Final.RememberTransferredFolderGrouping(this.Page);
             if (Final.WorkspaceClosed) Final = UserWindows().FirstOrDefault() ?? Final;
             if (Final.WorkspaceClosed) return;
             if (!Final.IsVisible) Final.Show();

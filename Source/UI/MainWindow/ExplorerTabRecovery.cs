@@ -102,7 +102,13 @@ public partial class ExplorerTab
     {
         var Settings = this.CaptureSaveSettings(SettingsWindow);
         if (this.DeferredWorkspace is { } Saved && (!this.DeferredFileViewReady || this.DeferredSidebarLoad is not null))
-            return Saved.WithCurrentHeader(Settings, this.TabAlias, this.IsTabPinned);
+        {
+            var Snapshot = Saved.WithCurrentHeader(Settings, this.TabAlias, this.IsTabPinned);
+            var Grouping = (SettingsWindow ?? this.HostWindow).FolderGroupingFor(Settings.LastPath) ?? default;
+            Snapshot.Group = Grouping.Property ?? "";
+            Snapshot.GroupDescending = Grouping.Descending;
+            return Snapshot;
+        }
         Settings.LastPath = this.CurrentPath;
         // CaptureSaveSettings already snapshots the sidebar tree, categories,
         // column order and section expansion. Do not walk the loaded tree twice.

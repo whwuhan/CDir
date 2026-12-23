@@ -52,7 +52,7 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
     private bool SyncingTree;
     private bool SuppressTreeSelectionScroll;
     private bool WindowClosed;
-    private FileSystemWatcher? Watcher;
+    private DirectoryChangeSubscription? Watcher;
     private int WatcherGeneration;
     private Func<string, Task>? BeforeFolderWatcherForTests;
     private bool FolderRefreshPending;
@@ -66,12 +66,13 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
     private static (uint Version, string Error)? FailedFileClipboard;
 
     internal ExplorerTab(MainWindow HostWindow, string? LayoutSettingsFile = null, string? InitialPath = null, AppSettings? InitialSettings = null, bool RunStartupChecks = false, FolderNode[]? InitialRoots = null, bool RefreshInheritedRoots = true,
-        WorkspaceTabState? InitialWorkspace = null, bool DeferWorkspace = false)
+        WorkspaceTabState? InitialWorkspace = null, bool DeferWorkspace = false, FolderGrouping? IncomingGrouping = null)
     {
         this.HostWindow = HostWindow;
         this.DeferredWorkspace = DeferWorkspace ? InitialWorkspace : null;
         if (this.DeferredWorkspace is not null) this.DeferredWorkspaceReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
         this.InitialPath = InitialWorkspace?.Settings.LastPath ?? InitialPath;
+        this.IncomingFolderGrouping = IncomingGrouping;
         if (ShellLocations.IsRecycleBin(this.InitialPath) && HostWindow.ActiveTab is { } Previous)
         {
             this.RecycleBinViewTarget = Previous.RecycleBinViewTarget;
@@ -106,8 +107,6 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
         // The first file read must know which hidden Shell properties the view needs.
         if (InitialWorkspace is { } State)
         {
-            this.FileGroupProperty = State.Group is { } Group && this.IsColumnKey(Group) ? Group : "";
-            this.FileGroupDescending = State.GroupDescending;
             if (State.Sort is { } Sort && this.IsColumnKey(Sort)) this.SortProperty = Sort;
             this.SortDirection = State.Descending ? ListSortDirection.Descending : ListSortDirection.Ascending;
         }
@@ -346,6 +345,7 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
             }, ReadToken);
             if (Version != this.NavigationVersion || this.WindowClosed) return false;
             this.CurrentPath = Result.Path;
+            this.RestoreFolderGrouping();
             this.ApplyRememberedFolderView(this.HostWindow.FolderViewFor(this.CurrentPath));
             this.CloseRecycleBinView();
             this.NotifyTabHeader();
@@ -1116,30 +1116,18 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
         {
             if (Volatile.Read(ref this.WatcherGeneration) == Generation) this.ScheduleRefresh();
         }
-        // Opening the native directory handle can block on remote and removable
-        // drives. The file panel is already usable while this setup runs.
+        // Opening the root watcher can block on remote and removable drives.
+        // Keep the file panel usable while this setup runs.
         var Watch = await Task.Run(async () =>
         {
-            FileSystemWatcher? Created = null;
             try
             {
                 if (Probe is not null) await Probe(Path);
-                Created = new FileSystemWatcher(Path)
-                {
-                    NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size
-                };
-                Created.Changed += (_, _) => FolderChanged();
-                Created.Created += (_, _) => FolderChanged();
-                Created.Deleted += (_, _) => FolderChanged();
-                Created.Renamed += (_, _) => FolderChanged();
-                Created.Error += (_, _) => FolderChanged();
-                Created.EnableRaisingEvents = true;
-                return Created;
+                return new DirectoryChangeSubscription(Path, Recursive: false, _ => FolderChanged(), FolderChanged);
             }
             catch (Exception Error) when (Error is IOException or UnauthorizedAccessException or ArgumentException)
             {
-                Created?.Dispose(); // Manual refresh still works when a watcher cannot be installed.
-                return null;
+                return null; // Manual refresh remains available if the root cannot be watched.
             }
         });
         if (Generation == this.WatcherGeneration) this.Watcher = Watch;

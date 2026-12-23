@@ -220,6 +220,8 @@ public partial class ExplorerTab
             FolderViewDefaults = SettingsWindow.CaptureFolderViewDefaults(),
             FolderViewIconSizes = SettingsWindow.CaptureFolderIconSizes(),
             FolderViewDefaultIconSizes = SettingsWindow.CaptureFolderDefaultIconSizes(),
+            FolderGroupings = SettingsWindow.CaptureFolderGroupings(),
+            FolderGroupingDefaults = SettingsWindow.CaptureFolderGroupingDefaults(),
             ShowHidden = this.Settings.ShowHidden,
             ShowSidebar = this.Settings.ShowSidebar,
             SidebarWidth = this.Settings.ShowSidebar ? this.SidebarColumn.Width.Value : this.ExpandedSidebarWidth.Value,

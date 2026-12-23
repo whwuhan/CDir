@@ -258,6 +258,7 @@ public partial class ExplorerTab
             State.Tabs[0].Descending = true;
             State.Tabs[0].Group = nameof(FileEntry.TypeName);
             State.Tabs[0].GroupDescending = true;
+            State.Tabs[0].Settings.FolderGroupings![State.Tabs[0].Settings.LastPath!] = new(nameof(FileEntry.TypeName), true);
             State.Tabs[0].Search = "Example";
             State.Tabs[0].IsPinned = true;
             State.Tabs[0].Settings.AutoFitColumnsOnNavigation = true;

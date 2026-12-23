@@ -88,6 +88,9 @@ public partial class AppMain : Application
                     using var Receipt = await TabExchange.ReceiveAsync(Ticket.Value, Parent);
                     var Saved = Receipt.State.Tabs.Single();
                     // Restore the received view against the child's own fixture.
+                    if (Saved.Settings.LastPath is { } SentPath && StartupPath is { } Fixture
+                        && Saved.Settings.FolderGroupings is { } Groupings && Groupings.Remove(SentPath, out var Grouping))
+                        Groupings[Fixture] = Grouping;
                     Saved.Settings.LastPath = StartupPath;
                     var Window = new MainWindow(Path.Combine(SmokeRoot!, "TabTransferSettings.json"),
                         RestoreWorkspace: true, InitialWorkspace: Receipt.State, IncomingTab: true)

@@ -192,7 +192,8 @@ public partial class MainWindow
         (int Index, bool Pinned, double MarkerX)? Placement = Target is { Dock: null }
             ? this.IncomingTabPlacement(Target.Pane, Target.Position, State.IsPinned) : null;
         var Roots = StageNativeDrop ? this.ActiveTab?.CloneRootEntries() : this.ActiveTab?.CloneRootNodes();
-        var Page = new ExplorerTab(this, InitialRoots: Roots, InitialWorkspace: State);
+        var Page = new ExplorerTab(this, InitialRoots: Roots, InitialWorkspace: State,
+            IncomingGrouping: new FolderGrouping(State.Group, State.GroupDescending));
         this.ApplyCurrentUIPreferences(Page);
         Page.SetTabAlias(State.Alias);
         Page.SetTabPinned(Placement?.Pinned ?? State.IsPinned);
@@ -206,7 +207,11 @@ public partial class MainWindow
             if (!StageNativeDrop && Target?.Dock is not null) this.UpdatePaneMinimums();
             Accepted = await Page.RestoreWorkspaceTabAsync(State, PreserveColumnWidths: true)
                 && this.Tabs.Contains(Page) && string.Equals(Page.TabPath, State.Settings.LastPath, StringComparison.OrdinalIgnoreCase);
-            if (Accepted && !StageNativeDrop) this.PersistWorkspaceNow();
+            if (Accepted && !StageNativeDrop)
+            {
+                this.RememberTransferredFolderGrouping(Page);
+                this.PersistWorkspaceNow();
+            }
             return Accepted;
         }
         finally
@@ -225,6 +230,7 @@ public partial class MainWindow
         this.PendingNativeTab = null;
         if (this.WorkspaceClosed || !this.Tabs.Contains(Page)) return;
         if (!Committed) { this.CloseTab(Page); return; }
+        this.RememberTransferredFolderGrouping(Page);
         if (Target.Dock is { } Dock)
         {
             var Pane = this.CreateSplitPane(Target.Pane, Dock);

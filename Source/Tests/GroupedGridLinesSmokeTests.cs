@@ -121,7 +121,9 @@ public partial class ExplorerTab
             Page.ChangeFileView(FileViewMode.LargeIcons); await Settle();
             Check(Page.FileGridLines.Visibility == Visibility.Collapsed, "Grouped icon views do not display details-grid guides");
             Page.ChangeFileView(FileViewMode.Details); await Settle(); CheckGuides("Returning to grouped Details");
-            await Page.NavigateAsync(Small); await Settle(); CheckGuides("Short grouped list");
+            await Page.NavigateAsync(Small);
+            Check(Page.FileGroupProperty.Length == 0, "The short folder opens with its own ungrouped view");
+            await Page.ExecuteBackgroundCommandAsync("CDir.Group.TypeName"); await Settle(); CheckGuides("Short grouped list");
             var LastRow = Rows().Single(); var Bottom = LastRow.TranslatePoint(new Point(70, LastRow.ActualHeight), Page.FileGridLines);
             Check(Ink(Render(), new Point(Bottom.X, Bottom.Y + LastRow.ActualHeight * 2)), "Grid rows continue through the empty area after the last group");
             Page.SearchBox.Text = "__no_grouped_grid_match__"; await Page.WaitForSearchSmokeAsync(); await Settle();

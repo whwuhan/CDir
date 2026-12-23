@@ -91,6 +91,9 @@ public partial class MainWindow : Window
             RunStartupChecks: LayoutSettingsFile is null, InitialWorkspace: InitialState) : null;
         if (InitialState is not null && Initial is not null)
         {
+            this.RestoreLegacyFolderGrouping(InitialState);
+            foreach (var Tab in Workspace!.Tabs)
+                this.RestoreLegacyFolderGrouping(Tab);
             Initial.SetTabAlias(InitialState.Alias ?? "");
             Initial.SetTabPinned(InitialState.IsPinned);
         }

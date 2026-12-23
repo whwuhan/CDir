@@ -20,7 +20,12 @@ public partial class ExplorerTab
         var Deep = Directory.CreateDirectory(Path.Combine(Root, "Child", "Grandchild", "Deepest")).FullName;
         var Sibling = Directory.CreateDirectory(Root + " Sibling").FullName;
         var Configuration = Path.Combine(AppMain.SmokeRoot!, "RecursiveViews.json");
-        File.WriteAllText(Configuration, JsonSerializer.Serialize(new AppSettings { LastPath = Root, ExitOnClose = true }));
+        var Settings = new AppSettings { LastPath = Root, ExitOnClose = true };
+        File.WriteAllText(Configuration, JsonSerializer.Serialize(Settings));
+        File.WriteAllText(Configuration + ".workspace.json", JsonSerializer.Serialize(new WorkspaceState
+        {
+            Tabs = [new WorkspaceTabState { Settings = Settings, Group = nameof(FileEntry.TypeName) }]
+        }));
         File.WriteAllText(Path.Combine(Root, "Alpha.txt"), "small");
         File.WriteAllBytes(Path.Combine(Root, "Beta.bin"), new byte[2048]);
         MainWindow? Probe = null;
@@ -38,9 +43,21 @@ public partial class ExplorerTab
         try
         {
             await Open(); var Page = Probe!.ActiveTab!;
+            Check(Page.FileGroupProperty == nameof(FileEntry.TypeName), "Legacy tab grouping is restored for its saved folder");
             await Page.NavigateAsync(Deep); Page.ChangeFileView(FileViewMode.Content);
+            Check(Page.FileGroupProperty.Length == 0, "A grouped folder does not automatically group even its own unvisited descendants");
+            await Page.ExecuteBackgroundCommandAsync("CDir.Group.Size");
             await Page.NavigateAsync(Sibling); Page.ChangeFileView(FileViewMode.SmallIcons);
+            Check(Page.FileGroupProperty.Length == 0, "Opening an unrelated folder leaves it ungrouped");
+            await Page.ExecuteBackgroundCommandAsync("CDir.Group.Name");
             await Page.NavigateAsync(Root); Page.ChangeFileView(FileViewMode.LargeIcons);
+            Check(Page.FileGroupProperty == nameof(FileEntry.TypeName),
+                "Returning to the original folder restores its own grouping");
+            await Page.ExecuteBackgroundCommandAsync("CDir.Group.Descending");
+            var Descendant = Probe.AddTab(Deep);
+            await Descendant.WaitUntilReadyAsync();
+            Check(Descendant.FileGroupProperty == nameof(FileEntry.Size), "Another tab uses the grouping saved for its folder");
+            Probe.SelectTab(Page);
             Page.ColumnMenuClick(Page.ColumnMenuButton, new RoutedEventArgs(Button.ClickEvent));
             var Menu = Page.ColumnMenuButton.ContextMenu!;
             var Apply = Menu.Items.OfType<MenuItem>().Single(Item => Equals(Item.Tag, "ApplyViewToSubfolders"));
@@ -53,11 +70,18 @@ public partial class ExplorerTab
             var Future = Path.Combine(Deep, "Created Later", "Level Six");
             Check(Probe.FolderViewFor(Future) == FileViewMode.LargeIcons,
                 "Recursive inheritance reaches arbitrary depth and future subfolders without filesystem traversal");
+            var TypeDescending = new FolderGrouping(nameof(FileEntry.TypeName), true);
+            Check(Descendant.CurrentFolderGrouping == TypeDescending && Probe.FolderGroupingFor(Future) == TypeDescending
+                && Probe.FolderGroupingFor(Sibling) == new FolderGrouping(nameof(FileEntry.Name), false),
+                "Recursive Apply includes grouping and direction in open descendants and future folders while preserving sibling grouping");
             Probe.RegisterFolderViews(new AppSettings { FolderViews = new() { [Deep] = FileViewMode.Content } });
             Check(Probe.FolderViewFor(Deep) == FileViewMode.LargeIcons,
                 "Late workspace-tab snapshots cannot resurrect overwritten descendant view choices");
             await Page.NavigateAsync(Deep);
             Check(Page.Settings.FileView == FileViewMode.LargeIcons, "Navigating to an existing deep descendant uses the recursively applied view");
+            await Page.ExecuteBackgroundCommandAsync("CDir.Group.None");
+            Check(Descendant.FileGroupProperty.Length == 0 && Probe.FolderGroupingFor(Future) == TypeDescending,
+                "Turning off inherited grouping affects other tabs at the same path while descendants keep the recursive choice");
             await Page.NavigateAsync(Root); Page.ChangeFileView(FileViewMode.Details); await Settle();
             var Source = HwndSource.FromHwnd(new WindowInteropHelper(Probe).Handle)!;
             using (var Background = new ShellContextMenu(Source.Handle, Root, [], ViewSettings: new(Page.Settings.FileView, "Name", false, "", false)))
@@ -78,6 +102,7 @@ public partial class ExplorerTab
                 await Page.ExecuteShellCommandAsync(Background, Large.Id);
                 Check(Page.Settings.FileView == FileViewMode.LargeIcons, "Native View commands update the actual main panel and saved folder preference");
             }
+            await Page.ExecuteBackgroundCommandAsync("CDir.Group.None");
             await Page.ExecuteBackgroundCommandAsync("CDir.Sort.Size");
             await Page.ExecuteBackgroundCommandAsync("CDir.Sort.Descending");
             var Files = Page.View!.Cast<FileEntry>().Where(Entry => !Entry.IsDirectory).ToArray();
@@ -110,18 +135,29 @@ public partial class ExplorerTab
                 await Page.NavigateAsync(Root);
             }
             finally { Page.ReadClipboardFiles = ReadClipboard; }
-            Page.HostWindow.ApplyFolderViewRecursively(Root, FileViewMode.Tiles); Page.SaveSettings();
+            Page.HostWindow.ApplyFolderViewRecursively(Root, FileViewMode.Tiles, Grouping: TypeDescending); Page.SaveSettings();
             Probe.PersistWorkspaceNow(); Probe.RequestExit(); Probe = null;
             await Open(); Page = Probe!.ActiveTab!;
-            Check(Probe.FolderViewFor(Deep) == FileViewMode.Tiles && Probe.FolderViewFor(Future) == FileViewMode.Tiles,
-                "Recursive folder view rules persist through application restart at every depth");
+            Check(Probe.FolderViewFor(Deep) == FileViewMode.Tiles && Probe.FolderViewFor(Future) == FileViewMode.Tiles
+                && Page.CurrentFolderGrouping == TypeDescending && Probe.FolderGroupingFor(Future) == TypeDescending,
+                "Recursive view and grouping rules persist through application restart at every depth");
             Page.ColumnMenuClick(Page.ColumnMenuButton, new RoutedEventArgs(Button.ClickEvent));
             Menu = Page.ColumnMenuButton.ContextMenu!;
             Menu.Items.OfType<MenuItem>().Single(Item => Equals(Item.Tag, "ResetFolderViews")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             Menu.IsOpen = false;
             Check(Page.IsDetailsView && Probe.FolderViewFor(Deep) == FileViewMode.Details && Probe.FolderViewFor(Future) == FileViewMode.Details
-                && Probe.FolderViewFor(Sibling) == FileViewMode.SmallIcons,
-                "Reset recursively restores Details without affecting sibling folders");
+                && Page.View!.GroupDescriptions.Count == 0 && Page.CurrentFolderGrouping == new FolderGrouping("", false)
+                && Probe.FolderGroupingFor(Deep) == default(FolderGrouping) && Probe.FolderGroupingFor(Future) == default(FolderGrouping)
+                && Probe.FolderViewFor(Sibling) == FileViewMode.SmallIcons && Probe.FolderGroupingFor(Sibling)?.Property == nameof(FileEntry.Name),
+                "Reset clears grouping and restores Details throughout the subtree while preserving unrelated folders");
+            await Page.NavigateAsync(Deep);
+            Check(Page.IsDetailsView && Page.FileGroupProperty.Length == 0 && Page.View!.GroupDescriptions.Count == 0,
+                "Opening a descendant after Reset uses an ungrouped details view");
+            Probe.PersistWorkspaceNow(); Probe.RequestExit(); Probe = null;
+            await Open(); Page = Probe!.ActiveTab!;
+            Check(Page.IsDetailsView && Page.FileGroupProperty.Length == 0
+                && Probe.FolderGroupingFor(Future) == default(FolderGrouping),
+                "Reset persists for the open folder and future descendants after reopening");
         }
         finally { Probe?.RequestExit(); }
     }
