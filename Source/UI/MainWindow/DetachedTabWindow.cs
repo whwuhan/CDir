@@ -28,7 +28,11 @@ internal static class DetachedTabWindow
     private const int PreviewCopyDataLimit = 256 * 1024;
     private const int Escape = 0x1B, RightButton = 0x02, MiddleButton = 0x04;
     private const int MouseMove = 0x0200, LeftUp = 0x0202, RightDown = 0x0204, MiddleDown = 0x0207, CaptureChanged = 0x0215;
+    private const int NcLeftUp = 0x00A2, NcRightDown = 0x00A4, NcMiddleDown = 0x00A7;
+    private const int CancelMode = 0x001F, SystemCommand = 0x0112, EnterMoveLoop = 0x0231, Moving = 0x0216;
+    private const int MoveWithMouse = 0xF010 | 0x0002; // SC_MOVE | HTCAPTION
     private delegate bool VisitWindow(IntPtr Handle, IntPtr Data);
+    private delegate IntPtr MoveInputHook(int Code, IntPtr WParam, IntPtr LParam);
 
     [DllImport("user32.dll")]
     private static extern bool SetWindowPos(IntPtr Handle, IntPtr After, int X, int Y, int Width, int Height, uint Flags);
@@ -46,6 +50,16 @@ internal static class DetachedTabWindow
     private static extern uint RegisterWindowMessage(string Name);
     [DllImport("user32.dll", EntryPoint = "PostMessageW")]
     private static extern bool PostMessage(IntPtr Handle, uint Message, IntPtr WParam, IntPtr LParam);
+    [DllImport("user32.dll", EntryPoint = "SendMessageW")]
+    private static extern IntPtr SendMessage(IntPtr Handle, uint Message, IntPtr WParam, IntPtr LParam);
+    [DllImport("user32.dll", EntryPoint = "SetWindowsHookExW")]
+    private static extern IntPtr SetWindowsHookEx(int Kind, MoveInputHook Callback, IntPtr Module, uint Thread);
+    [DllImport("user32.dll")]
+    private static extern bool UnhookWindowsHookEx(IntPtr Hook);
+    [DllImport("user32.dll")]
+    private static extern IntPtr CallNextHookEx(IntPtr Hook, int Code, IntPtr WParam, IntPtr LParam);
+    [DllImport("kernel32.dll")]
+    private static extern uint GetCurrentThreadId();
     [DllImport("dwmapi.dll")]
     private static extern int DwmGetWindowAttribute(IntPtr Handle, uint Attribute, out int Value, uint Size);
     [DllImport("dwmapi.dll")]
@@ -95,7 +109,7 @@ internal static class DetachedTabWindow
     internal static void ApplyBounds(IntPtr Handle, TabWindowBounds Bounds) =>
         SetWindowPos(Handle, IntPtr.Zero, Bounds.X, Bounds.Y, Bounds.Width, Bounds.Height, 0x0004 | 0x0010); // No Z-order change or activation.
 
-    private static void MoveTo(IntPtr Handle, int X, int Y) =>
+    internal static void MoveTo(IntPtr Handle, int X, int Y) =>
         SetWindowPos(Handle, IntPtr.Zero, X, Y, 0, 0, 0x0001 | 0x0004 | 0x0010); // No size, Z-order or activation change.
 
     internal static void RaiseWithoutActivation(IntPtr Handle) =>
@@ -231,7 +245,7 @@ internal static class DetachedTabWindow
     {
         var Canceled = false;
         var Released = false;
-        long LastMotionWake = 0;
+        DispatcherOperation? MotionWake = null;
         System.Drawing.Point? ReleasePosition = null;
         var Source = HwndSource.FromHwnd(Handle);
         using var InputAvailable = new SemaphoreSlim(0, 1);
@@ -251,9 +265,12 @@ internal static class DetachedTabWindow
             if (Message is RightDown or MiddleDown && !Released) Canceled = true;
             if (Message == MouseMove)
             {
-                // High-polling mice can send many samples between paints.
-                var Now = Environment.TickCount64;
-                if (Now - LastMotionWake >= 8) { LastMotionWake = Now; Wake(); }
+                // Coalesce queued mouse messages and sample the latest position, including the last move in a burst.
+                MotionWake ??= Window.Dispatcher.BeginInvoke(DispatcherPriority.Render, new Action(() =>
+                {
+                    MotionWake = null;
+                    Wake();
+                }));
             }
             else if (Message is LeftUp or RightDown or MiddleDown or CaptureChanged) Wake();
             return IntPtr.Zero;
@@ -279,6 +296,7 @@ internal static class DetachedTabWindow
         }
         finally
         {
+            MotionWake?.Abort();
             if (Source is { IsDisposed: false }) Source.RemoveHook(OnPointerMessage);
             if (GetCapture() == Handle) ReleaseCapture();
             Window.RemoveHandler(Keyboard.PreviewKeyDownEvent, EscapeHandler);
@@ -305,6 +323,10 @@ internal static class DetachedTabWindow
         private bool Canceled;
         private IntPtr PreviewWindow;
         private int PendingDelivery;
+        private bool InSystemMove;
+        private bool EnteredSystemMove;
+        private Func<Drop, bool>? CanHandOff;
+        private Drop? Handoff;
         internal Drop? PreviewHit { get; private set; }
 
         internal NativeMoveSession(HwndSource Source, MoveWindowVisibility Visibility, PreviewHeader Header, System.Drawing.Point Start,
@@ -328,9 +350,7 @@ internal static class DetachedTabWindow
             if (this.Canceled || this.Released) return false;
             if (Input.Canceled)
             {
-                this.Canceled = true;
-                this.PreviewTimer.Stop();
-                this.Visibility.SetHidden(true);
+                this.Cancel();
                 return false;
             }
             if (Input.Position is { } Point && Point != this.LastPosition)
@@ -340,13 +360,103 @@ internal static class DetachedTabWindow
             }
             if (Input.ButtonDown)
             {
-                // Keep only the latest pointer per frame for target hit testing.
-                if (this.LastPreviewPosition != this.LastPosition && !this.PreviewTimer.IsEnabled) this.PreviewTimer.Start();
+                this.QueuePreview();
                 return true;
             }
+            this.Release(Input.Position);
+            return false;
+        }
+
+        // The same system command used by caption dragging lets Windows move the HWND.
+        // Watch the current GUI thread because the modal loop can consume release and Escape.
+        internal Drop? RunSystemMove(IntPtr CaptureOwner, Func<Drop, bool> CanHandOff)
+        {
+            MoveInputHook Mouse = (Code, Message, Data) =>
+            {
+                if (Code == 0)
+                {
+                    if (Message.ToInt32() is LeftUp or NcLeftUp)
+                        this.Release(Marshal.PtrToStructure<System.Drawing.Point>(Data)); // MOUSEHOOKSTRUCT.pt
+                    else if (Message.ToInt32() is RightDown or MiddleDown or NcRightDown or NcMiddleDown)
+                    {
+                        this.Cancel();
+                        PostMessage(this.Handle, CancelMode, IntPtr.Zero, IntPtr.Zero);
+                    }
+                }
+                return CallNextHookEx(IntPtr.Zero, Code, Message, Data);
+            };
+            MoveInputHook Keyboard = (Code, Key, Flags) =>
+            {
+                if (Code == 0 && Key.ToInt32() == Escape && (Flags.ToInt64() & 0x80000000L) == 0) this.Cancel();
+                return CallNextHookEx(IntPtr.Zero, Code, Key, Flags);
+            };
+            var Thread = GetCurrentThreadId();
+            var MouseHook = SetWindowsHookEx(7, Mouse, IntPtr.Zero, Thread); // WH_MOUSE
+            var KeyboardHook = SetWindowsHookEx(2, Keyboard, IntPtr.Zero, Thread); // WH_KEYBOARD
+            try
+            {
+                if (MouseHook == IntPtr.Zero || KeyboardHook == IntPtr.Zero) return null;
+                if (GetCapture() == CaptureOwner) ReleaseCapture();
+                if (!this.Update(new(ReadCursor(), IsLeftButtonDown, IsPointerMoveCanceled))) return null;
+                this.InSystemMove = true;
+                this.CanHandOff = CanHandOff;
+                var Position = this.LastPosition;
+                var Packed = (ushort)Position.X | ((int)(ushort)Position.Y << 16);
+                if (IsPointerMoveCanceled) this.Cancel();
+                else if (IsLeftButtonDown) SendMessage(this.Handle, SystemCommand, new IntPtr(MoveWithMouse), new IntPtr(Packed));
+                if (!IsLeftButtonDown && !this.Released && !this.Canceled)
+                {
+                    if (this.EnteredSystemMove && this.Handoff is null) this.Release(ReadCursor());
+                    else this.Update(new(ReadCursor(), false));
+                }
+                return !this.Released && !this.Canceled ? this.Handoff : null;
+            }
+            finally
+            {
+                this.InSystemMove = false;
+                this.CanHandOff = null;
+                if (MouseHook != IntPtr.Zero) UnhookWindowsHookEx(MouseHook);
+                if (KeyboardHook != IntPtr.Zero) UnhookWindowsHookEx(KeyboardHook);
+                GC.KeepAlive(Mouse);
+                GC.KeepAlive(Keyboard);
+                if (!this.Released && !this.Canceled && IsLeftButtonDown && GetCapture() == IntPtr.Zero
+                    && HwndSource.FromHwnd(CaptureOwner) is { IsDisposed: false }) SetCapture(CaptureOwner);
+            }
+        }
+
+        internal bool IsFinished => this.Released || this.Canceled;
+
+        internal void ResumePointerMove()
+        {
+            this.Handoff = null;
+            if (ReadCursor() is { } Point)
+            {
+                this.LastPosition = Point;
+                MoveTo(this.Handle, Point.X - this.GrabOffset.X, Point.Y - this.GrabOffset.Y);
+            }
+            this.QueuePreview();
+        }
+
+        private void QueuePreview()
+        {
+            // Keep only the latest pointer per frame for target hit testing.
+            if (this.LastPreviewPosition != this.LastPosition && !this.PreviewTimer.IsEnabled) this.PreviewTimer.Start();
+        }
+
+        private void Release(System.Drawing.Point? Point)
+        {
+            if (this.IsFinished) return;
+            this.LastPosition = Point ?? this.LastPosition;
             this.Released = true;
             this.PreviewTimer.Stop();
-            return false;
+        }
+
+        private void Cancel()
+        {
+            if (this.IsFinished) return;
+            this.Canceled = true;
+            this.PreviewTimer.Stop();
+            this.Visibility.SetHidden(true);
         }
 
         internal Drop? GetDrop()
@@ -374,6 +484,33 @@ internal static class DetachedTabWindow
                 }
                 Handled = true;
             }
+            else if (this.InSystemMove && !this.IsFinished)
+            {
+                if (Message is EnterMoveLoop or Moving)
+                {
+                    this.EnteredSystemMove = true;
+                    if (ReadCursor() is { } Point)
+                    {
+                        this.LastPosition = Point;
+                        this.QueuePreview();
+                        if (Message == Moving && LParam != IntPtr.Zero)
+                        {
+                            // Windows applies this rectangle. Keep the tab's grip even if the pointer advanced during handoff.
+                            var Bounds = Marshal.PtrToStructure<RECT>(LParam);
+                            var X = Point.X - this.GrabOffset.X;
+                            var Y = Point.Y - this.GrabOffset.Y;
+                            Bounds.Right += X - Bounds.Left;
+                            Bounds.Bottom += Y - Bounds.Top;
+                            Bounds.Left = X;
+                            Bounds.Top = Y;
+                            Marshal.StructureToPtr(Bounds, LParam, false);
+                            Handled = true;
+                            return new IntPtr(1);
+                        }
+                    }
+                }
+                else if (Message == CancelMode && this.Handoff is null) this.Cancel();
+            }
             return IntPtr.Zero;
         }
 
@@ -386,6 +523,13 @@ internal static class DetachedTabWindow
             var Hit = this.FindTarget(Point);
             var Target = Hit is { } Peer && IsTabWindow(Peer) ? Peer.Window : IntPtr.Zero;
             this.PreviewHit = Target != IntPtr.Zero ? Hit : null;
+            if (this.InSystemMove && this.Handoff is null && IsLeftButtonDown
+                && this.PreviewHit is { } Destination && this.CanHandOff?.Invoke(Destination) == true)
+            {
+                this.Handoff = Destination;
+                if (PostMessage(this.Handle, CancelMode, IntPtr.Zero, IntPtr.Zero)) return;
+                this.Handoff = null;
+            }
             if (this.PreviewWindow != Target)
             {
                 this.ClearPreview();

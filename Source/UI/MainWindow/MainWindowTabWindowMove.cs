@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
+using System.Windows.Media;
 using System.Windows.Threading;
 using CDir.Services;
 
@@ -116,7 +117,8 @@ public partial class MainWindow
         internal async Task<DetachedPointerResult?> FollowPointerAsync(MainWindow Window, HwndSource Source,
             DetachedTabWindow.MoveWindowVisibility Visibility, System.Drawing.Point Start,
             Func<DetachedTabWindow.MoveInput> ReadInput, Func<Task> WaitForInput,
-            Func<System.Drawing.Point, DetachedTabWindow.Drop?> FindTarget, Func<DetachedTabWindow.Drop, MainWindow?> ResolveTabWindow)
+            Func<System.Drawing.Point, DetachedTabWindow.Drop?> FindTarget, Func<DetachedTabWindow.Drop, MainWindow?> ResolveTabWindow,
+            IntPtr CaptureOwner = default)
         {
             using var Session = new DetachedTabWindow.NativeMoveSession(Source, Visibility,
                 DetachedTabWindow.PreviewHeader.FromTab(this.Page) with { IsTabSelected = true },
@@ -126,26 +128,21 @@ public partial class MainWindow
             var Mount = Window.Dispatcher.InvokeAsync(() => this.CompleteDetachedPage(Window), DispatcherPriority.Background);
             try
             {
+                if (CaptureOwner != IntPtr.Zero)
+                {
+                    var Handoff = Session.RunSystemMove(CaptureOwner, Hit => TabStripReceiver(Hit) is not null);
+                    if (Session.IsFinished) return Session.GetDrop() is { } Released ? new(Released) : null;
+                    if (Handoff is { } Target && ReadInput() is { ButtonDown: true, Canceled: false, Position: { } Point }
+                        && TryAttach(Point, Target) is { } Attached) return new(null, Attached);
+                    Session.ResumePointerMove();
+                }
                 while (!Window.WorkspaceClosed)
                 {
                     var Input = ReadInput();
                     if (!Session.Update(Input))
                         return Session.GetDrop() is { } Drop ? new(Drop) : null;
                     if (Input.Position is { } Point && Session.PreviewHit is { } Hit
-                        && ResolveTabWindow(Hit) is { } Local && !ReferenceEquals(Local, Window)
-                        && Local.CanPreviewIncomingTab && Local.TabStripAt(Local.PointFromScreen(new Point(Point.X, Point.Y))) is not null
-                        && FindTarget(Point)?.Window == Hit.Window)
-                    {
-                        Visibility.SetHidden(true);
-                        Local.ClearNativeTabPreview(Source.Handle);
-                        if (this.TryAttachAt(Local, Local.PointFromScreen(new Point(Point.X, Point.Y))))
-                        {
-                            // Re-enter the strip with the same capture and live page.
-                            DetachedTabWindow.RaiseWithoutActivation(Hit.Window);
-                            return new(null, Local);
-                        }
-                        Visibility.SetHidden(false);
-                    }
+                        && TryAttach(Point, Hit) is { } Attached) return new(null, Attached);
                     await WaitForInput();
                 }
                 return null;
@@ -153,6 +150,28 @@ public partial class MainWindow
             finally
             {
                 if (!Mount.Abort()) await Mount.Task;
+            }
+
+            MainWindow? TabStripReceiver(DetachedTabWindow.Drop Hit)
+            {
+                if (ResolveTabWindow(Hit) is not { } Local || ReferenceEquals(Local, Window) || !Local.CanPreviewIncomingTab)
+                    return null;
+                return Local.TabStripAt(Local.PointFromScreen(new Point(Hit.X, Hit.Y))) is not null ? Local : null;
+            }
+
+            MainWindow? TryAttach(System.Drawing.Point Point, DetachedTabWindow.Drop Hit)
+            {
+                if (TabStripReceiver(Hit with { X = Point.X, Y = Point.Y }) is not { } Local || FindTarget(Point)?.Window != Hit.Window)
+                    return null;
+                Visibility.SetHidden(true);
+                Local.ClearNativeTabPreview(Source.Handle);
+                if (this.TryAttachAt(Local, Local.PointFromScreen(new Point(Point.X, Point.Y))))
+                {
+                    DetachedTabWindow.RaiseWithoutActivation(Hit.Window);
+                    return Local;
+                }
+                Visibility.SetHidden(false);
+                return null;
             }
         }
 
@@ -352,6 +371,23 @@ public partial class MainWindow
         Pane.TabBar.ClearValue(IsHitTestVisibleProperty);
     }
 
+    internal void AlignMovingTabGrab(IntPtr Handle, Point Screen, Point GrabPoint, bool Pinned)
+    {
+        var Items = this.SeparatePinnedTabs && Pinned ? this.ActivePane.PinnedTabHeaders : this.ActivePane.TabHeaders;
+        Items.UpdateLayout();
+        if (Items.ItemContainerGenerator.ContainerFromIndex(0) is not FrameworkElement Container
+            || VisualTreeHelper.GetChildrenCount(Container) == 0
+            || VisualTreeHelper.GetChild(Container, 0) is not FrameworkElement Surface
+            || DetachedTabWindow.ReadBounds(Handle) is not { } Bounds) return;
+        // Use the rendered tab in the detached HWND, including its actual DPI and window chrome.
+        var Grab = new Point(Math.Clamp(GrabPoint.X, 0, Math.Max(0, Surface.ActualWidth - 1)),
+            Math.Clamp(GrabPoint.Y, 0, Math.Max(0, Surface.ActualHeight - 1)));
+        var Current = Surface.PointToScreen(Grab);
+        var Delta = Screen - Current;
+        if (Delta != default)
+            DetachedTabWindow.MoveTo(Handle, Bounds.X + (int)Math.Round(Delta.X), Bounds.Y + (int)Math.Round(Delta.Y));
+    }
+
     internal WorkspacePaneView? TabStripAt(Point Position)
     {
         if (!new Rect(this.RenderSize).Contains(Position)) return null;
@@ -413,7 +449,7 @@ public partial class MainWindow
         DetachedTabWindow.MoveWindowVisibility? Visibility);
 
     private async Task<ReleasedTabMove?> TrackTabMoveAsync(ExplorerTab Page, WorkspacePaneView ActiveBeforeDrag,
-        TabDragResult Initial, Point GrabPoint, Func<DetachedTabWindow.MoveInput> ReadInput, Func<Task> WaitForInput)
+        TabDragResult Initial, Point GrabPoint, Func<DetachedTabWindow.MoveInput> ReadInput, Func<Task> WaitForInput, IntPtr CaptureOwner)
     {
         var Move = new TabWindowMove(Page, ActiveBeforeDrag, KeepPointerCapture: true);
         var Released = false;
@@ -430,24 +466,27 @@ public partial class MainWindow
                 {
                     Window = Move.Detach(Bounds, DeferPage: true);
                     if (PresentationSource.FromVisual(Window) is not HwndSource Source) return null;
+                    var Start = Result.Screen;
+                    Window.AlignMovingTabGrab(Source.Handle, Start, GrabPoint, Page.IsTabPinned);
                     Visibility = Move.VisibilityFor(Window, Source);
-                    if (Result.MoveFrom is { } Start)
+                    if (Result.ButtonDown)
                     {
                         var Followed = await Move.FollowPointerAsync(Window, Source, Visibility,
                             new System.Drawing.Point((int)Start.X, (int)Start.Y), ReadInput, WaitForInput,
-                            Point => DetachedTabWindow.FindDrop(Point, Source.Handle), FindLocalTabWindow);
+                            Point => DetachedTabWindow.FindDrop(Point, Source.Handle), FindLocalTabWindow, CaptureOwner);
                         if (Followed is not { } Position) return null;
                         Drop = Position.Drop;
                         Attached = Position.AttachedWindow;
                     }
                 }
-                else if (Result.MoveFrom is { } DirectPoint && Drop is { } Hit)
+                else if (Result.ButtonDown && Drop is { } Hit)
                 {
+                    var DirectPoint = Result.Screen;
                     if (FindLocalTabWindow(Hit) is { } Local && Local.CanPreviewIncomingTab
                         && Move.TryAttachAt(Local, Local.PointFromScreen(DirectPoint))) Attached = Local;
                     else
                     {
-                        Result = new(Window.TabBoundsAt(DirectPoint, GrabPoint), DirectPoint, null);
+                        Result = new(Window.TabBoundsAt(DirectPoint, GrabPoint), DirectPoint, true, null);
                         continue;
                     }
                 }
