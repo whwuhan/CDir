@@ -18,6 +18,9 @@ public partial class ExplorerTab
         SharedSvnQueries = AppMain.SharedSvnQueries
     };
     private readonly DispatcherTimer VersionDebounce = new() { Interval = TimeSpan.FromMilliseconds(100) };
+    private const int SidebarVersionRefreshDelay = 180;
+    private long LastSidebarScroll;
+    private bool IsSidebarScrolling => Environment.TickCount64 - this.LastSidebarScroll < SidebarVersionRefreshDelay;
     private readonly Dictionary<string, DirectoryChangeSubscription> VersionWatchers = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, string> VersionMetadataStamps = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, byte> VersionPrimedRoots = new(StringComparer.OrdinalIgnoreCase);
@@ -51,6 +54,7 @@ public partial class ExplorerTab
     {
         this.VersionDebounce.Tick += async (_, _) =>
         {
+            if (this.IsSidebarScrolling || this.VersionCancellation is not null && this.VersionQueryNavigation == this.NavigationVersion) return;
             this.VersionDebounce.Stop();
             if (!this.IsTabSelected && this.VersionReadCount == 0) return;
             if (this.Loading) { this.ScheduleVersionRefresh(); return; }
@@ -66,7 +70,7 @@ public partial class ExplorerTab
         };
     }
 
-    private IEnumerable<FolderNode> AllVersionNodes(IEnumerable<FolderNode>? Roots = null)
+    private IEnumerable<FolderNode> AllVersionNodes(IEnumerable<FolderNode>? Roots = null, bool ExpandedOnly = false)
     {
         var RootNodes = (Roots ?? this.Roots.Concat(this.SidebarBookmarkRoots())).ToArray();
         var Pending = new Stack<FolderNode>(RootNodes.Length);
@@ -74,6 +78,7 @@ public partial class ExplorerTab
         while (Pending.TryPop(out var Node))
         {
             if (!Node.IsPlaceholder) yield return Node;
+            if (ExpandedOnly && !Node.IsExpanded) continue;
             for (var Index = Node.Children.Count - 1; Index >= 0; Index--) Pending.Push(Node.Children[Index]);
         }
     }
@@ -84,7 +89,16 @@ public partial class ExplorerTab
         // Use icon bounds: an expanded TreeViewItem includes its entire subtree in its height.
         IEnumerable<FolderNode> Visit(DependencyObject Parent)
         {
-            for (var Index = 0; Index < VisualTreeHelper.GetChildrenCount(Parent); Index++)
+            if (Parent is SidebarTreeItemsPanel Panel)
+            {
+                var Top = -Panel.TranslatePoint(new Point(), this.SidebarScroll).Y;
+                foreach (var Child in Panel.RealizedChildrenInRange(Top, Top + this.SidebarScroll.ViewportHeight))
+                    if (Child.IsVisible)
+                        foreach (var Node in Visit(Child)) yield return Node;
+                yield break;
+            }
+            var Count = VisualTreeHelper.GetChildrenCount(Parent);
+            for (var Index = 0; Index < Count; Index++)
             {
                 var Child = VisualTreeHelper.GetChild(Parent, Index);
                 if (Child is UIElement { IsVisible: false }) continue;
@@ -119,8 +133,9 @@ public partial class ExplorerTab
     {
         this.QueueStickySidebarUpdate();
         if (E.HorizontalChange != 0 && E.OriginalSource is ScrollViewer Viewer) this.RevealCategoryOverlayOnScroll(Viewer);
-        if (Math.Abs(E.VerticalChange) > 0 || E.ExtentHeightChange != 0 || E.ViewportHeightChange != 0)
-            this.ScheduleVersionRefresh();
+        if (!ReferenceEquals(E.OriginalSource, this.SidebarScroll)) return;
+        if (E.VerticalChange != 0) this.LastSidebarScroll = Environment.TickCount64;
+        if (E.VerticalChange != 0 || E.ExtentHeightChange != 0 || E.ViewportHeightChange != 0) this.ScheduleVersionRefresh();
     }
 
     private void InvalidateVersionStatuses(string? Path = null)
@@ -169,13 +184,14 @@ public partial class ExplorerTab
             .Concat(this.CurrentSearch.IsActive ? MainEntries.Where(Entry => !Entry.IsDirectory)
                 .Select(Entry => Path.GetDirectoryName(Entry.FullPath)!).Where(Directory => Directory is not null) : [])
             .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        var Directories = MainDirectories.Concat(this.VisibleVersionNodes().Select(Node => Node.FullPath))
+        var VisibleNodes = this.VisibleVersionNodes().ToArray();
+        var Directories = MainDirectories.Concat(VisibleNodes.Select(Node => Node.FullPath))
             .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToArray();
         if (this.VersionReadEpoch == Epoch && this.VersionReadNavigation == Navigation
             && Directories.SequenceEqual(this.VersionReadDirectories, StringComparer.OrdinalIgnoreCase))
         {
             this.VersionCancellation = null;
-            this.ApplyVersionSnapshots(); // Newly materialized controls still receive their cached badges.
+            this.ApplyVersionSnapshots(VisibleNodes); // Newly materialized controls still receive their cached badges.
             return;
         }
         this.VersionReadCount++;
@@ -192,7 +208,7 @@ public partial class ExplorerTab
                 this.VersionSnapshots = this.VersionSnapshots.Where(Previous => !SamePath(Previous.Root, Snapshot.Root)
                     || (!WholeRepository && !SamePath(Previous.CoverageRoot, Snapshot.CoverageRoot)))
                     .Append(Snapshot).OrderByDescending(Item => Item.CoverageRoot.Length).ToArray();
-                this.ApplyVersionSnapshots();
+                this.ApplyVersionSnapshots(VisibleNodes, Complete: false);
             });
         }
         try
@@ -211,7 +227,7 @@ public partial class ExplorerTab
             this.VersionSnapshots = Snapshots.Concat(MainSnapshots.Where(Main => !SamePath(Main.CoverageRoot, Main.Root)
                 && Snapshots.Any(Full => SamePath(Full.Root, Main.Root) && Full.Error is not null)))
                 .Distinct().OrderByDescending(Snapshot => Snapshot.CoverageRoot.Length).ToArray();
-            this.ApplyVersionSnapshots();
+            this.ApplyVersionSnapshots(VisibleNodes);
             this.ConfigureVersionWatchers();
             this.VersionReadDirectories = Directories;
             this.VersionReadEpoch = Epoch;
@@ -223,7 +239,7 @@ public partial class ExplorerTab
             if (!Cancellation.IsCancellationRequested && !this.WindowClosed && Navigation == this.NavigationVersion)
             {
                 this.VersionSnapshots = this.VersionSnapshots.Select(Snapshot => VersionSnapshot.Unavailable(Snapshot.Root, Snapshot.Provider, Error.Message)).ToArray();
-                this.ApplyVersionSnapshots();
+                this.ApplyVersionSnapshots(VisibleNodes);
             }
         }
         finally
@@ -253,11 +269,33 @@ public partial class ExplorerTab
         return Status;
     }
 
-    private void ApplyVersionSnapshots()
+    private void ApplyMainVersionSnapshots()
     {
         foreach (var Entry in this.Entries) Entry.VersionStatus = this.CachedVersionStatus(Entry.FullPath);
-        foreach (var Node in this.AllVersionNodes()) Node.VersionStatus = this.CachedVersionStatus(Node.FullPath);
         this.AddressIcon.VersionStatus = this.CachedVersionStatus(this.CurrentPath);
+    }
+
+    private void ApplyVersionSnapshots(IReadOnlyCollection<FolderNode>? Requested = null, bool Complete = true)
+    {
+        this.ApplyMainVersionSnapshots();
+        // A query started before the gesture can still finish during it.
+        if (this.IsSidebarScrolling)
+        {
+            if (Complete) this.ScheduleVersionRefresh();
+            return;
+        }
+        var RequestedNodes = Complete ? (Requested ?? this.VisibleVersionNodes()).ToHashSet() : [];
+        var ExpandedRoots = this.SidebarSections.Select(this.SidebarSectionElement).OfType<Expander>()
+            .Where(Section => Section.IsExpanded).SelectMany(this.CategoryFolderRoots);
+        var ExpandedNodes = Complete ? this.AllVersionNodes(ExpandedRoots, ExpandedOnly: true).ToHashSet() : [];
+        foreach (var Node in this.AllVersionNodes())
+        {
+            var Status = this.CachedVersionStatus(Node.FullPath);
+            // Leaving the viewport changes the query scope, not the verified
+            // status. Clear an absent badge only after querying it or collapsing its branch.
+            if (Status != VersionStatus.None || Complete && (RequestedNodes.Contains(Node) || !ExpandedNodes.Contains(Node)))
+                Node.VersionStatus = Status;
+        }
     }
 
     private void ConfigureVersionWatchers()

@@ -27,6 +27,7 @@ public partial class ExplorerTab
         {
             if (!Condition) throw new InvalidOperationException("Category horizontal scroll check failed: " + Name);
             Passed.Add(Name);
+            AppMain.RecordSmokeProgress("Category horizontal scroll: " + Name);
         }
         async Task Settle()
         {
@@ -73,19 +74,29 @@ public partial class ExplorerTab
             await Settle();
             foreach (var (Section, Root) in Sections)
             {
-                var Viewer = (ScrollViewer)Section.Template.FindName("CategoryScroll", Section);
-                var Header = this.SidebarRootHeader(Section, Root)!;
-                var Label = Children<TextBlock>(Header).Single(Text => Text.Name == "BookmarkPath");
-                var ChildTree = Children<TreeView>(Header).Single();
-                var ChildLabel = Children<TextBlock>(ChildTree).Single(Text => Text.Name == "TreeFolderPath");
-                var NameLabel = Children<TextBlock>(ChildTree).Single(Text => Text.Text == Root.Children[0].Name);
-                Header.BringIntoView(new Rect(0, 0, 100, 20)); await Settle();
+                var Viewer = Section.Template.FindName("CategoryScroll", Section) as ScrollViewer
+                    ?? throw new InvalidOperationException("Missing category scroll viewer for " + Section.Header);
+                var Header = this.SidebarRootHeader(Section, Root)
+                    ?? throw new InvalidOperationException("Missing bookmark root for " + Section.Header);
+                var HeaderTop = Header.TranslatePoint(new Point(), this.SidebarScroll).Y;
+                this.SidebarScroll.ScrollToVerticalOffset(this.SidebarScroll.VerticalOffset + HeaderTop - 64);
+                await Settle();
+                var Label = Children<TextBlock>(Header).SingleOrDefault(Text => Text.Name == "BookmarkPath")
+                    ?? throw new InvalidOperationException("Missing bookmark path for " + Section.Header);
+                var ChildTree = Children<TreeView>(Header).SingleOrDefault()
+                    ?? throw new InvalidOperationException("Missing bookmark child tree for " + Section.Header);
+                var ChildItem = this.RevealSidebarTreeContainer(ChildTree, Root.Children[0])
+                    ?? throw new InvalidOperationException("Missing realized bookmark child for " + Section.Header);
+                var ChildLabel = Children<TextBlock>(ChildItem).SingleOrDefault(Text => Text.Name == "TreeFolderPath")
+                    ?? throw new InvalidOperationException("Missing child path label for " + Section.Header);
+                var NameLabel = Children<TextBlock>(ChildItem).SingleOrDefault(Text => Text.Text == Root.Children[0].Name)
+                    ?? throw new InvalidOperationException("Missing child name label for " + Section.Header);
                 Viewer.ScrollToLeftEnd(); await Settle();
                 Check(Viewer.ScrollableWidth > 100 && Viewer.ComputedHorizontalScrollBarVisibility == Visibility.Visible
-                    && Viewer.ScrollableHeight == 0 && FindVisualChild<ScrollViewer>(ChildTree)!.ScrollableWidth == 0,
+                    && Viewer.ScrollableHeight == 0 && FindVisualChild<ScrollViewer>(ChildTree) is { ScrollableWidth: 0 },
                     "The entire category has one horizontal scroll area, including its bookmark root and descendants: " + Section.Header);
-                var ChildItem = (TreeViewItem)ChildTree.ItemContainerGenerator.ContainerFromIndex(0);
-                var ChildHeader = (FrameworkElement)ChildItem.Template.FindName("PART_Header", ChildItem);
+                var ChildHeader = ChildItem.Template.FindName("PART_Header", ChildItem) as FrameworkElement
+                    ?? throw new InvalidOperationException("Missing child header for " + Section.Header);
                 foreach (var Offset in new[] { 0.0, 96.0 })
                 {
                     Viewer.ScrollToHorizontalOffset(Offset); await Settle();
@@ -128,7 +139,7 @@ public partial class ExplorerTab
                     && Math.Abs(Viewer.ExtentWidth - Extent) < 1,
                     "Shift wheel moves roots and descendants together with a stable range and vertical position: " + Section.Header);
                 Check(Sections.Where(Other => Other.Section != Section).All(Other =>
-                    ((ScrollViewer)Other.Section.Template.FindName("CategoryScroll", Other.Section)).HorizontalOffset == 0),
+                    Other.Section.Template.FindName("CategoryScroll", Other.Section) is ScrollViewer { HorizontalOffset: 0 }),
                     "Horizontal offsets are independent between categories: " + Section.Header);
                 Viewer.ScrollToRightEnd(); await Settle();
                 var Longest = Children<TextBlock>(Viewer).Where(Text => Text.Name is "BookmarkPath" or "TreeFolderPath")
@@ -136,11 +147,14 @@ public partial class ExplorerTab
                 Check(Longest.TranslatePoint(new Point(Longest.ActualWidth, 0), Viewer).X <= Viewer.ViewportWidth + 1,
                     "Scrolling to the right exposes the complete longest path: " + Section.Header);
                 Viewer.ScrollToLeftEnd(); await Settle();
-                var Bar = (ScrollBar)Viewer.Template.FindName("PART_HorizontalScrollBar", Viewer);
-                var Track = (Track)Bar.Template.FindName("PART_Track", Bar);
-                Track.Thumb!.RaiseEvent(new DragStartedEventArgs(0, 0) { RoutedEvent = Thumb.DragStartedEvent });
-                Track.Thumb.RaiseEvent(new DragDeltaEventArgs(8, 0) { RoutedEvent = Thumb.DragDeltaEvent });
-                Track.Thumb.RaiseEvent(new DragCompletedEventArgs(8, 0, false) { RoutedEvent = Thumb.DragCompletedEvent });
+                var Bar = Viewer.Template.FindName("PART_HorizontalScrollBar", Viewer) as ScrollBar
+                    ?? throw new InvalidOperationException("Missing horizontal scrollbar for " + Section.Header);
+                Bar.ApplyTemplate();
+                var Gripper = (Bar.Template.FindName("PART_Track", Bar) as Track)?.Thumb
+                    ?? throw new InvalidOperationException("Missing horizontal scrollbar thumb for " + Section.Header);
+                Gripper.RaiseEvent(new DragStartedEventArgs(0, 0) { RoutedEvent = Thumb.DragStartedEvent });
+                Gripper.RaiseEvent(new DragDeltaEventArgs(8, 0) { RoutedEvent = Thumb.DragDeltaEvent });
+                Gripper.RaiseEvent(new DragCompletedEventArgs(8, 0, false) { RoutedEvent = Thumb.DragCompletedEvent });
                 await Settle();
                 Check(Viewer.HorizontalOffset > 0, "Dragging the category scrollbar moves the complete category: " + Section.Header);
                 Viewer.ScrollToLeftEnd(); await Settle();

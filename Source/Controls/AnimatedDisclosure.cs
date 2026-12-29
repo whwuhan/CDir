@@ -36,7 +36,8 @@ public sealed class AnimatedDisclosure : Decorator
         this.ApplyAnimationClock(RevealProperty, null);
         this.ActiveAnimation = null;
         this.SetValue(RevealProperty, Target);
-        if (!this.IsLoaded || !GetAnimationsEnabled(this) || !SystemParameters.ClientAreaAnimation || Math.Abs(From - Target) < .001)
+        if (SidebarTreeItemsPanel.IsRealizingRows || !this.IsLoaded || !GetAnimationsEnabled(this)
+            || !SystemParameters.ClientAreaAnimation || Math.Abs(From - Target) < .001)
         {
             this.Visibility = Expanded ? Visibility.Visible : Visibility.Collapsed;
             return;

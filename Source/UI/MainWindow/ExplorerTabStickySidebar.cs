@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -16,13 +17,15 @@ public partial class ExplorerTab
     private sealed record StickyRowLayout(double HeaderX, Thickness Padding, double ArrowX, double[] Columns,
         double HeaderEnd, double ChildColumn, double TailColumn);
     private readonly Dictionary<FolderNode, StickyRowLayout> StickyRowLayouts = new();
+    private readonly ObservableCollection<FolderNode> StickyAncestorNodes = [];
+    private readonly TranslateTransform StickySidebarOffset = new();
     private bool StickySidebarUpdateQueued;
 
     private void QueueStickySidebarUpdate()
     {
         if (this.StickySidebarUpdateQueued || this.WindowClosed) return;
         this.StickySidebarUpdateQueued = true;
-        this.Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+        this.Dispatcher.BeginInvoke(DispatcherPriority.Render, () =>
         {
             this.StickySidebarUpdateQueued = false;
             this.UpdateStickySidebar();
@@ -42,7 +45,7 @@ public partial class ExplorerTab
             SidebarPathColumns.SetReferenceScroll(this.StickyFolderRows, null);
             this.StickySidebar.Visibility = Visibility.Collapsed;
             this.StickySidebarRoot.DataContext = null;
-            this.StickySidebarAncestors.ItemsSource = null;
+            if (this.StickyAncestorNodes.Count != 0) this.StickyAncestorNodes.Clear();
             this.StickyAncestorScroll.Visibility = Visibility.Collapsed;
             this.StickySectionTarget = null;
             this.StickyRowLayouts.Clear();
@@ -62,8 +65,10 @@ public partial class ExplorerTab
         // The following category pushes this header out instead of being covered
         // by an old pinned row. Cover the full width, including wide drive cells.
         var SectionBottom = this.SidebarRootBottom(Section);
-        this.StickySidebar.RenderTransform = new TranslateTransform(0, Math.Min(0, SectionBottom - HeaderHeight));
-        this.StickySidebar.MaxHeight = Math.Max(HeaderHeight, SectionBottom);
+        if (!ReferenceEquals(this.StickySidebar.RenderTransform, this.StickySidebarOffset))
+            this.StickySidebar.RenderTransform = this.StickySidebarOffset;
+        this.StickySidebarOffset.Y = Math.Min(0, SectionBottom - HeaderHeight);
+        this.StickySidebar.MaxHeight = Math.Max(HeaderHeight, Math.Min(this.SidebarScroll.ViewportHeight, SectionBottom));
         this.StickySidebarSection.Height = HeaderHeight;
         this.StickySidebar.Visibility = Visibility.Visible;
         // Use the root's full subtree bounds, never the currently selected descendant.
@@ -85,7 +90,8 @@ public partial class ExplorerTab
         var AncestorLimit = Math.Max(24, this.SidebarScroll.ViewportHeight / 2);
         var RootHeaderHeight = Root.Header is TreeViewItem RootItem ? TreeHeaderHeight(RootItem)
             : Root.Header is null ? 0 : FindVisualChild<Button>(Root.Header)?.ActualHeight ?? 20;
-        this.StickyFolderRows.MaxHeight = Root.Header is null ? 0 : Math.Max(0, this.SidebarRootBottom(Root.Header) - HeaderHeight);
+        this.StickyFolderRows.MaxHeight = Root.Header is null ? 0 : Math.Max(0,
+            Math.Min(this.SidebarScroll.ViewportHeight, this.SidebarRootBottom(Root.Header)) - HeaderHeight);
         var Boundary = HeaderHeight + RootHeaderHeight;
         var AncestorHeight = 0d;
         ItemsControl? Owner = Root.Header is TreeViewItem Item ? Item
@@ -113,8 +119,10 @@ public partial class ExplorerTab
             Boundary = HeaderHeight + RootHeaderHeight + Math.Min(AncestorHeight, AncestorLimit);
             Owner = Child;
         }
-        if (!this.StickySidebarAncestors.Items.OfType<FolderNode>().SequenceEqual(Ancestors))
-            this.StickySidebarAncestors.ItemsSource = Ancestors;
+        if (!ReferenceEquals(this.StickySidebarAncestors.ItemsSource, this.StickyAncestorNodes))
+            this.StickySidebarAncestors.ItemsSource = this.StickyAncestorNodes;
+        if (!this.StickyAncestorNodes.SequenceEqual(Ancestors))
+            ReconcileItems(this.StickyAncestorNodes, Ancestors);
         this.StickyAncestorScroll.MaxHeight = AncestorLimit;
         this.StickyAncestorScroll.Visibility = Ancestors.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         foreach (var Node in Ancestors)
@@ -154,10 +162,16 @@ public partial class ExplorerTab
         Button.Padding = Layout.Padding;
         Arrow.Margin = new Thickness(Layout.ArrowX - Origin, 0, 0, 0);
         var GuideOrigin = Guides.TranslatePoint(new Point(), this.SidebarScroll).X;
-        Guides.PinnedColumns = Layout.Columns.Select(Column => Column - GuideOrigin).ToArray();
-        Guides.PinnedHeaderEnd = Layout.HeaderEnd - GuideOrigin;
-        Guides.PinnedChildColumn = Layout.ChildColumn - GuideOrigin;
-        Guides.PinnedTailColumn = Layout.TailColumn - GuideOrigin;
+        var GuideColumns = Layout.Columns.Select(Column => Column - GuideOrigin).ToArray();
+        var HeaderEnd = Layout.HeaderEnd - GuideOrigin;
+        var ChildColumn = Layout.ChildColumn - GuideOrigin;
+        var TailColumn = Layout.TailColumn - GuideOrigin;
+        if (Guides.PinnedColumns?.SequenceEqual(GuideColumns) == true && Guides.PinnedHeaderEnd.Equals(HeaderEnd)
+            && Guides.PinnedChildColumn.Equals(ChildColumn) && Guides.PinnedTailColumn.Equals(TailColumn)) return;
+        Guides.PinnedColumns = GuideColumns;
+        Guides.PinnedHeaderEnd = HeaderEnd;
+        Guides.PinnedChildColumn = ChildColumn;
+        Guides.PinnedTailColumn = TailColumn;
         Guides.InvalidateVisual();
     }
 

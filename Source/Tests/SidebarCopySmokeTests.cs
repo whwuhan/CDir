@@ -69,7 +69,8 @@ public partial class ExplorerTab
             await this.NavigateFromTreeAsync(Child, this.TreeKeyForSection(Section));
             await Settle();
             var Tree = FindVisualChild<TreeView>(Container)!;
-            var Item = (TreeViewItem)Tree.ItemContainerGenerator.ContainerFromItem(Child);
+            var Item = this.RevealSidebarTreeContainer(Tree, Child)
+                ?? throw new InvalidOperationException("The category copy fixture row could not be realized.");
             Check(Copy(Item) && Copied[^1] == ChildPath,
                 "Ctrl+C on a nested category tree item copies the selected child rather than its category root");
 

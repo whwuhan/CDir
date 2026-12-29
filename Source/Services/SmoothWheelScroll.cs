@@ -16,7 +16,8 @@ internal static class SmoothWheelScroll
     internal static bool IsActive(ScrollViewer Viewer) => Motions.TryGetValue(Viewer, out var Motion) && Motion.Active;
     internal static void Cancel(ScrollViewer? Viewer) { if (Viewer is not null && Motions.TryGetValue(Viewer, out var Motion)) Motion.Stop(); }
 
-    internal static bool Wheel(ScrollViewer Viewer, int Delta, double PixelsPerUnit = 1, bool Horizontal = false, bool LogicalRows = false)
+    internal static bool Wheel(ScrollViewer Viewer, int Delta, double PixelsPerUnit = 1, bool Horizontal = false,
+        bool LogicalRows = false, bool CoalesceRetarget = false)
     {
         if (Delta == 0 || !Viewer.IsVisible || !double.IsFinite(PixelsPerUnit) || PixelsPerUnit <= 0) return false;
         var Maximum = Horizontal ? Viewer.ScrollableWidth : Viewer.ScrollableHeight;
@@ -27,7 +28,7 @@ internal static class SmoothWheelScroll
         // thumbnail row count as hundreds of pixels per line.
         var Distance = Lines < 0 ? (Horizontal ? Viewer.ViewportWidth : Viewer.ViewportHeight)
             : Lines * (PixelsPerUnit > 1 ? 1 : 16d);
-        Motions.GetValue(Viewer, Target => new Motion(Target)).Add(-Delta / 120d * Distance, PixelsPerUnit, Horizontal, LogicalRows);
+        Motions.GetValue(Viewer, Target => new Motion(Target)).Add(-Delta / 120d * Distance, PixelsPerUnit, Horizontal, LogicalRows, CoalesceRetarget);
         return true;
     }
 
@@ -50,13 +51,15 @@ internal static class SmoothWheelScroll
             Viewer.ScrollChanged += (_, E) =>
             {
                 if (!this.Active || !ReferenceEquals(E.OriginalSource, Viewer)) return;
-                if (!this.LogicalRows && (E.ExtentHeightChange != 0 || E.ExtentWidthChange != 0 || E.ViewportHeightChange != 0 || E.ViewportWidthChange != 0)
-                    || Math.Abs(this.Offset - this.Requested) > (this.LogicalRows ? 1.01 : .02)) this.Stop();
+                if (!this.LogicalRows && (this.Horizontal ? E.ExtentWidthChange != 0 || E.ViewportWidthChange != 0
+                        : E.ExtentHeightChange != 0 || E.ViewportHeightChange != 0)
+                    || (this.Horizontal ? E.HorizontalChange != 0 : E.VerticalChange != 0)
+                        && Math.Abs(this.Offset - this.Requested) > (this.LogicalRows ? 1.01 : .02)) this.Stop();
             };
         }
         private double Offset => this.Horizontal ? this.Viewer.HorizontalOffset : this.Viewer.VerticalOffset;
         private double Maximum => this.Horizontal ? this.Viewer.ScrollableWidth : this.Viewer.ScrollableHeight;
-        internal void Add(double Distance, double Units, bool Horizontal, bool LogicalRows)
+        internal void Add(double Distance, double Units, bool Horizontal, bool LogicalRows, bool CoalesceRetarget)
         {
             if (this.Active && (this.Horizontal != Horizontal || this.Units != Units)) this.Stop();
             this.Horizontal = Horizontal; this.Units = Units; this.LogicalRows = LogicalRows;
@@ -71,6 +74,7 @@ internal static class SmoothWheelScroll
                 this.Apply(1); this.Stop(); return;
             }
             this.Clock.Restart();
+            var Started = !this.Active;
             if (!this.Active)
             {
                 this.Active = true; this.LastFrame = TimeSpan.MinValue;
@@ -78,7 +82,7 @@ internal static class SmoothWheelScroll
             }
             // Give the first wheel event immediate feedback, then finish over
             // a few frames. Reversing direction discards the old destination.
-            this.Apply(.2);
+            if (Started || !CoalesceRetarget || !Continuing) this.Apply(.2);
         }
         private void Apply(double Progress)
         {

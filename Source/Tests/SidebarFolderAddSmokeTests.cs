@@ -61,7 +61,7 @@ public partial class ExplorerTab
             this.FavoritesList.ItemsSource = new[] { new FavoriteLocation("Quick Beta", Beta) };
             this.FavoritesSection.IsExpanded = true;
             this.DirectoryTreeSection.IsExpanded = true;
-            this.Roots.Add(Root);
+            this.Roots.Insert(0, Root);
             Root.IsExpanded = true;
             this.SidebarScroll.ScrollToTop();
             await Settle();
@@ -84,8 +84,12 @@ public partial class ExplorerTab
             Check(!Root.IsExpanded, "Tree expansion arrows keep their ordinary collapse behavior");
             ((IToggleProvider)new ToggleButtonAutomationPeer(Arrow).GetPattern(PatternInterface.Toggle)).Toggle();
             await Settle();
+            AlphaItem = this.RevealSidebarTreeContainer(RootItem, AlphaNode)
+                ?? throw new InvalidOperationException("The reopened folder did not realize its child.");
+            AlphaHeader = (FrameworkElement)AlphaItem.Template.FindName("PART_Header", AlphaItem);
             Check(Root.IsExpanded && this.PrepareSidebarDragSource(AlphaHeader, 2, new Point())
                 && this.SidebarFolderAddDragCandidate is not null, "All ordinary tree presses use the same drag preparation regardless of click count");
+            TreeSource = this.SidebarFolderAddDragCandidate!;
             Check(this.SidebarFolderAddFromSource(new TreeViewItem { DataContext = AlphaNode }, 1) is null
                 && this.SidebarFolderAddFromSource(FindVisualChild<ToggleButton>(this.DirectoryTreeSection), 1) is null,
                 "Unrelated trees and section headers cannot masquerade as directory-tree folder sources");

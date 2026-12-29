@@ -12,7 +12,7 @@ public partial class ExplorerTab
     private async Task RunSelectAllSmokeChecksAsync(List<string> Passed)
     {
         const int FileCount = 15000;
-        const int FolderCount = 1000;
+        const int FolderCount = SidebarTreeViewport.FullPreparationRowLimit + 128;
         const int ItemCount = FileCount + FolderCount;
         var InitialPath = this.CurrentPath;
         var InitialView = this.Settings.FileView;
@@ -45,12 +45,20 @@ public partial class ExplorerTab
                 "Large folder navigation automatically expands the sidebar branch and loads all children");
             var RootItem = (TreeViewItem)this.FolderTree.ItemContainerGenerator.ContainerFromItem(this.Roots[0]);
             var FolderItem = (TreeViewItem)RootItem.ItemContainerGenerator.ContainerFromItem(Node!);
+            // The automatic reveal can leave the folder header at the bottom of
+            // the viewport. Place it above the fold to exercise its child rows.
+            var HeaderY = FolderItem.TranslatePoint(new System.Windows.Point(), this.SidebarScroll).Y;
+            this.SidebarScroll.ScrollToVerticalOffset(this.SidebarScroll.VerticalOffset + HeaderY - this.SidebarScroll.ViewportHeight / 3);
+            await Settle();
             int Realized() => Enumerable.Range(0, FolderCount)
                 .Count(Index => FolderItem.ItemContainerGenerator.ContainerFromIndex(Index) is TreeViewItem);
             var InitialRealized = Realized();
+            var FolderPanel = SidebarTreeItemsPanel.For(FolderItem);
             Check(InitialRealized > 0 && InitialRealized < 160
                 && FolderItem.ItemContainerGenerator.ContainerFromIndex(FolderCount - 1) is null,
-                $"Only sidebar rows near the viewport are realized after automatic expansion ({InitialRealized})");
+                $"Only sidebar rows near the viewport are realized after automatic expansion ({InitialRealized} realized, "
+                + $"{FolderPanel?.RowCount} model rows, expanded={FolderItem.IsExpanded}, height={FolderItem.ActualHeight:F0}, "
+                + $"top={FolderItem.TranslatePoint(new System.Windows.Point(), this.SidebarScroll).Y:F0}, viewport={this.SidebarScroll.ViewportHeight:F0})");
             this.SidebarScroll.ScrollToEnd();
             await Settle(); await Settle();
             Check(FolderItem.ItemContainerGenerator.ContainerFromIndex(FolderCount - 1) is TreeViewItem

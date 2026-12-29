@@ -1232,6 +1232,7 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
         this.FolderTree.ItemsSource = null;
         this.FavoritesList.ItemsSource = null;
         this.SidebarSectionsList.ItemsSource = null;
+        this.StickyAncestorNodes.Clear();
         this.StickySidebarAncestors.ItemsSource = null;
         this.StickySidebarRoot.DataContext = null;
         this.StickySidebarSection.DataContext = null;

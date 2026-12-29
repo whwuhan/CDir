@@ -81,6 +81,10 @@ public partial class ExplorerTab
                 "Rapid expansion and collapse finish in the last requested state");
             if (this.FolderTree.ItemContainerGenerator.ContainerFromIndex(0) is TreeViewItem Item)
             {
+                Item.BringIntoView(new Rect(0, 0, 40, 20));
+                await Settle();
+                Item = this.FolderTree.ItemContainerGenerator.ContainerFromIndex(0) as TreeViewItem
+                    ?? throw new InvalidOperationException("The animation fixture root left the viewport.");
                 var Host = (AnimatedDisclosure)Item.Template.FindName("ItemsReveal", Item);
                 var Expanded = Item.IsExpanded;
                 var WasSyncing = this.SyncingTree;
@@ -93,7 +97,8 @@ public partial class ExplorerTab
                     Item.IsExpanded = false;
                     Sample(Host, 35);
                     Check(!SystemParameters.ClientAreaAnimation || Host.Reveal is > 0 and < 1,
-                        "The real directory-tree template animates its child host when the folder model collapses");
+                        "The real directory-tree template animates its child host when the folder model collapses"
+                        + $" (loaded={Host.IsLoaded}, reveal={Host.Reveal}, enabled={AnimatedDisclosure.GetAnimationsEnabled(Host)})");
                     Item.IsExpanded = true;
                     await Finish(Host);
                     Check(Host.IsExpanded && Host.Reveal == 1,

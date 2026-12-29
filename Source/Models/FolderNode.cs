@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using CDir.Localization;
@@ -8,6 +9,16 @@ namespace CDir.Models;
 
 public sealed class FolderNode : INotifyPropertyChanged
 {
+    private sealed class LayoutChildren : ObservableCollection<FolderNode>
+    {
+        protected override void OnCollectionChanged(NotifyCollectionChangedEventArgs E)
+        {
+            Interlocked.Increment(ref FolderNode.TreeLayoutRevision);
+            base.OnCollectionChanged(E);
+        }
+    }
+    private static long TreeLayoutRevision;
+    internal static long LayoutRevision => Volatile.Read(ref TreeLayoutRevision);
     private bool CurrentIsRenaming;
     public bool IsRenaming
     {
@@ -58,7 +69,7 @@ public sealed class FolderNode : INotifyPropertyChanged
     public bool IsLoaded { get; set; }
     public int LoadVersion { get; set; }
     public Task? LoadTask { get; set; }
-    public ObservableCollection<FolderNode> Children { get; } = [];
+    public ObservableCollection<FolderNode> Children { get; } = new LayoutChildren();
     public bool IsExpanded
     {
         get => this.Expanded;
@@ -66,6 +77,7 @@ public sealed class FolderNode : INotifyPropertyChanged
         {
             if (this.Expanded == value) return;
             this.Expanded = value;
+            Interlocked.Increment(ref TreeLayoutRevision);
             this.Changed();
         }
     }

@@ -52,7 +52,9 @@ public partial class ExplorerTab
         {
             if (this.CurrentPath.Length == 0 || this.View is null || !SamePath(this.AddressBox.Text, this.CurrentPath)
                 || this.FolderTree.SelectedItem is not FolderNode Node || !SamePath(Node.FullPath, this.CurrentPath))
-                throw new InvalidOperationException("UI smoke test failed: initial navigation is not synchronized");
+                throw new InvalidOperationException($"UI smoke test failed: initial navigation is not synchronized (path={this.CurrentPath}, "
+                    + $"address={this.AddressBox.Text}, view={this.View is not null}, selection="
+                    + $"{(this.FolderTree.SelectedItem as FolderNode)?.Name}, rows={this.FolderTree.Items.Count})");
             Passed.Add("initial navigation and directory tree are synchronized");
         }
         if (Group is "tabs" or "all") await RunGroup("tabs", () => this.RunTabsSmokeChecksAsync(Passed));

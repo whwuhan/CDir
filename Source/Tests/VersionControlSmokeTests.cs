@@ -708,6 +708,41 @@ public partial class ExplorerTab
                     && Icon.VersionStatus == Node.VersionStatus && Icon.ToolTip?.ToString()?.Contains(Node.VersionStatus.Description, StringComparison.Ordinal) == true)),
                 "custom category root and child icons bind verified status and localized tooltips");
 
+            this.TryAddSidebarCategory("Scroll past repositories");
+            var Spacer = new CategoryFolder { FullPath = OrdinaryPath };
+            this.CustomCategories[^1].Folders.Add(Spacer);
+            Spacer.Node.Children.Clear();
+            for (var Index = 0; Index < 90; Index++)
+            {
+                var Name = $"Ordinary folder {Index:00}";
+                Spacer.Node.Children.Add(new FolderNode(Name, System.IO.Path.Combine(OrdinaryPath, Name), HasChildren: false));
+            }
+            Spacer.Node.IsLoaded = true;
+            Spacer.Node.IsExpanded = true;
+            this.UpdateLayout();
+            await WaitUntil(() => !this.VersionDebounce.IsEnabled && this.VersionCancellation is null);
+            var ReadsBeforeScroll = this.VersionReadCount;
+            var Scrollable = this.SidebarScroll.ScrollableHeight;
+            for (var Index = 0; Index < 8; Index++)
+            {
+                this.SidebarScroll.ScrollToVerticalOffset(Scrollable * (.60 + Index * .04));
+                this.UpdateLayout();
+                await Task.Delay(40);
+            }
+            Check(Scrollable > 0 && this.VersionReadCount == ReadsBeforeScroll,
+                "Continuous sidebar scrolling postpones repository queries until the viewport settles");
+            await WaitUntil(() => !this.VersionDebounce.IsEnabled && this.VersionCancellation is null);
+            var RepositoriesStillVisible = this.VisibleVersionNodes().Any(BookmarkNodes.Contains);
+            Check(!RepositoriesStillVisible && BookmarkNodes.All(Node => Node.VersionStatus.State == VersionState.Clean),
+                $"Scrolling past a repository preserves its verified sidebar badges (visible={RepositoriesStillVisible}, "
+                + $"offset={this.SidebarScroll.VerticalOffset:F0}/{this.SidebarScroll.ScrollableHeight:F0}, "
+                + $"badges={string.Join(",", BookmarkNodes.Select(Node => Node.VersionStatus.State))})");
+            this.SidebarScroll.ScrollToTop();
+            this.UpdateLayout();
+            Check(BookmarkNodes.All(Node => Node.VersionStatus.State == VersionState.Clean),
+                "Returning to a repository immediately shows its verified badge without a reset");
+            await WaitUntil(() => !this.VersionDebounce.IsEnabled && this.VersionCancellation is null);
+
             File.AppendAllText(System.IO.Path.Combine(ChildPath, "Deep.txt"), "category Git change\n");
             File.AppendAllText(System.IO.Path.Combine(SvnChild, "深层 文件.txt"), "category SVN change\n");
             await WaitUntil(() => BookmarkNodes.All(Node => Node.VersionStatus.State == VersionState.Modified));

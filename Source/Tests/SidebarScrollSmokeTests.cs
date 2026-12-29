@@ -1,5 +1,6 @@
 using CDir.Models;
 using System.IO;
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -195,6 +196,205 @@ public partial class ExplorerTab
         }
         try
         {
+            var DeepRoot = new FolderNode("Deep scrolling fixture", Fixture, HasChildren: false) { IsLoaded = true, IsExpanded = true };
+            var Branch = DeepRoot;
+            for (var Depth = 0; Depth < 11; Depth++)
+            {
+                var Next = new FolderNode($"Branch {Depth}", Path.Combine(Branch.FullPath, $"Branch-{Depth}"), HasChildren: false)
+                    { IsLoaded = true, IsExpanded = true };
+                Branch.Children.Add(Next);
+                for (var Index = 0; Index < 150; Index++)
+                    Branch.Children.Add(new FolderNode($"Sibling {Index}", Path.Combine(Branch.FullPath, $"Sibling-{Index}"), HasChildren: false));
+                Branch = Next;
+            }
+            var Tail = new FolderNode("Deep leaf", Path.Combine(Branch.FullPath, "Leaf"), HasChildren: false);
+            Branch.Children.Add(Tail);
+            UseRoots([DeepRoot]);
+            this.SidebarScroll.ScrollToTop();
+            await Settle();
+            TreeViewItem? DeepLeafRow()
+            {
+                ItemsControl Owner = this.FolderTree;
+                var Node = DeepRoot;
+                while (Owner.ItemContainerGenerator.ContainerFromItem(Node) is TreeViewItem Row)
+                {
+                    if (ReferenceEquals(Node, Tail)) return Row;
+                    if (Node.Children.Count == 0) return null;
+                    Owner = Row;
+                    Node = Node.Children[0];
+                }
+                return null;
+            }
+            var LeafRow = DeepLeafRow();
+            var DeepRootRow = this.FolderTree.ItemContainerGenerator.ContainerFromItem(DeepRoot) as TreeViewItem;
+            var Extent = this.SidebarScroll.ExtentHeight;
+            Check(this.FolderTree.UseVirtualization && DeepRootRow is not null && LeafRow is not null,
+                "A deeply expanded tree realizes the visible path within the virtualized viewport");
+            var DeepOwner = DeepRootRow!;
+            while (DeepOwner.IsExpanded && DeepOwner.Items.Count != 0)
+            {
+                Check(CDir.Controls.SidebarTreeItemsPanel.For(DeepOwner) is not null,
+                    "An expanded folder uses the sidebar panel at every depth");
+                DeepOwner = (TreeViewItem)DeepOwner.ItemContainerGenerator.ContainerFromIndex(0);
+            }
+            var ViewportHost = (CDir.Controls.SidebarTreeViewport)VisualTreeHelper.GetParent(this.FolderTree);
+            // A tab can reuse a measured sidebar when it is detached and shown
+            // again. No new measure is required before the next scroll jump.
+            ViewportHost.RaiseEvent(new RoutedEventArgs(FrameworkElement.UnloadedEvent));
+            ViewportHost.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
+            DependencyObject? PinnedAncestor = null;
+            foreach (var Fraction in new[] { .72, .30, .91, .12 })
+            {
+                AppMain.RecordSmokeProgress($"Sidebar fixture: deep tree jump {Fraction:P0}");
+                this.SidebarScroll.ScrollToVerticalOffset(this.SidebarScroll.ScrollableHeight * Fraction);
+                await Settle();
+                var Rows = RealizedRows(DeepRootRow!).ToArray();
+                Check(ReferenceEquals(DeepRootRow, this.FolderTree.ItemContainerGenerator.ContainerFromItem(DeepRoot))
+                    && Rows.Length < 160 && Math.Abs(Extent - this.SidebarScroll.ExtentHeight) < 2,
+                    $"Scrolling the deep tree retains its branch anchor and realizes a bounded slice ({Fraction:P0})");
+                var ViewportHeight = this.SidebarScroll.ViewportHeight;
+                var Headers = Rows.Select(Row => Row.Template.FindName("PART_Header", Row) as FrameworkElement)
+                    .OfType<FrameworkElement>().Where(Header => Header.IsVisible)
+                    .Select(Header => (Top: Header.TranslatePoint(new Point(), this.SidebarScroll).Y, Header.ActualHeight)).ToArray();
+                Check(new[] { .56, .68, .80, .92 }.All(Position => Headers.Any(Header =>
+                    Header.Top <= ViewportHeight * Position + 1 && Header.Top + Header.ActualHeight >= ViewportHeight * Position - 1)),
+                    $"Reloading a measured deep tree keeps the visible viewport filled after a large jump ({Fraction:P0})");
+                if (Fraction == .72) PinnedAncestor = this.StickySidebarAncestors.ItemContainerGenerator.ContainerFromIndex(0);
+                if (Fraction == .30) Check(PinnedAncestor is not null &&
+                    ReferenceEquals(PinnedAncestor, this.StickySidebarAncestors.ItemContainerGenerator.ContainerFromIndex(0)),
+                    "Moving between depths retains the shared pinned ancestor container");
+            }
+            this.SidebarScroll.ScrollToEnd();
+            await Settle();
+            Check(DeepLeafRow() is null, "A leaf far outside the buffered viewport can be unloaded without recycling its expanded ancestors");
+
+            static IEnumerable<TreeViewItem> RealizedRows(TreeViewItem Parent)
+            {
+                if (CDir.Controls.SidebarTreeItemsPanel.For(Parent) is not { } Panel) yield break;
+                foreach (var Row in Panel.Children.OfType<TreeViewItem>())
+                {
+                    yield return Row;
+                    if (Row.IsExpanded)
+                        foreach (var Child in RealizedRows(Row)) yield return Child;
+                }
+            }
+
+            var WideRoot = new FolderNode("Wide scrolling fixture", Fixture, HasChildren: false) { IsLoaded = true };
+            for (var Index = 0; Index < 700; Index++)
+                WideRoot.Children.Add(new FolderNode($"Wide folder {Index:000}" + (Index == 0 ? new string('W', 100) : ""),
+                    Path.Combine(Fixture, $"Wide-{Index:000}"), HasChildren: false));
+            UseRoots([WideRoot]);
+            this.SidebarScroll.ScrollToTop();
+            await Settle();
+            var WideRow = (TreeViewItem)this.FolderTree.ItemContainerGenerator.ContainerFromItem(WideRoot);
+            var WidePanel = await Dispatcher.InvokeAsync(() =>
+            {
+                WideRoot.IsExpanded = true;
+                this.UpdateLayout();
+                var Panel = CDir.Controls.SidebarTreeItemsPanel.For(WideRow)!;
+                var Count = Panel.Children.Count;
+                Check(this.FolderTree.UseVirtualization && Count > 0 && Count <= Math.Ceiling(this.SidebarScroll.ViewportHeight / 20) + 2,
+                    $"Opening a wide tree first prepares only viewport rows ({Count} rows)");
+                return Panel;
+            }, DispatcherPriority.Render);
+            var WideViewer = FindVisualChild<ScrollViewer>(this.FolderTree)!;
+            var WidthBeforeWheel = WideViewer.ExtentWidth;
+            var NewlyVisibleRows = 0;
+            foreach (var Fraction in new[] { .82, .27, .68 })
+            {
+                AppMain.RecordSmokeProgress($"Sidebar fixture: wide tree jump {Fraction:P0}");
+                this.SidebarScroll.ScrollToVerticalOffset(this.SidebarScroll.ScrollableHeight * Fraction);
+                this.UpdateLayout();
+                await Dispatcher.InvokeAsync(() =>
+                {
+                    this.UpdateLayout();
+                    var Realized = WidePanel.Children.OfType<TreeViewItem>().ToArray();
+                    NewlyVisibleRows = Realized.Length;
+                    var Center = this.SidebarScroll.ViewportHeight / 2;
+                    Check(Realized.Length <= Math.Ceiling(this.SidebarScroll.ViewportHeight / 20) + 2 && Realized.Any(Row =>
+                    {
+                        var Top = Row.TranslatePoint(new Point(), this.SidebarScroll).Y;
+                        return Top <= Center && Top + Row.ActualHeight >= Center - 1;
+                    }), $"A large jump fills the viewport before prefetching offscreen rows ({Fraction:P0}, {Realized.Length} rows)");
+                }, DispatcherPriority.Render);
+            }
+            var FirstBatchDeadline = Environment.TickCount64 + 3000;
+            while (WidePanel.Children.Count <= NewlyVisibleRows && Environment.TickCount64 < FirstBatchDeadline)
+                await Task.Delay(16);
+            var PrefilledRows = WidePanel.Children.Count;
+            Check(PrefilledRows > NewlyVisibleRows && PrefilledRows < WideRoot.Children.Count,
+                $"Idle prefetch extends the realized slice in bounded steps ({NewlyVisibleRows} to {PrefilledRows} rows)");
+            AppMain.RecordSmokeProgress($"Sidebar fixture: waiting for all {WideRoot.Children.Count} rows to be prepared");
+            var WarmDeadline = Environment.TickCount64 + 15000;
+            while (WidePanel.Children.Count < WideRoot.Children.Count && Environment.TickCount64 < WarmDeadline)
+                await Task.Delay(40);
+            await Settle();
+            var Prepared = WidePanel.Children.OfType<TreeViewItem>().ToArray();
+            Check(Prepared.Length == WideRoot.Children.Count, $"Idle preparation reaches every row in the expanded folder ({Prepared.Length} rows)");
+            foreach (var Fraction in new[] { .02, .94, .37, .80 })
+            {
+                this.SidebarScroll.ScrollToVerticalOffset(this.SidebarScroll.ScrollableHeight * Fraction);
+                await Settle();
+                Check(WidePanel.Children.OfType<TreeViewItem>().SequenceEqual(Prepared),
+                    $"A fast jump retains every prepared container in the expanded folder ({Fraction:P0})");
+            }
+            if (SystemParameters.WheelScrollLines != 0)
+            {
+                var Scroll = this.SidebarScroll;
+                var MaxOffset = Scroll.ScrollableHeight;
+                Scroll.ScrollToVerticalOffset(MaxOffset / 2);
+                await Settle();
+                var Times = new List<double>();
+                var Timer = Stopwatch.StartNew();
+                var FrameGap = false;
+                var SampleCount = 0;
+                TimeSpan? LastFrame = null;
+                void ReadFrame(object? Sender, EventArgs E)
+                {
+                    if (E is RenderingEventArgs Frame)
+                    {
+                        if (Frame.RenderingTime == LastFrame) return;
+                        LastFrame = Frame.RenderingTime;
+                    }
+                    if (this.FolderTree.ItemContainerGenerator.ContainerFromItem(WideRoot) is not TreeViewItem Row
+                        || CDir.Controls.SidebarTreeItemsPanel.For(Row) is not { } Panel) return;
+                    SampleCount++;
+                    var Center = Scroll.ViewportHeight / 2;
+                    var LocalCenter = Center - Panel.TranslatePoint(new Point(), Scroll).Y;
+                    FrameGap |= !Panel.RealizedChildrenInRange(LocalCenter - 1, LocalCenter + 1).OfType<TreeViewItem>().Any(Item =>
+                    {
+                        var Top = Item.TranslatePoint(new Point(), Scroll).Y;
+                        return Top <= Center && Top + Item.ActualHeight >= Center - 1;
+                    });
+                    Times.Add(Timer.Elapsed.TotalMilliseconds);
+                    Timer.Restart();
+                }
+                CompositionTarget.Rendering += ReadFrame;
+                try
+                {
+                    var InitialWheelOffset = Scroll.VerticalOffset;
+                    async Task Burst(int Delta)
+                    {
+                        for (var Frame = 0; Frame < 6; Frame++)
+                        {
+                            for (var Detent = 0; Detent < 3; Detent++)
+                                SmoothWheelScroll.Wheel(Scroll, Delta, CoalesceRetarget: true);
+                            await Task.Delay(16);
+                            await Settle();
+                        }
+                    }
+                    await Burst(-120);
+                    var AfterDown = Scroll.VerticalOffset;
+                    await Burst(120);
+                    Check(AfterDown > InitialWheelOffset && Scroll.VerticalOffset < AfterDown && SampleCount >= 4 && !FrameGap,
+                        $"Rapid wheel bursts reverse direction and keep folder rows visible on every sampled frame ({SampleCount} frames)");
+                    Check(Math.Abs(WideViewer.ExtentWidth - WidthBeforeWheel) < 1 && WidthBeforeWheel > this.SidebarScroll.ViewportWidth,
+                        $"A wide row leaving the viewport does not shrink the horizontal scroll range ({WidthBeforeWheel:F1} → {WideViewer.ExtentWidth:F1})");
+                    AppMain.RecordSmokeProgress($"Sidebar wheel burst: {SampleCount} frames; median sampled interval {Times.Order().ElementAt(Times.Count / 2):F1} ms");
+                }
+                finally { CompositionTarget.Rendering -= ReadFrame; SmoothWheelScroll.Cancel(Scroll); }
+            }
+
             for (var Index = 0; Index < 80; Index++)
             {
                 var Path = Directory.CreateDirectory(System.IO.Path.Combine(Fixture, $"Folder-{Index:00}")).FullName;
@@ -205,6 +405,7 @@ public partial class ExplorerTab
             UseRoots([Root]);
             Root.IsExpanded = true;
             await Settle();
+            Check(this.FolderTree.UseVirtualization, "A short replacement tree keeps using the shared virtualized viewport");
             this.SidebarScroll.ScrollToTop();
             await Settle();
             var Inner = FindVisualChild<ScrollViewer>(this.FolderTree)!;

@@ -232,7 +232,11 @@
       </Grid>
 
     </HierarchicalDataTemplate>
-    <ItemsPanelTemplate x:Key="SidebarTreeItemsPanel"><controls:SidebarTreeItemsPanel /></ItemsPanelTemplate>
+    <ItemsPanelTemplate x:Key="SidebarTreeItemsPanel">
+      <controls:SidebarTreeItemsPanel RowFontSize="{DynamicResource UIFontSidebar}"
+                                      ShowPaths="{Binding ShowBookmarkPaths, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                      ShowDriveUsage="{Binding ShowSidebarDriveUsage, RelativeSource={RelativeSource AncestorType=UserControl}}" />
+    </ItemsPanelTemplate>
     <Style x:Key="SidebarTree" TargetType="TreeView">
       <Setter Property="ScrollViewer.CanContentScroll" Value="False" />
       <Setter Property="Template">
@@ -252,9 +256,9 @@
       <Style.Triggers>
         <DataTrigger Binding="{Binding UseVirtualization, RelativeSource={RelativeSource Self}}" Value="True">
           <Setter Property="ItemsPanel" Value="{StaticResource SidebarTreeItemsPanel}" />
+          <Setter Property="ItemContainerStyle" Value="{DynamicResource VirtualizedSidebarTreeItem}" />
           <Setter Property="VirtualizingPanel.IsVirtualizing" Value="True" />
           <Setter Property="VirtualizingPanel.ScrollUnit" Value="Pixel" />
-          <Setter Property="VirtualizingPanel.VirtualizationMode" Value="Recycling" />
         </DataTrigger>
       </Style.Triggers>
     </Style>
@@ -296,6 +300,7 @@
             <ToggleButton x:Name="Expander" Style="{StaticResource DirectoryTreeExpander}" VerticalAlignment="Center"
                           IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}" ClickMode="Press" />
             <Border x:Name="PART_Header" Grid.Column="1" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}"
+                    Height="{Binding Path=(controls:SidebarTreeItemsPanel.RowHeight), RelativeSource={RelativeSource TemplatedParent}}"
                     BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" SnapsToDevicePixels="True" RequestBringIntoView="SidebarHeaderRequestBringIntoView">
               <ContentPresenter x:Name="HeaderHost" ContentSource="Header" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                                 VerticalAlignment="Center" RecognizesAccessKey="True" />
@@ -328,10 +333,10 @@
         <DataTrigger Binding="{Binding IsDrive}" Value="True">
           <Setter Property="VirtualizingPanel.IsContainerVirtualizable" Value="False" />
         </DataTrigger>
-        <DataTrigger Binding="{Binding UseVirtualization, RelativeSource={RelativeSource AncestorType=controls:SidebarVirtualizedTree}}" Value="True">
-          <Setter Property="ItemsPanel" Value="{StaticResource SidebarTreeItemsPanel}" />
-        </DataTrigger>
       </Style.Triggers>
+    </Style>
+    <Style x:Key="VirtualizedSidebarTreeItem" TargetType="TreeViewItem" BasedOn="{StaticResource {x:Type TreeViewItem}}">
+      <Setter Property="ItemsPanel" Value="{StaticResource SidebarTreeItemsPanel}" />
     </Style>
     <Style x:Key="FileMetadataText" TargetType="TextBlock" BasedOn="{x:Static DataGridTextColumn.DefaultElementStyle}">
       <Setter Property="Foreground" Value="{StaticResource Muted}" />
@@ -684,7 +689,7 @@
             </Expander>
             <Expander x:Name="DirectoryTreeSection" Margin="0,6,0,0" Style="{StaticResource SidebarSection}" ScrollViewer.HorizontalScrollBarVisibility="Disabled" Header="{DynamicResource TextDirectoryTree}" ContextMenu="{StaticResource BuiltInCategoryContextMenu}">
               <controls:SidebarTreeViewport>
-              <controls:SidebarVirtualizedTree x:Name="FolderTree" UseVirtualization="True" Grid.IsSharedSizeScope="True" Background="Transparent" BorderThickness="0" Padding="0" FocusVisualStyle="{x:Null}" SelectedItemChanged="FolderTreeSelectedItemChanged" PreviewMouseWheel="FolderTreeMouseWheel" ScrollViewer.VerticalScrollBarVisibility="Disabled">
+              <controls:SidebarVirtualizedTree x:Name="FolderTree" Grid.IsSharedSizeScope="True" Background="Transparent" BorderThickness="0" Padding="0" FocusVisualStyle="{x:Null}" SelectedItemChanged="FolderTreeSelectedItemChanged" PreviewMouseWheel="FolderTreeMouseWheel" ScrollViewer.VerticalScrollBarVisibility="Disabled">
                 <TreeView.Style><Style TargetType="TreeView" BasedOn="{StaticResource SidebarTree}">
                   <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Auto" />
                 </Style></TreeView.Style>

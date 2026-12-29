@@ -122,6 +122,8 @@ public partial class ExplorerTab
                     "Cancelled Recycle Bin batches cannot overwrite a newer folder or restore its columns");
             }
             this.ReadRecycleEntries = ReadFixture;
+            var OrdinaryColumns = this.FileGrid.Columns.Where(Column => Column.Visibility == Visibility.Visible)
+                .Select(Column => Column.SortMemberPath).ToHashSet(StringComparer.Ordinal);
             Check(await this.NavigateAsync(ShellLocations.RecycleBin), "Recycle Bin loads Shell items into the ordinary CDir panel");
             await Settle();
             Check(this.FileGrid.IsVisible && this.RecycleBinLoaded && this.Entries.Count == 2
@@ -150,8 +152,10 @@ public partial class ExplorerTab
                 "Recycle Bin detail columns initially follow the saved visibility settings");
             this.ChangeColumnVisibility(nameof(FileEntry.OriginalLocation), true);
             this.ChangeColumnVisibility(nameof(FileEntry.DateDeleted), true);
-            Check(Original.Visibility == Visibility.Visible && Deleted.Visibility == Visibility.Visible
-                && this.FileGrid.Columns.Count(Column => Column.Visibility == Visibility.Visible) == 6
+            OrdinaryColumns.Add(nameof(FileEntry.OriginalLocation));
+            OrdinaryColumns.Add(nameof(FileEntry.DateDeleted));
+            Check(OrdinaryColumns.SetEquals(this.FileGrid.Columns.Where(Column => Column.Visibility == Visibility.Visible)
+                    .Select(Column => Column.SortMemberPath))
                 && this.FileGrid.RowHeight == (double)this.FindResource("UIFileRowHeight"),
                 "Recycle Bin shares ordinary row layout and adds only Original Location and Date Deleted");
             Check(this.ChangeColumnVisibility(nameof(FileEntry.OriginalLocation), false)

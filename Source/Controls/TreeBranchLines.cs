@@ -32,7 +32,12 @@ public sealed class TreeBranchLines : FrameworkElement
     public int ChildCount { get => (int)GetValue(ChildCountProperty); set => SetValue(ChildCountProperty, value); }
 
     private static readonly Pen GuidePen = CreateGuidePen();
+    private const double GuideBuffer = 64;
+    private const double DashPeriod = 3;
     private ItemsControl? Owner;
+    private ScrollViewer? Sidebar;
+    private double DrawnTop = double.NaN;
+    private double DrawnBottom = double.NaN;
     internal bool HasIncomingGuide => this.Owner is TreeViewItem || this.Owner is TreeView { Tag: "SidebarFolderChildren" };
     internal double ChildGuideColumn
     {
@@ -73,6 +78,7 @@ public sealed class TreeBranchLines : FrameworkElement
     private void AttachOwner()
     {
         this.DetachOwner();
+        this.UpdateScrollSubscription();
         // Bookmark roots use an ItemsControl data template rather than a TreeViewItem.
         if (this.TemplatedParent is DependencyObject Container)
         {
@@ -88,6 +94,9 @@ public sealed class TreeBranchLines : FrameworkElement
 
     private void DetachOwner()
     {
+        if (this.Sidebar is not null) this.Sidebar.ScrollChanged -= this.SidebarScrolled;
+        this.Sidebar = null;
+        this.DrawnTop = this.DrawnBottom = double.NaN;
         if (this.Owner is not null)
         {
             this.Owner.ItemContainerGenerator.ItemsChanged -= this.SiblingsChanged;
@@ -96,13 +105,44 @@ public sealed class TreeBranchLines : FrameworkElement
         this.Owner = null;
     }
 
+    private void SidebarScrolled(object Sender, ScrollChangedEventArgs E)
+    {
+        if (!ReferenceEquals(E.OriginalSource, this.Sidebar) || this.Sidebar is not { } Scroll || this.ActualHeight <= GuideBuffer * 2
+            || (E.VerticalChange == 0 && E.ViewportHeightChange == 0 && E.ExtentHeightChange == 0)) return;
+        var Top = -this.TranslatePoint(new Point(), Scroll).Y;
+        if (!double.IsFinite(this.DrawnTop) || Top < this.DrawnTop || Top + Scroll.ViewportHeight > this.DrawnBottom)
+            this.InvalidateVisual();
+    }
+
     private void SiblingsChanged(object Sender, ItemsChangedEventArgs E) => this.InvalidateVisual();
-    private void ContainersChanged(object? Sender, EventArgs E) => this.InvalidateVisual();
+    private void ContainersChanged(object? Sender, EventArgs E)
+    {
+        if (this.IsExpanded && this.ChildCount > 0) this.InvalidateVisual();
+    }
 
     protected override void OnRenderSizeChanged(SizeChangedInfo Info)
     {
         base.OnRenderSizeChanged(Info);
+        if (this.IsLoaded) this.UpdateScrollSubscription();
         this.InvalidateVisual();
+    }
+
+    private void UpdateScrollSubscription()
+    {
+        if (this.ActualHeight <= GuideBuffer * 2)
+        {
+            if (this.Sidebar is not null) this.Sidebar.ScrollChanged -= this.SidebarScrolled;
+            this.Sidebar = null;
+            return;
+        }
+        if (this.Sidebar is not null) return;
+        for (DependencyObject? Parent = VisualTreeHelper.GetParent(this); Parent is not null; Parent = VisualTreeHelper.GetParent(Parent))
+        {
+            if (Parent is not ScrollViewer { Name: "SidebarScroll" } Scroll) continue;
+            this.Sidebar = Scroll;
+            Scroll.ScrollChanged += this.SidebarScrolled;
+            break;
+        }
     }
 
     private (FrameworkElement? Header, double ChildX, bool TailVirtualized) LastVisibleBranch(DependencyObject Container)
@@ -171,6 +211,18 @@ public sealed class TreeBranchLines : FrameworkElement
             || this.ActualWidth <= 0 || this.ActualHeight <= 0) return;
         var Index = Owner.ItemContainerGenerator.IndexFromContainer(Container);
         if (Index < 0) return;
+        var ClipTop = 0d;
+        var ClipBottom = this.ActualHeight;
+        if (this.ActualHeight > GuideBuffer * 2 && this.Sidebar is { ViewportHeight: > 0 } Scroll)
+        {
+            var Offset = this.TranslatePoint(new Point(), Scroll).Y;
+            if (!double.IsFinite(Offset)) return;
+            var Buffer = Math.Max(GuideBuffer, Scroll.ViewportHeight / 3);
+            this.DrawnTop = -Offset - Buffer;
+            this.DrawnBottom = Scroll.ViewportHeight - Offset + Buffer;
+            ClipTop = Math.Max(0, this.DrawnTop);
+            ClipBottom = Math.Min(this.ActualHeight, this.DrawnBottom);
+        }
         var Center = Math.Min(this.HeaderHeight, this.ActualHeight) / 2;
         var X = Math.Floor(this.ActualWidth / 2) + 0.5;
         // Keep the ancestor's indentation visible beside an expanded last sibling.
@@ -191,7 +243,7 @@ public sealed class TreeBranchLines : FrameworkElement
         }
         if (HasParentFolder || Bottom > Center)
         {
-            Context.DrawLine(GuidePen, new Point(X, HasParentFolder ? 0 : Center), new Point(X, Bottom));
+            DrawVertical(X, HasParentFolder ? 0 : Center, Bottom);
             if (HasParentFolder)
                 Context.DrawLine(GuidePen, new Point(X, Center), new Point(this.ActualWidth, Center));
             // Close retained ancestor guides into the next indentation column, so
@@ -205,7 +257,21 @@ public sealed class TreeBranchLines : FrameworkElement
             // child's rendered column for both the real tree and its pinned copy.
             var ChildX = this.ChildGuideColumn;
             if (double.IsFinite(ChildX))
-                Context.DrawLine(GuidePen, new Point(ChildX, Center), new Point(ChildX, Math.Min(this.HeaderHeight, this.ActualHeight)));
+                DrawVertical(ChildX, Center, Math.Min(this.HeaderHeight, this.ActualHeight));
+        }
+
+        void DrawVertical(double GuideX, double Top, double End)
+        {
+            if (End - Top <= GuideBuffer * 2)
+            {
+                Context.DrawLine(GuidePen, new Point(GuideX, Top), new Point(GuideX, End));
+                return;
+            }
+            // Clip the line itself. WPF computes dashed stroke bounds before
+            // applying ancestor clips, so a virtual extent can stall rendering.
+            if (ClipBottom <= ClipTop || End <= ClipTop || Top >= ClipBottom) return;
+            var Start = Top + Math.Max(0, Math.Floor((ClipTop - Top) / DashPeriod)) * DashPeriod;
+            Context.DrawLine(GuidePen, new Point(GuideX, Start), new Point(GuideX, Math.Min(End, ClipBottom)));
         }
     }
 }

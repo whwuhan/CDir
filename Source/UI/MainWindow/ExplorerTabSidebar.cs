@@ -36,7 +36,7 @@ public partial class ExplorerTab
 
     private void FolderTreeMouseWheel(object Sender, MouseWheelEventArgs E)
     {
-        if (Keyboard.Modifiers == ModifierKeys.None && SmoothWheelScroll.Wheel(this.SidebarScroll, E.Delta)) { E.Handled = true; return; }
+        if (Keyboard.Modifiers == ModifierKeys.None && SmoothWheelScroll.Wheel(this.SidebarScroll, E.Delta, CoalesceRetarget: true)) { E.Handled = true; return; }
         // The tree's horizontal ScrollViewer must not consume vertical wheel input.
         E.Handled = true;
         this.SidebarScroll.RaiseEvent(new MouseWheelEventArgs(E.MouseDevice, E.Timestamp, E.Delta)
@@ -47,7 +47,7 @@ public partial class ExplorerTab
 
     private void SidebarPreviewMouseWheel(object Sender, MouseWheelEventArgs E)
     {
-        if (!E.Handled && Keyboard.Modifiers == ModifierKeys.None && SmoothWheelScroll.Wheel(this.SidebarScroll, E.Delta)) E.Handled = true;
+        if (!E.Handled && Keyboard.Modifiers == ModifierKeys.None && SmoothWheelScroll.Wheel(this.SidebarScroll, E.Delta, CoalesceRetarget: true)) E.Handled = true;
     }
 
     private bool CategoryLayoutUpdateQueued;
