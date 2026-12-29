@@ -19,6 +19,7 @@ internal sealed partial class ShellContextMenu : IDisposable
     private IntPtr MenuHandle;
     private uint CommandCount;
     private HwndSource? MessageSource;
+    private readonly HashSet<uint> NewItemCommands = [];
 
     internal ShellContextMenu(IntPtr Owner, string CurrentFolder, string[] Paths, bool Extended = false, byte[][]? ShellItemIds = null, BackgroundViewSettings? ViewSettings = null)
     {
@@ -143,6 +144,22 @@ internal sealed partial class ShellContextMenu : IDisposable
         return true;
     }
 
+    internal bool IsNewItemCommand(uint Id) => this.NewItemCommands.Contains(Id);
+
+    private void RememberNewItemCommands(IntPtr Submenu)
+    {
+        if (this.SelectionPaths.Length != 0) return;
+        // Shell New populates its entries lazily. Its NewFolder verb identifies
+        // the submenu without relying on localized captions or file types.
+        var Count = GetMenuItemCount(Submenu);
+        if (Count <= 1) return;
+        var Commands = Enumerable.Range(0, Count)
+            .Select(Index => GetMenuItemID(Submenu, Index))
+            .Where(Id => Id > 0 && Id <= this.CommandCount).ToArray();
+        if (Commands.Any(Id => string.Equals(this.DescribeCommand(Id), "NewFolder", StringComparison.OrdinalIgnoreCase)))
+            this.NewItemCommands.UnionWith(Commands);
+    }
+
     internal static void Rename(IntPtr Owner, string[] Paths, string NewName, bool SuppressPrompts = false)
     {
         if (Thread.CurrentThread.GetApartmentState() != ApartmentState.STA) throw new InvalidOperationException("Shell operations require an STA thread.");
@@ -230,12 +247,14 @@ internal sealed partial class ShellContextMenu : IDisposable
         if (this.NativeMenu is IContextMenu3 Menu3)
         {
             if (Menu3.HandleMenuMsg2((uint)Message, WParam, LParam, out var Result) != 0) return IntPtr.Zero;
+            if (Message == 0x117) this.RememberNewItemCommands(WParam);
             Handled = true;
             return Result;
         }
         if (this.NativeMenu is IContextMenu2 Menu2 && Message != 0x120)
         {
             Handled = Menu2.HandleMenuMsg((uint)Message, WParam, LParam) == 0;
+            if (Handled && Message == 0x117) this.RememberNewItemCommands(WParam);
             return Handled && Message is 0x2b or 0x2c ? (IntPtr)1 : IntPtr.Zero;
         }
         return IntPtr.Zero;

@@ -145,24 +145,33 @@ public sealed class FileSystemService
         return Result;
     }
 
-    private static FileEntry ReadEntry(ref FileSystemEntry Entry)
+    internal static FileEntry? ReadCreatedEntry(string Path)
     {
-        var Attributes = Entry.Attributes;
-        var IsDirectory = Entry.IsDirectory;
-        var Name = Entry.FileName.ToString();
-        var Extension = IsDirectory ? string.Empty : NormalizeExtension(Entry.FileName);
+        var File = new FileInfo(Path);
+        var Attributes = File.Attributes;
+        if (Attributes == (FileAttributes)(-1)) return null;
+        var IsDirectory = (Attributes & FileAttributes.Directory) != 0;
+        return ReadEntry(File.FullName, File.Name, Attributes, IsDirectory, IsDirectory ? 0 : File.Length, File.LastWriteTime);
+    }
+
+    private static FileEntry ReadEntry(ref FileSystemEntry Entry) =>
+        ReadEntry(Entry.ToFullPath(), Entry.FileName.ToString(), Entry.Attributes, Entry.IsDirectory, Entry.Length, Entry.LastWriteTimeUtc.LocalDateTime);
+
+    private static FileEntry ReadEntry(string Path, string Name, FileAttributes Attributes, bool IsDirectory, long Length, DateTime Modified)
+    {
+        var Extension = IsDirectory ? string.Empty : NormalizeExtension(Name);
         var IsLink = (Attributes & FileAttributes.ReparsePoint) != 0;
         var TypeKey = IsLink ? (IsDirectory ? "TypeFolderLink" : "TypeFileLink") : GetTypeKey(IsDirectory, Extension);
         return new FileEntry
         {
             Name = Name,
-            FullPath = Entry.ToFullPath(),
+            FullPath = Path,
             IsDirectory = IsDirectory,
             Extension = Extension,
             TypeKey = TypeKey,
             TypeArguments = TypeKey == "TypeExtensionFile" ? CachedExtensionArguments(Extension) : Array.Empty<object?>(),
-            Size = IsDirectory ? null : Entry.Length,
-            Modified = Entry.LastWriteTimeUtc.LocalDateTime,
+            Size = IsDirectory ? null : Length,
+            Modified = Modified,
             IsHidden = IsHidden(Attributes)
         };
     }

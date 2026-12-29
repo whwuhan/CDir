@@ -967,7 +967,14 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
             LanguageService.Text("FolderCreated"), RequiresSta: true, OnSuccessBeforeRefresh: () =>
             {
                 if (NewPath is not null && !this.WindowClosed && Navigation == this.NavigationVersion)
-                    this.BeginCreatedFolderRename(NewPath);
+                    this.BeginCreatedItemRename(new FileEntry
+                    {
+                        FullPath = NewPath,
+                        Name = Path.GetFileName(NewPath),
+                        IsDirectory = true,
+                        TypeKey = "TypeFolder",
+                        Modified = DateTime.Now
+                    });
             });
     }
     private Task RenameAsync()
