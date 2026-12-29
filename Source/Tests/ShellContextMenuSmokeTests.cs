@@ -185,6 +185,20 @@ public partial class ExplorerTab
                 await this.RefreshAsync();
                 Check(this.Entries.Any(Entry => SamePath(Entry.FullPath, Created[0])) && SamePath(this.CurrentPath, Folder),
                     "The new folder appears in the main panel without changing the current location");
+
+                using var FileMenu = new ShellContextMenu(Source.Handle, Folder, []);
+                var TextDocument = Flatten(FileMenu.ReadEntries(InitializeSubmenus: true)).FirstOrDefault(Entry =>
+                    FileMenu.IsNewItemCommand(Entry.Id) && Entry.Text.Replace("&", "").Trim() is "Text Document" or "文本文档" or "文字文件" or "テキスト ドキュメント" or "텍스트 문서");
+                Check(TextDocument is not null, "The Shell New submenu identifies the system text document command");
+                await this.ExecuteShellCommandAsync(FileMenu, TextDocument!.Id);
+                Check(this.InlineRenameTarget is CDir.Models.FileEntry { IsDirectory: false, Extension: ".txt" } NewFile
+                    && this.InlineRenameBox is { } NewFileEditor
+                    && NewFileEditor.SelectedText == Path.GetFileNameWithoutExtension(NewFile.Name)
+                    && SamePath(Path.GetDirectoryName(NewFile.FullPath)!, Folder),
+                    "Shell New selects the newly created file's base name for immediate editing");
+                await this.AcceptSmokeInlineRenameAsync(() => Task.CompletedTask, "Created through Shell New.txt");
+                Check(File.Exists(Path.Combine(Folder, "Created through Shell New.txt")),
+                    "Confirming inline rename saves the entered name on the newly created file");
             }
             finally { if (WatcherEnabled && ReferenceEquals(Watcher, this.Watcher)) Watcher!.EnableRaisingEvents = true; }
             this.SelectPath(FilePath);

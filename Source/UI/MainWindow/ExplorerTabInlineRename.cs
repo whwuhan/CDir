@@ -68,25 +68,15 @@ public partial class ExplorerTab
         }
     }
 
-    private void BeginCreatedFolderRename(string FolderPath)
+    private void BeginCreatedItemRename(FileEntry Created)
     {
-        // The shell has already created the folder. Surface its row now so a
+        // The shell has already created the item. Surface its row now so a
         // pending watcher read, search, or refresh in another tab cannot delay it.
-        if (!this.FolderEntries.Any(Entry => SamePath(Entry.FullPath, FolderPath)))
-        {
-            var Folder = new FileEntry
-            {
-                FullPath = FolderPath,
-                Name = Path.GetFileName(FolderPath),
-                IsDirectory = true,
-                TypeKey = "TypeFolder",
-                Modified = DateTime.Now
-            };
-            this.FolderEntries = [.. this.FolderEntries, Folder];
-        }
+        if (!this.FolderEntries.Any(Entry => SamePath(Entry.FullPath, Created.FullPath)))
+            this.FolderEntries = [.. this.FolderEntries, Created];
         if (this.CurrentSearch.IsActive || this.CurrentSearch.ErrorKey is not null) this.SearchBox.Clear();
         else this.RefreshFileRows(this.FolderEntries);
-        this.BeginFileRename(FolderPath);
+        this.BeginFileRename(Created.FullPath);
     }
 
     private void BeginInlineRename(object Target)

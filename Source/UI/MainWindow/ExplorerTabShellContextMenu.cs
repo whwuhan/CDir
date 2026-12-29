@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
@@ -173,7 +174,9 @@ public partial class ExplorerTab
             return;
         }
         SharedFileHistory.Audit(Verb, Menu.SelectionPaths, "Started");
-        if (AppMain.SmokeTest && this.InvokeShellCommandForTests is { } Invoke ? Invoke(Menu, Id) : Menu.Invoke(Id))
+        var Invoked = Menu.IsNewItemCommand(Id)
+            ? await this.InvokeShellNewItemAsync(Menu, Id) : this.InvokeShellCommand(Menu, Id);
+        if (Invoked)
         {
             SharedFileHistory.Audit(Verb, Menu.SelectionPaths, "Invoked");
             this.InvalidateVersionStatuses();
@@ -183,6 +186,52 @@ public partial class ExplorerTab
             // to reopen the folder and scroll back to its selected project.
             await this.RefreshCurrentFolderAsync(RefreshTree: true);
         }
+    }
+
+    private bool InvokeShellCommand(ShellContextMenu Menu, uint Id) =>
+        AppMain.SmokeTest && this.InvokeShellCommandForTests is { } Invoke ? Invoke(Menu, Id) : Menu.Invoke(Id);
+
+    private async Task<bool> InvokeShellNewItemAsync(ShellContextMenu Menu, uint Id)
+    {
+        var Parent = this.CurrentPath;
+        var Navigation = this.NavigationVersion;
+        var Host = this.HostWindow;
+        bool IsCurrent() => !this.WindowClosed && Navigation == this.NavigationVersion && ReferenceEquals(Host, this.HostWindow);
+
+        var CreatedPath = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var Invoking = 0;
+        using var Subscription = await Task.Run(() =>
+        {
+            try
+            {
+                return new DirectoryChangeSubscription(Parent, Recursive: false, Change =>
+                {
+                    if (Volatile.Read(ref Invoking) != 0 && Change.ChangeType == WatcherChangeTypes.Created
+                        && Path.GetDirectoryName(Change.FullPath) is { } Directory && SamePath(Directory, Parent))
+                        CreatedPath.TrySetResult(Change.FullPath);
+                }, () => CreatedPath.TrySetResult(null));
+            }
+            catch (Exception Error) when (Error is IOException or UnauthorizedAccessException or ArgumentException)
+            { return null; }
+        });
+        if (!IsCurrent() || !this.IsVisible) return false;
+        this.CancelInlineRename();
+        Volatile.Write(ref Invoking, 1);
+        if (!this.InvokeShellCommand(Menu, Id)) return false;
+        if (Subscription is null) return true;
+
+        // Shell New handlers may finish asynchronously after InvokeCommand returns.
+        string? Created;
+        try { Created = await CreatedPath.Task.WaitAsync(TimeSpan.FromSeconds(5)); }
+        catch (TimeoutException) { return true; }
+        if (Created is null || !IsCurrent()) return true;
+        FileEntry? Entry;
+        try { Entry = await Task.Run(() => FileSystemService.ReadCreatedEntry(Created)); }
+        catch (Exception Error) when (Error is IOException or UnauthorizedAccessException) { return true; }
+        if (Entry is not null && IsCurrent() && this.IsVisible && ReferenceEquals(Host.ActiveTab, this)
+            && this.InlineRenameTarget is null && (this.Settings.ShowHidden || !Entry.IsHidden))
+            this.BeginCreatedItemRename(Entry);
+        return true;
     }
 
     private async Task<bool> DeleteShellSelectionAsync(string[] Paths, bool Permanently)
