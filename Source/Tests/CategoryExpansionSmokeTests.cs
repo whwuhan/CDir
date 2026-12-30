@@ -12,6 +12,59 @@ namespace CDir.UI;
 
 public partial class ExplorerTab
 {
+    private async Task RunDriveRootOrderSmokeChecksAsync(List<string> Passed)
+    {
+        var InitialRoots = this.Roots.ToArray();
+        var InitialPath = this.CurrentPath;
+        var EarlyRoot = new FolderNode("F:", @"F:\", IsDrive: true, HasChildren: false);
+        var Share = new FolderNode("Share", @"\\server\share\", HasChildren: false);
+        void Check(bool Condition, string Name)
+        {
+            if (!Condition) throw new InvalidOperationException("Drive root order UI smoke test failed: " + Name);
+            Passed.Add(Name);
+        }
+        bool HasOrder(params string[] Paths) =>
+            this.FolderTree.Items.Cast<FolderNode>().Select(Node => Node.FullPath).SequenceEqual(Paths);
+        this.SyncingTree = true;
+        try
+        {
+            this.Roots.Clear();
+            this.InsertRootInPathOrder(EarlyRoot);
+            this.InsertRootInPathOrder(Share);
+            this.MergeDriveRoots([
+                new("Alpha (G:)", @"G:\", ""),
+                new("Windows (C:)", @"C:\", ""),
+                new("Storage (F:)", @"F:\", ""),
+                new("Software (E:)", @"E:\", ""),
+                new("IDE (D:)", @"D:\", "")
+            ]);
+            Check(HasOrder(@"C:\", @"D:\", @"E:\", @"F:\", @"G:\", @"\\server\share\"),
+                "My Computer puts an early F drive after E when discovery finishes out of order");
+            Check(ReferenceEquals(this.FolderTree.Items[3], EarlyRoot),
+                "Drive discovery retains the existing F drive node");
+
+            this.MergeDriveRoots([
+                new("Alpha (G:)", @"G:\", ""),
+                new("Windows (C:)", @"C:\", ""),
+                new("Software (E:)", @"E:\", ""),
+                new("IDE (D:)", @"D:\", "")
+            ]);
+            Check(HasOrder(@"C:\", @"D:\", @"E:\", @"G:\", @"\\server\share\"),
+                "Drive discovery removes a disconnected drive and retains network shares");
+            this.InsertRootInPathOrder(new FolderNode("F:", @"F:\", IsDrive: true, HasChildren: false));
+            Check(HasOrder(@"C:\", @"D:\", @"E:\", @"F:\", @"G:\", @"\\server\share\")
+                && ReferenceEquals(this.FolderTree.Items[5], Share),
+                "An F drive added by navigation after discovery refresh takes its sorted position ahead of network shares");
+        }
+        finally
+        {
+            this.Roots.Clear();
+            foreach (var Root in InitialRoots) this.Roots.Add(Root);
+            this.SyncingTree = false;
+            await this.NavigateAsync(InitialPath, RecordHistory: false);
+        }
+    }
+
     private async Task RunCategoryExpansionSmokeChecksAsync(List<string> Passed)
     {
         var InitialCategories = this.CustomCategories.ToArray();
