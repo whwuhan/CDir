@@ -115,6 +115,7 @@ public partial class ExplorerTab
 
     private async Task RunSidebarSmokeChecksAsync(List<string> Passed)
     {
+        await this.RunDriveRootOrderSmokeChecksAsync(Passed);
         await this.RunRecycleBinShortcutSmokeChecksAsync(Passed);
         await this.RunSidebarCategorySyncSmokeChecksAsync(Passed);
         await this.RunSidebarResizeSmokeChecksAsync(Passed);

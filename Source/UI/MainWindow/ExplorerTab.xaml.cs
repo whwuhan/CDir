@@ -149,7 +149,7 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
         // Redirected known folders can also be on an unavailable network device.
         var Favorites = Preloaded is null ? Task.Run(this.ReadFavorites) : null;
         if (this.InitialRoots is { Length: > 0 })
-            foreach (var Root in this.InitialRoots) this.Roots.Add(Root);
+            foreach (var Root in this.InitialRoots) this.InsertRootInPathOrder(Root);
         else if (AppMain.SmokeTest) this.Roots.Add(new FolderNode("Test Files", AppMain.SmokeRoot!));
         // Disk labels/readiness can block for seconds on disconnected devices.
         // The current folder does not depend on discovering every drive first.
@@ -280,13 +280,30 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
         {
             var Drives = await Task.Run(this.Files.GetRoots);
             if (this.WindowClosed) return;
-            var Paths = Drives.Select(X => X.FullPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            foreach (var Old in this.Roots.Where(X => !X.FullPath.StartsWith(@"\\") && !Paths.Contains(X.FullPath)).ToList()) this.Roots.Remove(Old);
-            foreach (var Drive in Drives)
-                if (!this.Roots.Any(X => SamePath(X.FullPath, Drive.FullPath))) this.Roots.Add(new(Drive));
+            this.MergeDriveRoots(Drives);
             this.QueueSidebarDriveUsageRefresh();
         }
         catch (System.Exception Ex) { this.ShowNotice(LanguageService.Text("ReadDrivesError", Ex.Message), true); }
+    }
+
+    private void MergeDriveRoots(IReadOnlyList<DriveEntry> Drives)
+    {
+        var Paths = Drives.Select(Drive => Drive.FullPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var Old in this.Roots.Where(Node => !Node.FullPath.StartsWith(@"\\") && !Paths.Contains(Node.FullPath)).ToArray())
+            this.Roots.Remove(Old);
+        foreach (var Drive in Drives)
+            if (!this.Roots.Any(Node => SamePath(Node.FullPath, Drive.FullPath))) this.InsertRootInPathOrder(new(Drive));
+    }
+
+    private void InsertRootInPathOrder(FolderNode Root)
+    {
+        // Navigation can add a root before discovery completes. Insert each
+        // root in drive-letter order without replacing existing tree nodes.
+        var Index = 0;
+        while (Index < this.Roots.Count &&
+            StringComparer.OrdinalIgnoreCase.Compare(this.Roots[Index].FullPath, Root.FullPath) < 0)
+            Index++;
+        this.Roots.Insert(Index, Root);
     }
 
     private async Task<bool> NavigateAsync(string Raw, int? HistoryIndex = null, bool RecordHistory = true, bool PreserveFilter = false, bool RevealTree = true, bool SyncNavigationTree = true, string TreeKey = "folder-tree", PreloadedDirectory? Preloaded = null)
@@ -489,7 +506,7 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
             if (Node is null)
             {
                 Node = new FolderNode(AppMain.SmokeTest ? "Test Files" : RootPath.TrimEnd('\\'), RootPath, !AppMain.SmokeTest);
-                this.Roots.Add(Node);
+                this.InsertRootInPathOrder(Node);
             }
             var Branch = new List<FolderNode> { Node };
             var Relative = System.IO.Path.GetRelativePath(RootPath, Path);
