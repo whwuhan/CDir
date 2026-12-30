@@ -22,6 +22,7 @@ internal sealed partial class PreferencesWindow : DialogWindow
     internal CheckBox CalculateFolderSizesCheck { get; }
     internal CheckBox ShowBookmarkPathsCheck { get; }
     internal CheckBox ShowSidebarDriveUsageCheck { get; }
+    internal CheckBox ShareSidebarVisibilityInPaneCheck { get; }
     internal CheckBox AutoFitColumnsOnNavigationCheck { get; }
     internal CheckBox SeparatePinnedTabsCheck { get; }
     internal CheckBox StartOnLoginCheck { get; }
@@ -51,6 +52,7 @@ internal sealed partial class PreferencesWindow : DialogWindow
         bool CalculateFolderSizes, Action<bool> OnCalculateFolderSizesChanged,
         bool ShowBookmarkPaths, Action<bool> OnShowBookmarkPathsChanged,
         bool ShowSidebarDriveUsage, Action<bool> OnShowSidebarDriveUsageChanged,
+        bool ShareSidebarVisibilityInPane, Action<bool> OnShareSidebarVisibilityInPaneChanged,
         bool AutoFitColumnsOnNavigation, Action<bool> OnAutoFitColumnsOnNavigationChanged,
         bool SeparatePinnedTabs, Action<bool> OnSeparatePinnedTabsChanged,
         bool StartOnLogin, Func<bool, bool> OnStartOnLoginChanged,
@@ -341,6 +343,17 @@ internal sealed partial class PreferencesWindow : DialogWindow
         this.ShowBookmarkPathsCheck.Margin = new Thickness(0, 0, 0, 12);
         UI.Children.Add(this.ShowBookmarkPathsCheck);
         UI.Children.Add(this.ShowSidebarDriveUsageCheck);
+        this.ShareSidebarVisibilityInPaneCheck = new CheckBox
+        {
+            Name = "ShareSidebarVisibilityInPaneCheck", IsChecked = ShareSidebarVisibilityInPane,
+            Margin = new Thickness(0, 0, 0, 12), VerticalContentAlignment = VerticalAlignment.Center
+        };
+        this.ShareSidebarVisibilityInPaneCheck.SetResourceReference(ContentControl.ContentProperty, "TextShareSidebarVisibilityInPane");
+        this.ShareSidebarVisibilityInPaneCheck.SetResourceReference(AutomationProperties.NameProperty, "TextShareSidebarVisibilityInPane");
+        this.ShareSidebarVisibilityInPaneCheck.SetResourceReference(ToolTipProperty, "TextShareSidebarVisibilityInPaneTooltip");
+        this.ShareSidebarVisibilityInPaneCheck.Checked += (_, _) => { if (!UpdatingPreferences) OnShareSidebarVisibilityInPaneChanged(true); };
+        this.ShareSidebarVisibilityInPaneCheck.Unchecked += (_, _) => { if (!UpdatingPreferences) OnShareSidebarVisibilityInPaneChanged(false); };
+        UI.Children.Add(this.ShareSidebarVisibilityInPaneCheck);
         this.AutoFitColumnsOnNavigationCheck = new CheckBox
         {
             Name = "AutoFitColumnsOnNavigationCheck", IsChecked = AutoFitColumnsOnNavigation,
@@ -519,6 +532,7 @@ internal sealed partial class PreferencesWindow : DialogWindow
                 {
                     this.ShowBookmarkPathsCheck.IsChecked = Defaults.ShowBookmarkPaths;
                     this.ShowSidebarDriveUsageCheck.IsChecked = Defaults.ShowSidebarDriveUsage;
+                    this.ShareSidebarVisibilityInPaneCheck.IsChecked = Defaults.ShareSidebarVisibilityInPane;
                     this.AutoFitColumnsOnNavigationCheck.IsChecked = Defaults.AutoFitColumnsOnNavigation;
                     this.SeparatePinnedTabsCheck.IsChecked = Defaults.SeparatePinnedTabs;
                     this.BoldAllFontsCheck.IsChecked = Defaults.BoldAllFonts;

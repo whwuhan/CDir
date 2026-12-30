@@ -48,7 +48,7 @@ public partial class ExplorerTab
                 && this.SidebarToggleButton.TranslatePoint(new Point(), this.ContentPanels).X >= InitialWidth,
                 "Directory tree toggle is keyboard accessible in the sidebar divider");
             await Toggle();
-            Check(!this.Settings.ShowSidebar && !this.SidebarPanel.IsVisible && !this.SidebarSplitter.IsVisible
+            Check(!this.SidebarPanel.IsVisible && !this.SidebarSplitter.IsVisible
                 && this.SidebarColumn.ActualWidth < 0.1 && this.SidebarToggleButton.IsVisible,
                 "Toggle hides the entire sidebar and retains the restore button");
             Check(Math.Abs(this.FileGrid.TranslatePoint(new Point(), this.ContentPanels).X - this.ContentPanels.ColumnDefinitions[1].ActualWidth) < 0.1
@@ -69,7 +69,7 @@ public partial class ExplorerTab
             }
             this.ChangeLanguage(InitialLanguage, Persist: false);
             await Toggle();
-            Check(this.Settings.ShowSidebar && this.SidebarPanel.IsVisible && this.SidebarSplitter.IsVisible
+            Check(this.SidebarPanel.IsVisible && this.SidebarSplitter.IsVisible
                 && Math.Abs(this.SidebarColumn.ActualWidth - InitialWidth) < 0.1,
                 "Restore button reveals all sidebar contents at the previous dragged width");
             Check(this.SidebarToggleButton.ToolTip?.ToString() == LanguageService.Text("HideSidebarTooltip")
@@ -87,9 +87,9 @@ public partial class ExplorerTab
         {
             this.HostWindow.Width = InitialWindowWidth;
             this.ChangeLanguage(InitialLanguage, Persist: false);
-            this.Settings.ShowSidebar = true;
+            this.HostWindow.SetPaneSidebarVisibility(this, true);
             this.ExpandedSidebarWidth = new GridLength(InitialWidth);
-            this.ApplySidebarVisibility();
+            this.ApplySidebarVisibility(true);
             this.UpdateLayout();
             if (System.IO.File.Exists(SettingsFile)) System.IO.File.Delete(SettingsFile);
         }

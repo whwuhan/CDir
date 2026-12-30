@@ -9,6 +9,7 @@ internal sealed class DefaultSettings
 
     public required bool ShowHidden { get; init; }
     public required bool ShowSidebar { get; init; }
+    public required bool ShareSidebarVisibilityInPane { get; init; }
     public required double SidebarWidth { get; init; }
     public required bool ShowGridLines { get; init; }
     public required bool Use12HourClock { get; init; }

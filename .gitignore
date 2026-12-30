@@ -5,3 +5,4 @@
 .idea/
 *.user
 /Source/*_wpftmp.csproj
+/.local-git/

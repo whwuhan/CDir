@@ -29,7 +29,7 @@ internal sealed partial class RegressionRunner
         "ResetScopeQuestion", "RestoringFiles", "RestoreComplete", "DeletingFiles", "DeleteComplete", "HistoryStorageProtected", "HistoryChanged", "NothingToUndo", "NothingToRedo", "Undoing", "Redoing", "UndoComplete", "RedoComplete",
         "DriveUsageFormat", "DriveUsageTooltip", "DriveUsageUnavailable", "DriveUsageUnavailableTooltip",
         "HideSidebarTooltip", "ShowSidebarTooltip", "OpenRecycleBin", "ShellMenuError", "NewWindowError",
-        "ExitOnCloseTooltip", "TrayUnavailable", "CopyOnDropTooltip", "CalculateFolderSizesTooltip", "ShowBookmarkPathsTooltip", "ShowSidebarDriveUsageTooltip", "AutoFitColumnsOnNavigationTooltip", "StartOnLoginTooltip", "StartOnLoginError", "TerminalFontHint", "TerminalFontWheelHint", "FileDropCopyTo", "FileDropMoveTo",
+        "ExitOnCloseTooltip", "TrayUnavailable", "CopyOnDropTooltip", "CalculateFolderSizesTooltip", "ShowBookmarkPathsTooltip", "ShowSidebarDriveUsageTooltip", "ShareSidebarVisibilityInPaneTooltip", "AutoFitColumnsOnNavigationTooltip", "StartOnLoginTooltip", "StartOnLoginError", "TerminalFontHint", "TerminalFontWheelHint", "FileDropCopyTo", "FileDropMoveTo",
         "RestoreDefaultsTooltip", "DragCategory", "ExpandCategoryFoldersTooltip", "CollapseCategoryFoldersTooltip", "NoCategories", "DeleteCategoryQuestion", "DeleteCategoryHint",
         "EmptyCategory", "CategoryNameUnavailable", "AccessDenied", "AddressAncestors", "AddressEdit", "AddressDrag",
         "AddressTooltip", "BackTooltip", "BrowseHint", "BusyCloseNotice", "ClipboardEmpty",

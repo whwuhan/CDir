@@ -716,6 +716,7 @@
     "TerminalFontDecreaseWheel": "Ctrl+WheelDown"
   },
   "ShowSidebar": true,
+  "ShareSidebarVisibilityInPane": true,
   "SidebarWidth": 514,
   "TitleBarFontRevision": 1,
   "EnabledColumns": [

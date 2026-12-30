@@ -349,9 +349,21 @@ public partial class ExplorerTab
             await Probe.ExecuteTabCommandAsync("NewTab"); var Extra = Probe.ActiveTab!;
             await Extra.WaitUntilReadyAsync(); await Settle();
             Check(ReferenceEquals(Extra.Parent, A.Parent) && Right.Selected == C, "New-tab shortcuts affect the active pane only");
+            Extra.SidebarToggleButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Settle();
+            Check(!Extra.SidebarPanel.IsVisible && C.SidebarPanel.IsVisible && D.SidebarPanel.IsVisible,
+                "Hiding the directory tree affects only the pane containing the clicked toggle");
             await Probe.ExecuteTabCommandAsync("PreviousTab");
             Check(ReferenceEquals(Probe.ActiveTab, A), "Tab cycling stays inside the active pane");
-            Probe.CloseTab(Extra);
+            await Settle();
+            Check(!A.SidebarPanel.IsVisible && A.SidebarColumn.ActualWidth == 0,
+                "Switching to an existing tab retains the pane's hidden tree");
+            var NewHidden = await Add("New while hidden");
+            Check(!NewHidden.SidebarPanel.IsVisible && C.SidebarPanel.IsVisible,
+                "A new tab takes its pane's hidden tree state");
+            Probe.CloseTab(NewHidden);
+            Probe.SelectTab(A);
+            Extra.SetTabAlias("Left alternate");
             Probe.SelectTab(C);
             foreach (var Page in Probe.Tabs) Page.Settings.SeparatePinnedTabs = true;
             Probe.SetTabPinned(C, true); Probe.UpdatePinnedTabLayout(true);
@@ -374,6 +386,17 @@ public partial class ExplorerTab
             Check(Probe.Panes.Count == 3 && Probe.Panes.All(Pane => Pane.Selected!.IsVisible) && Probe.ActiveTab == C && C.IsTabPinned
                 && Probe.CaptureWorkspace()!.Layout!.First!.Ratio == State.Layout!.First!.Ratio,
                 $"Reopening restores panes, ratios, per-pane selection, pin state and the active pane (panes={Probe.Panes.Count}, visible={string.Join(',', Probe.Panes.Select(Pane => Pane.Selected!.IsVisible))}, active={Probe.ActiveTab?.TabAlias}, pinned={C.IsTabPinned}, ratio={Probe.CaptureWorkspace()!.Layout!.First!.Ratio:R}, expected={State.Layout!.First!.Ratio:R})");
+            Extra = Probe.Tabs.Single(Page => Page.TabAlias == "Left alternate");
+            Check(!A.SidebarPanel.IsVisible && C.SidebarPanel.IsVisible
+                && Probe.CaptureWorkspace()!.Layout!.First!.First!.ShowSidebar == false,
+                "Workspace recovery keeps each pane's tree visibility");
+            Probe.SelectTab(Extra);
+            await Extra.WaitUntilReadyAsync(); await Settle();
+            Check(!Extra.SidebarPanel.IsVisible && C.SidebarPanel.IsVisible,
+                "A deferred tab uses its restored pane's hidden tree state");
+            Probe.CloseTab(Extra);
+            Probe.SelectTab(C);
+            await Settle();
             Capture("PaneRestored");
             var Source = Probe.ActivePane;
             var OriginalPaneOrder = Probe.Panes.ToArray();
@@ -399,6 +422,7 @@ public partial class ExplorerTab
             Probe.ActiveTabDrag = null; await Settle();
             Check(Probe.Panes.Count == 2 && ReferenceEquals(C.Parent, A.Parent) && !C.IsTabPinned && !Probe.Panes.Contains(Source),
                 "Moving the last tab to another strip merges its empty pane and updates the pin state");
+            Check(!C.SidebarPanel.IsVisible && D.SidebarPanel.IsVisible, "A moved tab adopts its destination pane's tree visibility");
             Probe.SelectTab(D); D.OperationBusy = true;
             Check(Probe.CloseTab(D) && Probe.Panes.Count == 1, "Closing the last nested tab, even during a file operation, restores a single full workspace");
             D.OperationBusy = false;
@@ -406,13 +430,53 @@ public partial class ExplorerTab
             // Leave a clean two-pane example as the release preview.
             Probe.SelectTab(C); Drag = Begin(C); Target = Probe.ActivePane;
             Check(Probe.CompleteSplitDrop(Drag, Target, At(Target, MainWindow.PaneDock.Right)), "The final preview uses the tested two-pane release");
-            Probe.ActiveTabDrag = null; await Settle(); Capture("PaneReleasePreview");
+            Probe.ActiveTabDrag = null; await Settle();
+            C.SidebarToggleButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Settle();
+            Check(C.SidebarPanel.IsVisible && !A.SidebarPanel.IsVisible, "Showing the tree in the right pane leaves the left pane hidden");
+            Capture("PaneReleasePreview");
             var Invalid = Probe.CaptureWorkspace()!;
             Invalid.Layout!.First!.Tabs.Add(Invalid.Layout.Second!.Tabs[0]);
             Probe.RequestExit(); Probe = null;
             await Open(Invalid);
             Check(Probe!.Panes.Count == 1 && Probe.Tabs.Count == 2 && Probe.Tabs.All(Page => ReferenceEquals(Page.Parent, Probe.TabPages)),
                 "An invalid or duplicated pane layout safely falls back to the complete flat tab list");
+            var LegacyLeft = State.Layout!.First!.First!;
+            LegacyLeft.ShowSidebar = null;
+            foreach (var Index in LegacyLeft.Tabs) State.Tabs[Index].Settings.ShowSidebar = Index != LegacyLeft.ActiveTab;
+            Probe.RequestExit(); Probe = null;
+            await Open(State);
+            Extra = Probe!.Tabs.Single(Page => Page.TabAlias == "Left alternate");
+            Probe.SelectTab(Extra);
+            await Extra.WaitUntilReadyAsync(); await Settle();
+            Check(!Extra.SidebarPanel.IsVisible, "Older workspaces initialize the pane from its selected tab's saved tree visibility");
+            A = Probe.Tabs.Single(Page => Page.TabAlias == "Workspace");
+            C = Probe.Tabs.Single(Page => Page.TabAlias == "Projects");
+            Extra.ChangeSidebarVisibilitySharing(false);
+            Extra.SidebarToggleButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Settle();
+            Check(Extra.SidebarPanel.IsVisible && !A.SidebarShown && C.SidebarPanel.IsVisible,
+                "Turning sharing off allows tabs in one pane to keep different tree visibility");
+            Probe.SelectTab(A);
+            await Settle();
+            Check(!A.SidebarPanel.IsVisible && Extra.SidebarShown && Probe.PersistWorkspaceNow(),
+                "Switching tabs in per-tab mode restores that tab's own tree visibility");
+            Probe.RequestExit(); Probe = null;
+            await Open();
+            A = Probe!.Tabs.Single(Page => Page.TabAlias == "Workspace");
+            C = Probe.Tabs.Single(Page => Page.TabAlias == "Projects");
+            Extra = Probe.Tabs.Single(Page => Page.TabAlias == "Left alternate");
+            Probe.SelectTab(Extra);
+            await Extra.WaitUntilReadyAsync(); await Settle();
+            Check(!Probe.ShareSidebarVisibilityInPane && !A.SidebarShown && Extra.SidebarPanel.IsVisible,
+                "Reopening preserves independent tab visibility while sharing is off");
+            Probe.SelectTab(C);
+            C.SidebarToggleButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Probe.SelectTab(Extra);
+            Extra.ChangeSidebarVisibilitySharing(true);
+            await Settle();
+            Check(A.SidebarShown && Extra.SidebarPanel.IsVisible && !C.SidebarPanel.IsVisible,
+                "Reenabling sharing adopts the selected tab's tree visibility independently in each pane");
         }
         finally { if (Probe is not null) { Probe.ActiveTabDrag = null; foreach (var Page in Probe.Tabs) Page.OperationBusy = false; Probe.RequestExit(); } }
     }

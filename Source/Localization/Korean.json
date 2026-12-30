@@ -54,6 +54,8 @@
   "SeparatePinnedTabs": "고정된 탭을 별도 행에 표시",
   "ShowSidebarDriveUsage": "내 컴퓨터에 드라이브 사용량 표시",
   "ShowSidebarDriveUsageTooltip": "드라이브 이름 오른쪽의 같은 행에 사용 및 전체 용량, 고정 너비 사용량 막대와 백분율을 표시합니다.",
+  "ShareSidebarVisibilityInPane": "같은 창 영역의 탭에서 디렉터리 트리 표시 상태 공유",
+  "ShareSidebarVisibilityInPaneTooltip": "같은 창 영역의 모든 탭에서 디렉터리 트리 표시 상태를 공유합니다. 선택을 해제하면 탭마다 표시 상태를 설정할 수 있습니다.",
   "AutoFitColumnsOnNavigation": "폴더 및 검색 결과의 열 너비 자동 조정",
   "AutoFitColumnsOnNavigationTooltip": "폴더를 열거나 검색을 완료하면 표시된 모든 열의 너비를 머리글과 내용에 맞게 자동으로 조정합니다.",
   "ResizeAddressSearch": "주소 및 검색 너비 조정",

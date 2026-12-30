@@ -54,6 +54,8 @@
   "SeparatePinnedTabs": "固定タブを別の行に表示",
   "ShowSidebarDriveUsage": "マイ コンピューターにドライブ使用量を表示",
   "ShowSidebarDriveUsageTooltip": "ドライブ名の右側の同じ行に、使用済み容量、合計容量、固定幅の使用量バーと割合を表示します。",
+  "ShareSidebarVisibilityInPane": "同じペイン内でディレクトリツリーの表示状態を共有",
+  "ShareSidebarVisibilityInPaneTooltip": "同じペイン内のすべてのタブでディレクトリツリーの表示状態を共有します。オフにすると、タブごとに表示状態を設定できます。",
   "AutoFitColumnsOnNavigation": "フォルダーと検索結果の列幅を自動調整",
   "AutoFitColumnsOnNavigationTooltip": "フォルダーを開いたときや検索が完了したときに、表示されている各列の幅を見出しと内容に合わせます。",
   "ResizeAddressSearch": "アドレスと検索の幅を調整",

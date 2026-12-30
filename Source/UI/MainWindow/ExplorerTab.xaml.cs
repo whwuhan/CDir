@@ -1180,6 +1180,7 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
             this.Settings.CalculateFolderSizes, this.ChangeCalculateFolderSizes,
             this.Settings.ShowBookmarkPaths, Value => this.ChangeSharedUI(() => this.ChangeShowBookmarkPaths(Value)),
             this.Settings.ShowSidebarDriveUsage, Value => this.ChangeSharedUI(() => this.ChangeShowSidebarDriveUsage(Value)),
+            this.HostWindow.ShareSidebarVisibilityInPane, this.ChangeSidebarVisibilitySharing,
             this.Settings.AutoFitColumnsOnNavigation, Value => this.AutoFitColumnsPreferenceUpdate = this.ChangeAutoFitColumnsOnNavigationAsync(Value),
             this.Settings.SeparatePinnedTabs, Value => this.ChangeSharedUI(() => this.ChangeSeparatePinnedTabs(Value)),
             this.ReadStartOnLogin(), this.ChangeStartOnLogin,

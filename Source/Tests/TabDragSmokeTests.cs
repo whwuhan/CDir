@@ -479,9 +479,11 @@ public partial class ExplorerTab
                         "Rolling back a cross-window split restores both windows and removes the empty pane");
                     Probe.UpdateLayout();
                     ReturnPoint = Probe.NormalTabRow.TranslatePoint(At(Other), Probe);
-                    var Return = new MainWindow.TabWindowMove(A);
-                    Check(Return.TryAttachAt(Probe, ReturnPoint), "The receiving strip accepts the returning tab again");
-                    Return.Finish(Commit: true);
+                    Check(await Shell.CheckHeldTabHandoffAsync(A, Probe, ReturnPoint, Cancel: true)
+                        && Shell.IsVisible && Shell.ActiveTab == A && Probe.Tabs.SequenceEqual(new[] { Other }),
+                        "Escape after a strip handoff restores the source window and tab");
+                    Check(await Shell.CheckHeldTabHandoffAsync(A, Probe, ReturnPoint, Cancel: false),
+                        "The held tab reaches the receiving strip before release");
                     Check(!Shell.IsVisible && Probe.Tabs.SequenceEqual(new[] { A, Other }) && ReferenceEquals(A.HostWindow, Probe)
                         && ReferenceEquals(A.Entries, InitialEntries), "Merging windows reparents the same tab and closes the empty window");
                 }
@@ -711,7 +713,66 @@ public partial class ExplorerTab
             Check(EmptyRowPreview.IsVisible && EmptyRowLeft == Canvas.GetLeft(EmptyRowPreview),
                 "Hovering an empty ordinary row keeps the insertion slot stable while the New Tab button is shifted");
             Probe.ShowIncomingTabFeedback(null, Pinned: false);
+            Probe.UpdateLayout();
+
+            var OrdinaryRow = Probe.NormalTabRow;
+            var NewTab = Probe.NewTabButton;
+            double XOf(FrameworkElement Element, double X = 0) => Element.TranslatePoint(new Point(X, 0), OrdinaryRow).X;
+            var EmptyNewTabLeft = XOf(NewTab);
+            var MovingPage = Probe.ActiveTab!;
+            var RightPointer = new Point(OrdinaryRow.ActualWidth * 0.65, 8);
+            var LeftPointer = new Point(12, 8);
+            var CrossingRows = Begin(MovingPage);
+            Probe.UpdateTabDragFeedback(CrossingRows, false, RightPointer, GrabX: 12);
+            Probe.UpdateLayout();
+            Check(Math.Abs(XOf(NewTab) - EmptyNewTabLeft) < 1,
+                $"The New Tab button stays at the start of an empty row while a tab preview follows the pointer farther right (x={XOf(NewTab):F1}, start={EmptyNewTabLeft:F1})");
+            Probe.UpdateTabDragFeedback(CrossingRows, false, LeftPointer, GrabX: 12);
+            Probe.UpdateLayout();
+            Check(EmptyRowPreview.IsVisible && XOf(NewTab) >= XOf(EmptyRowPreview, EmptyRowPreview.ActualWidth),
+                "A tab preview at the left edge pushes the New Tab button to its right");
+            Probe.ShowIncomingTabFeedback(null, Pinned: false);
+            Probe.ActiveTabDrag = null;
+
+            Probe.SetTabPinned(MovingPage, false);
+            var LiveSurface = (FrameworkElement)VisualTreeHelper.GetChild(Header(MovingPage), 0);
+            var AttachedNewTabLeft = XOf(NewTab);
+            var AttachedDrag = Begin(MovingPage);
+            Probe.UpdateTabDragFeedback(AttachedDrag, false, RightPointer, GrabX: 12);
+            Probe.UpdateLayout();
+            Check(Math.Abs(XOf(NewTab) - EmptyNewTabLeft) < 1 && XOf(NewTab, NewTab.ActualWidth) < XOf(LiveSurface),
+                $"The New Tab button stays on the left when the only ordinary header follows the pointer after a handoff (x={XOf(NewTab):F1}, start={EmptyNewTabLeft:F1})");
+            Probe.UpdateTabDragFeedback(AttachedDrag, false, LeftPointer, GrabX: 12);
+            Probe.UpdateLayout();
+            Check(!EmptyRowPreview.IsVisible && XOf(NewTab) >= XOf(LiveSurface, LiveSurface.ActualWidth),
+                "The live header keeps the New Tab button on its right when dragged to the left edge");
+            Probe.ShowIncomingTabFeedback(null, Pinned: false);
+            Probe.ActiveTabDrag = null;
+            Probe.UpdateLayout();
+            Check(NewTab.RenderTransform.Value.IsIdentity && Math.Abs(XOf(NewTab) - AttachedNewTabLeft) < 1,
+                "Clearing a drag restores the New Tab button to its layout slot after the only ordinary tab");
         }
         finally { if (Probe is not null) { Probe.ActiveTabDrag = null; Probe.RequestExit(); } }
+    }
+}
+
+public partial class MainWindow
+{
+    internal async Task<bool> CheckHeldTabHandoffAsync(ExplorerTab Page, MainWindow Receiver, Point Position, bool Cancel)
+    {
+        var Handle = new WindowInteropHelper(Receiver).Handle;
+        var Screen = Receiver.PointToScreen(Position);
+        var Cursor = new System.Drawing.Point((int)Math.Round(Screen.X), (int)Math.Round(Screen.Y));
+        var Hit = new DetachedTabWindow.Drop(Handle, Environment.ProcessId, Cursor.X, Cursor.Y);
+        var AttachedBeforeRelease = false;
+        var Result = await this.TrackTabMoveAsync(Page, this.ActivePane, new(null, new Point(Cursor.X, Cursor.Y), true, Hit),
+            new Point(12, 8), () =>
+            {
+                AttachedBeforeRelease = ReferenceEquals(Page.HostWindow, Receiver) && Receiver.ActiveTabDrag?.Page == Page;
+                return new(Cursor, ButtonDown: Cancel, Canceled: Cancel);
+            }, () => throw new InvalidOperationException("Unexpected input wait"), IntPtr.Zero,
+            Target => Target.Window == Handle ? Receiver : null);
+        if (Result is not null) await this.CompleteTabMoveAsync(Page, Result);
+        return AttachedBeforeRelease;
     }
 }
