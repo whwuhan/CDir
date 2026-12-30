@@ -14,16 +14,22 @@ public partial class ExplorerTab
     private readonly ObservableCollection<SidebarCategory> CustomCategories = [];
     private readonly ObservableCollection<object> SidebarSections = [];
     private GridLength ExpandedSidebarWidth = new(238);
+    internal bool SidebarShown => this.SidebarPanel.Visibility == Visibility.Visible;
+
     private void ToggleSidebarClick(object Sender, RoutedEventArgs E)
     {
-        this.Settings.ShowSidebar = !this.Settings.ShowSidebar;
-        this.ApplySidebarVisibility();
+        this.HostWindow.SetPaneSidebarVisibility(this, !this.SidebarShown);
         if (!this.SaveSettings()) this.ShowNotice(LanguageService.Text("SettingsSaveError"), true);
+        this.HostWindow.QueueWorkspaceSave();
     }
 
-    private void ApplySidebarVisibility()
+    internal void SetSidebarVisibility(bool Visible)
     {
-        var Visible = this.Settings.ShowSidebar;
+        if (this.SidebarShown != Visible) this.ApplySidebarVisibility(Visible);
+    }
+
+    private void ApplySidebarVisibility(bool Visible)
+    {
         if (!Visible && this.SidebarColumn.Width.Value > 0)
             this.ExpandedSidebarWidth = this.SidebarColumn.Width;
         this.SidebarPanel.Visibility = Visible ? Visibility.Visible : Visibility.Collapsed;
@@ -69,7 +75,7 @@ public partial class ExplorerTab
 
     private void UpdateSidebarMaximumWidth()
     {
-        if (!this.Settings.ShowSidebar || this.ContentPanels.ActualWidth <= 0) return;
+        if (!this.SidebarShown || this.ContentPanels.ActualWidth <= 0) return;
         // A fixed sidebar column otherwise keeps its width when the window shrinks.
         var Maximum = Math.Max(this.SidebarColumn.MinWidth,
             this.ContentPanels.ActualWidth - this.ContentPanels.ColumnDefinitions[1].ActualWidth - this.MainPanelColumn.MinWidth);

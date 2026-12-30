@@ -449,8 +449,10 @@ public partial class MainWindow
         DetachedTabWindow.MoveWindowVisibility? Visibility);
 
     private async Task<ReleasedTabMove?> TrackTabMoveAsync(ExplorerTab Page, WorkspacePaneView ActiveBeforeDrag,
-        TabDragResult Initial, Point GrabPoint, Func<DetachedTabWindow.MoveInput> ReadInput, Func<Task> WaitForInput, IntPtr CaptureOwner)
+        TabDragResult Initial, Point GrabPoint, Func<DetachedTabWindow.MoveInput> ReadInput, Func<Task> WaitForInput, IntPtr CaptureOwner,
+        Func<DetachedTabWindow.Drop, MainWindow?>? ResolveTabWindow = null)
     {
+        ResolveTabWindow ??= FindLocalTabWindow;
         var Move = new TabWindowMove(Page, ActiveBeforeDrag, KeepPointerCapture: true);
         var Released = false;
         DetachedTabWindow.MoveWindowVisibility? Visibility = null;
@@ -473,7 +475,7 @@ public partial class MainWindow
                     {
                         var Followed = await Move.FollowPointerAsync(Window, Source, Visibility,
                             new System.Drawing.Point((int)Start.X, (int)Start.Y), ReadInput, WaitForInput,
-                            Point => DetachedTabWindow.FindDrop(Point, Source.Handle), FindLocalTabWindow, CaptureOwner);
+                            Point => DetachedTabWindow.FindDrop(Point, Source.Handle), ResolveTabWindow, CaptureOwner);
                         if (Followed is not { } Position) return null;
                         Drop = Position.Drop;
                         Attached = Position.AttachedWindow;
@@ -482,7 +484,7 @@ public partial class MainWindow
                 else if (Result.ButtonDown && Drop is { } Hit)
                 {
                     var DirectPoint = Result.Screen;
-                    if (FindLocalTabWindow(Hit) is { } Local && Local.CanPreviewIncomingTab
+                    if (ResolveTabWindow(Hit) is { } Local && Local.CanPreviewIncomingTab
                         && Move.TryAttachAt(Local, Local.PointFromScreen(DirectPoint))) Attached = Local;
                     else
                     {

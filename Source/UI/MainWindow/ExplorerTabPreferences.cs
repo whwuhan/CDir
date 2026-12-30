@@ -39,6 +39,14 @@ public partial class ExplorerTab
 
     private Task AutoFitColumnsPreferenceUpdate = Task.CompletedTask;
 
+    private void ChangeSidebarVisibilitySharing(bool Share)
+    {
+        if (this.WindowClosed) return;
+        this.HostWindow.SetSidebarVisibilitySharing(Share);
+        if (!this.SaveSettings()) this.ShowNotice(LanguageService.Text("SettingsSaveError"), true);
+        this.HostWindow.QueueWorkspaceSave();
+    }
+
     private async Task ChangeAutoFitColumnsOnNavigationAsync(bool Fit)
     {
         if (this.WindowClosed || this.Settings.AutoFitColumnsOnNavigation == Fit) return;
@@ -97,6 +105,7 @@ public partial class ExplorerTab
             this.ShowBookmarkPaths = Defaults.ShowBookmarkPaths;
             this.Settings.ShowSidebarDriveUsage = Defaults.ShowSidebarDriveUsage;
             this.ShowSidebarDriveUsage = Defaults.ShowSidebarDriveUsage;
+            this.HostWindow.SetSidebarVisibilitySharing(Defaults.ShareSidebarVisibilityInPane);
             this.Settings.BoldAllFonts = Defaults.BoldAllFonts;
             this.Settings.FontSizes = null;
             this.ApplyUIFonts();

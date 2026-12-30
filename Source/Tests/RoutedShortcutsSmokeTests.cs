@@ -12,7 +12,7 @@ public partial class ExplorerTab
     private async Task RunRoutedShortcutSmokeChecksAsync(List<string> Passed)
     {
         var InitialPath = this.CurrentPath;
-        var InitialSidebar = this.Settings.ShowSidebar;
+        var InitialSidebar = this.SidebarShown;
         var Fixture = Directory.CreateDirectory(Path.Combine(AppMain.SmokeRoot!, "RoutedKeys-" + Guid.NewGuid().ToString("N"))).FullName;
         Directory.CreateDirectory(Path.Combine(Fixture, "Folder"));
         File.WriteAllText(Path.Combine(Fixture, "File.txt"), "Shortcut routing fixture");
@@ -109,8 +109,7 @@ public partial class ExplorerTab
         {
             this.OperationBusy = false;
             this.ReadClipboardFiles = UserClipboard;
-            this.Settings.ShowSidebar = InitialSidebar;
-            this.ApplySidebarVisibility();
+            this.HostWindow.SetPaneSidebarVisibility(this, InitialSidebar);
             this.CancelAddressEdit();
             foreach (var Tab in this.HostWindow.Tabs.Except(InitialTabs).ToArray()) this.HostWindow.CloseTab(Tab);
             this.HostWindow.SelectTab(this);

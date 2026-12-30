@@ -14,7 +14,7 @@ public partial class ExplorerTab
     {
         this.ExpandedSidebarWidth = new GridLength(double.IsFinite(Width) && Width >= 190 ? Width : DefaultSettings.Current.SidebarWidth);
         this.SidebarColumn.Width = this.ExpandedSidebarWidth;
-        this.ApplySidebarVisibility();
+        this.ApplySidebarVisibility(this.Settings.ShowSidebar);
     }
 
     private FolderNode[] LayoutRoots(object Section) => Section is SidebarCategory Category

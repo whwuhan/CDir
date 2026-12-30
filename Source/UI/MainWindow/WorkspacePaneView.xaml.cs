@@ -19,9 +19,19 @@ public partial class WorkspacePaneView : UserControl
     internal MainWindow Host = null!;
     internal ExplorerTab? Selected;
     internal ExplorerTab? Presented;
+    internal bool? ShowSidebar;
 
     public WorkspacePaneView() => InitializeComponent();
 
+    internal void MountTab(ExplorerTab Page)
+    {
+        if (this.Host.ShareSidebarVisibilityInPane)
+        {
+            this.ShowSidebar ??= Page.SidebarShown;
+            Page.SetSidebarVisibility(this.ShowSidebar.Value);
+        }
+        this.TabPages.Children.Add(Page);
+    }
 
     private void TabBarPreviewMouseDown(object Sender, MouseButtonEventArgs E)
     { this.Host.ActivatePane(this); this.Host.TabBarPreviewMouseDown(Sender, E); }

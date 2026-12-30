@@ -103,6 +103,8 @@ public partial class ExplorerTab
     internal AppSettings ClonePageSettings()
     {
         var Copy = JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(this.Settings))!;
+        Copy.ShowSidebar = this.SidebarShown;
+        Copy.ShareSidebarVisibilityInPane = this.HostWindow.ShareSidebarVisibilityInPane;
         Copy.PinnedFilePaths = this.CapturePinnedFilePaths();
         return Copy;
     }

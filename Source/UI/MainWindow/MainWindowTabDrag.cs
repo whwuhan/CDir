@@ -101,7 +101,10 @@ public partial class MainWindow
         return true;
     }
 
-    private sealed record TabDragResult(TabWindowBounds? Bounds, Point Screen, bool ButtonDown, DetachedTabWindow.Drop? Attachment);
+    private sealed record TabDragResult(TabWindowBounds? Bounds, Point Screen, bool ButtonDown, DetachedTabWindow.Drop? Attachment)
+    {
+        internal bool RequiresWindowMove => this.Bounds is not null || this.Attachment is not null;
+    }
 
     private TabWindowBounds TabBoundsAt(Point Pointer, Point GrabPoint)
     {
@@ -137,7 +140,7 @@ public partial class MainWindow
         async Task<ReleasedTabMove?> Track(Func<DetachedTabWindow.MoveInput> ReadInput, Func<Task> WaitForInput)
         {
             var Result = await this.TrackTabPointerAsync(Page, GrabPoint, Data, SourceWindow, ActiveBeforeDrag, ReadInput, WaitForInput);
-            if (Result is null) return null;
+            if (Result is null || !Result.RequiresWindowMove) return null;
             this.ActiveTabDrag = null;
             this.ClearIncomingTabFeedback();
             return await this.TrackTabMoveAsync(Page, ActiveBeforeDrag, Result, GrabPoint, ReadInput, WaitForInput,
@@ -196,13 +199,19 @@ public partial class MainWindow
                 var Row = this.TabRowAt(Strip, Position);
                 var Pinned = ReferenceEquals(Row, Strip.PinnedTabRow);
                 var RowPoint = this.TranslatePoint(Position, Row);
-                if (!Input.ButtonDown) { this.CompleteTabDrop(Data, Pinned, RowPoint); return null; }
+                if (!Input.ButtonDown)
+                {
+                    this.CompleteTabDrop(Data, Pinned, RowPoint);
+                    // The tab may already be in its final slot after a window handoff.
+                    return new(null, Screen, false, null);
+                }
                 this.UpdateTabDragFeedback(Data, Pinned, RowPoint, EnsureLayout: false, GrabX: GrabPoint.X);
             }
             else if (this.SplitTargetAt(Position) is { } Pane)
             {
                 var PanePoint = this.TranslatePoint(Position, Pane);
-                if (!Input.ButtonDown) { this.CompleteSplitDrop(Data, Pane, PanePoint); return null; }
+                if (!Input.ButtonDown)
+                    return this.CompleteSplitDrop(Data, Pane, PanePoint) ? new(null, Screen, false, null) : null;
                 this.UpdateSplitFeedback(Data, Pane, PanePoint);
             }
             else this.ClearIncomingTabFeedback();
@@ -306,7 +315,10 @@ public partial class MainWindow
         if (GrabX is { } Offset)
         {
             var Marker = PinnedRow ? this.PinnedTabDropMarker : this.NormalTabDropMarker;
-            this.MoveTabVisual(Marker, Canvas.GetLeft(Marker) + Row.BorderThickness.Left, Position.X - Offset);
+            var PointerLeft = Position.X - Offset;
+            this.MoveTabVisual(Marker, Canvas.GetLeft(Marker) + Row.BorderThickness.Left, PointerLeft);
+            if (!PinnedRow && this.TabHeaders.Items.Count == 0)
+                this.PositionNewTabButtonBesideDrag(this.ActivePane, PointerLeft, this.VisibleTabPreviewWidth);
         }
         return DragDropEffects.Move;
     }
@@ -344,6 +356,26 @@ public partial class MainWindow
             }
         }
         this.MoveTabVisual(Surface, Left, PointerLeft, Container);
+        if (ReferenceEquals(Row, this.NormalTabRow) && Items.Items.Count == 1)
+            this.PositionNewTabButtonBesideDrag(this.ActivePane, PointerLeft, Width);
+    }
+
+    private void PositionNewTabButtonBesideDrag(WorkspacePaneView Pane, double TabLeft, double TabWidth)
+    {
+        var Row = Pane.NormalTabRow;
+        var Button = Pane.NewTabButton;
+        var Gap = Button.Margin.Left;
+        var LayoutLeft = NewTabInsertionX(Pane, Row);
+        var Leading = LayoutLeft - Pane.TabHeaders.ActualWidth + Pane.TabScroll.HorizontalOffset;
+        // An otherwise empty row keeps New Tab at its leading edge until the moving header needs that space.
+        var Left = TabLeft >= Leading + Button.ActualWidth + Gap ? Leading : Math.Max(Leading, TabLeft + TabWidth + Gap);
+        if (Button.RenderTransform is not TranslateTransform Translation)
+        {
+            Translation = new TranslateTransform();
+            Button.RenderTransform = Translation;
+            this.ShiftedTabPreviewElements.Add(Button);
+        }
+        Translation.X = Left - LayoutLeft;
     }
 
     private void MoveTabVisual(FrameworkElement Element, double LayoutLeft, double PointerLeft,

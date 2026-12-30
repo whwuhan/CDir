@@ -42,6 +42,34 @@ public partial class MainWindow
     private ExplorerTab[] PaneTabs(WorkspacePaneView Pane) => this.Tabs.Where(Page => ReferenceEquals(Page.Parent, Pane.TabPages)).ToArray();
     private WorkspacePaneView PaneFor(ExplorerTab Page) => this.Panes.Single(Pane => ReferenceEquals(Page.Parent, Pane.TabPages));
 
+    internal bool ShareSidebarVisibilityInPane { get; private set; }
+
+    internal void SetSidebarVisibilitySharing(bool Share)
+    {
+        if (this.ShareSidebarVisibilityInPane == Share) return;
+        this.ShareSidebarVisibilityInPane = Share;
+        foreach (var Pane in this.Panes)
+        {
+            if (Share && Pane.Selected is { } Selected)
+                this.SetPaneSidebarVisibility(Selected, Selected.SidebarShown);
+            else
+                Pane.ShowSidebar = null;
+        }
+    }
+
+    internal void SetPaneSidebarVisibility(ExplorerTab Page, bool Visible)
+    {
+        var Pane = this.ShareSidebarVisibilityInPane
+            ? this.Panes.FirstOrDefault(Pane => ReferenceEquals(Page.Parent, Pane.TabPages)) : null;
+        if (Pane is null)
+        {
+            Page.SetSidebarVisibility(Visible);
+            return;
+        }
+        Pane.ShowSidebar = Visible;
+        foreach (var Tab in this.PaneTabs(Pane)) Tab.SetSidebarVisibility(Visible);
+    }
+
     private WorkspacePaneView? PaneFromSource(DependencyObject? Source)
     {
         for (var Current = Source; Current is not null; Current = Current is Visual ? VisualTreeHelper.GetParent(Current) : LogicalTreeHelper.GetParent(Current))
@@ -286,7 +314,7 @@ public partial class MainWindow
     {
         var Others = this.PaneTabs(Source).Where(Other => !ReferenceEquals(Other, Page)).ToArray();
         Source.TabPages.Children.Remove(Page);
-        Target.TabPages.Children.Add(Page);
+        Target.MountTab(Page);
         if (ReferenceEquals(Source.Presented, Page)) Source.Presented = null;
         if (ReferenceEquals(Source.Selected, Page))
         {
@@ -352,7 +380,8 @@ public partial class MainWindow
         if (Node.Pane is { } Pane) return new()
         {
             Tabs = this.PaneTabs(Pane).Select(Page => this.Tabs.IndexOf(Page)).ToList(),
-            ActiveTab = this.Tabs.IndexOf(Pane.Selected!)
+            ActiveTab = this.Tabs.IndexOf(Pane.Selected!),
+            ShowSidebar = Pane.ShowSidebar
         };
         var First = Node.Horizontal ? Node.Surface!.ColumnDefinitions[0].Width.Value : Node.Surface!.RowDefinitions[0].Height.Value;
         var Last = Node.Horizontal ? Node.Surface!.ColumnDefinitions[2].Width.Value : Node.Surface!.RowDefinitions[2].Height.Value;
@@ -384,8 +413,11 @@ public partial class MainWindow
             if (State.Split is null)
             {
                 var Pane = this.CreatePane();
-                foreach (var Index in State.Tabs) Pane.TabPages.Children.Add(this.Tabs[Index]);
                 Pane.Selected = this.Tabs[State.ActiveTab];
+                // Older workspaces store visibility on each tab. Start with the selected tab's preference.
+                if (this.ShareSidebarVisibilityInPane)
+                    Pane.ShowSidebar = State.ShowSidebar ?? Pane.Selected.PageSettings.ShowSidebar;
+                foreach (var Index in State.Tabs) Pane.MountTab(this.Tabs[Index]);
                 foreach (var Page in this.PaneTabs(Pane)) Page.SetTabSelected(ReferenceEquals(Page, Pane.Selected));
                 this.PresentTab(Pane.Selected);
                 return new() { Pane = Pane };

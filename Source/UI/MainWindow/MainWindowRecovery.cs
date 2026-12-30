@@ -350,7 +350,8 @@ public partial class MainWindow
                     if (Node.Split is null) return new WorkspacePaneState
                     {
                         Tabs = Node.Tabs.Where(Created.ContainsKey).Select(Index => this.Tabs.IndexOf(Created[Index])).ToList(),
-                        ActiveTab = this.Tabs.IndexOf(Created[Node.ActiveTab])
+                        ActiveTab = this.Tabs.IndexOf(Created[Node.ActiveTab]),
+                        ShowSidebar = Node.ShowSidebar
                     };
                     return new WorkspacePaneState { Split = Node.Split, Ratio = Node.Ratio,
                         First = ReadyLayout(Node.First!), Second = ReadyLayout(Node.Second!) };

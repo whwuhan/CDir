@@ -108,6 +108,7 @@ public partial class MainWindow : Window
         MinWidth = Math.Min(MinWidth, SystemParameters.WorkArea.Width);
         MinHeight = Math.Min(MinHeight, SystemParameters.WorkArea.Height);
         var Settings = (Initial ?? DragSource!.ActiveTab!).PageSettings;
+        this.ShareSidebarVisibilityInPane = DragSource?.ShareSidebarVisibilityInPane ?? Settings.ShareSidebarVisibilityInPane;
         var SavedWidth = DragSource?.Width ?? Workspace?.Width ?? Settings.Width;
         var SavedHeight = DragSource?.Height ?? Workspace?.Height ?? Settings.Height;
         this.Width = Math.Clamp(double.IsFinite(SavedWidth) ? SavedWidth : 1280, MinWidth, SystemParameters.WorkArea.Width);
@@ -196,7 +197,7 @@ public partial class MainWindow : Window
         var Index = InsertAt ?? this.Tabs.Count;
         this.Tabs.Insert(Index, Page);
         Page.PropertyChanged += this.TabPropertyChanged;
-        (Destination ?? this.ActivePane).TabPages.Children.Add(Page);
+        (Destination ?? this.ActivePane).MountTab(Page);
         this.Headers.Insert(Index, Header ?? new TabHeader(Page));
         if (UpdateHeaders) this.RefreshTabHeaders();
         if (Activate) this.SelectTab(Page);

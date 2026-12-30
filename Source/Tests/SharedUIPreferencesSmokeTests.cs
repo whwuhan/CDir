@@ -78,6 +78,11 @@ public partial class ExplorerTab
                 Dialog.GridLinesCheck.IsChecked = true;
                 Dialog.ShowBookmarkPathsCheck.IsChecked = true;
                 Dialog.ShowSidebarDriveUsageCheck.IsChecked = true;
+                Check(Dialog.ShareSidebarVisibilityInPaneCheck.IsChecked == true,
+                    "Directory tree visibility sharing defaults to enabled");
+                Dialog.ShareSidebarVisibilityInPaneCheck.IsChecked = false;
+                Check(!Probe.ShareSidebarVisibilityInPane && Probe.Tabs.All(Tab => !Tab.CaptureSaveSettings().ShareSidebarVisibilityInPane),
+                    "Unchecking sharing immediately saves the per-tab mode throughout the workspace");
                 Dialog.AutoFitColumnsOnNavigationCheck.IsChecked = true;
                 await Source.AutoFitColumnsPreferenceUpdate;
                 Check(Probe.Tabs.All(Tab => Tab.FileGrid.Columns.Where(Column => Column.Visibility == Visibility.Visible)
@@ -113,12 +118,14 @@ public partial class ExplorerTab
                     "A new tab immediately inherits the current shared UI preferences");
                 Check(Probe.PersistWorkspaceNow() && DurableJsonStore.Read<WorkspaceState>(SettingsFile + ".workspace.json") is { Tabs.Count: 4 } Saved
                     && Saved.Tabs.All(Tab => Tab.Settings.BoldAllFonts && Tab.Settings.ShowGridLines && Tab.Settings.ShowBookmarkPaths
+                        && !Tab.Settings.ShareSidebarVisibilityInPane
                         && Tab.Settings.FontSizes!["FileList"] == 16 && Tab.Settings.HiddenColumns!.Contains(nameof(FileEntry.Size))),
                     "The complete workspace persists the updated UI preferences for every tab while the dialog remains open");
                 await this.RestorePreferencesSmokeAsync(Dialog, PreferenceResetScope.UI, Passed: Passed);
                 var Deadline = Environment.TickCount64 + 30000;
                 while (!Dialog.RestoreDefaultsButton.IsEnabled && Environment.TickCount64 < Deadline) await Task.Delay(20);
-                Check(Dialog.BoldAllFontsCheck.IsChecked == false && Probe.Tabs.All(Tab => !Tab.Settings.BoldAllFonts && Tab.FileGrid.FontWeight == FontWeights.Normal
+                Check(Dialog.ShareSidebarVisibilityInPaneCheck.IsChecked == true && Probe.ShareSidebarVisibilityInPane
+                    && Dialog.BoldAllFontsCheck.IsChecked == false && Probe.Tabs.All(Tab => !Tab.Settings.BoldAllFonts && Tab.FileGrid.FontWeight == FontWeights.Normal
                     && Tab.Settings.ShowGridLines == DefaultSettings.Current.ShowGridLines
                     && Tab.Settings.ShowBookmarkPaths == DefaultSettings.Current.ShowBookmarkPaths
                     && Tab.Settings.ShowSidebarDriveUsage == DefaultSettings.Current.ShowSidebarDriveUsage

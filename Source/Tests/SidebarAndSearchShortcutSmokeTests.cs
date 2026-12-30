@@ -9,7 +9,7 @@ public partial class ExplorerTab
 {
     private async Task RunSidebarAndSearchShortcutSmokeChecksAsync(List<string> Passed)
     {
-        var InitialSidebar = this.Settings.ShowSidebar;
+        var InitialSidebar = this.SidebarShown;
         var InitialSettings = this.Settings.Shortcuts;
         var InitialBindings = new Dictionary<string, string>(this.ShortcutBindings);
         var InitialPath = this.CurrentPath;
@@ -30,22 +30,21 @@ public partial class ExplorerTab
         try
         {
             this.ShortcutBindings = KeyboardShortcut.Resolve(null);
-            this.Settings.ShowSidebar = true;
-            this.ApplySidebarVisibility();
+            this.HostWindow.SetPaneSidebarVisibility(this, true);
             this.ApplyShortcutHints();
             var Width = this.SidebarColumn.Width;
             var Hide = await Press(this.FileGrid, Key.Q, ModifierKeys.Alt);
-            Check(Hide.Handled && !this.Settings.ShowSidebar && !this.SidebarPanel.IsVisible,
+            Check(Hide.Handled && !this.SidebarShown && !this.SidebarPanel.IsVisible,
                 "Alt+Q hides the complete sidebar through the actual key route");
             var Show = await Press(this.SearchBox, Key.Q, ModifierKeys.Alt);
-            Check(Show.Handled && this.Settings.ShowSidebar && this.SidebarPanel.IsVisible && this.SidebarColumn.Width == Width
+            Check(Show.Handled && this.SidebarShown && this.SidebarPanel.IsVisible && this.SidebarColumn.Width == Width
                 && SamePath(this.CurrentPath, InitialPath),
                 "Alt+Q from a text field restores the sidebar width without changing navigation");
             Check(this.ChangeShortcut("ToggleSidebar", "Ctrl+Shift+B"), "The sidebar toggle accepts a personal binding");
             var OldKey = await Press(this.FileGrid, Key.Q, ModifierKeys.Alt);
-            Check(!OldKey.Handled && this.Settings.ShowSidebar, "The old sidebar key stops dispatching after reassignment");
+            Check(!OldKey.Handled && this.SidebarShown, "The old sidebar key stops dispatching after reassignment");
             var NewKey = await Press(this.SearchBox, Key.B, ModifierKeys.Control | ModifierKeys.Shift);
-            Check(NewKey.Handled && !this.Settings.ShowSidebar, "The customized sidebar shortcut works from the search field");
+            Check(NewKey.Handled && !this.SidebarShown, "The customized sidebar shortcut works from the search field");
             await Press(this.FileGrid, Key.B, ModifierKeys.Control | ModifierKeys.Shift);
             FocusManager.SetFocusedElement(this, this.FileGrid);
             var Search = await Press(this.FileGrid, Key.F, ModifierKeys.Control);
@@ -61,10 +60,9 @@ public partial class ExplorerTab
         }
         finally
         {
-            this.Settings.ShowSidebar = InitialSidebar;
+            this.HostWindow.SetPaneSidebarVisibility(this, InitialSidebar);
             this.Settings.Shortcuts = InitialSettings;
             this.ShortcutBindings = InitialBindings;
-            this.ApplySidebarVisibility();
             this.ApplyShortcutHints();
         }
     }

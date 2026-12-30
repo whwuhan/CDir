@@ -54,6 +54,8 @@
   "SeparatePinnedTabs": "在单独一行显示置顶标签页",
   "ShowSidebarDriveUsage": "显示“我的电脑”中的磁盘用量",
   "ShowSidebarDriveUsageTooltip": "在盘符名称右侧同一行显示已用和总容量、固定长度的用量条及百分比。",
+  "ShareSidebarVisibilityInPane": "同一分屏的标签页共享目录树显示状态",
+  "ShareSidebarVisibilityInPaneTooltip": "同一分屏的所有标签页共用目录树的显示或隐藏状态。取消勾选后，可以在每个标签页单独设置。",
   "AutoFitColumnsOnNavigation": "自动适配文件夹及搜索结果的列宽",
   "AutoFitColumnsOnNavigationTooltip": "打开文件夹或搜索完成时，根据表头和内容自动适配所有显示列的宽度。",
   "ResizeAddressSearch": "调整地址栏和搜索框宽度",

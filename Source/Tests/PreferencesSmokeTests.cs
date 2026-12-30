@@ -163,14 +163,22 @@ public partial class ExplorerTab
                     Check(this.Settings.CalculateFolderSizes == CalculateFolderSizes.Value,
                         "The folder-size checkbox applies immediately");
                 }
-                Check(!Dialog.ShowBookmarkPathsCheck.IsVisible && !Dialog.ShowSidebarDriveUsageCheck.IsVisible && !Dialog.AutoFitColumnsOnNavigationCheck.IsVisible,
-                    "Folder paths and drive usage are absent from General");
+                Check(!Dialog.ShowBookmarkPathsCheck.IsVisible && !Dialog.ShowSidebarDriveUsageCheck.IsVisible
+                    && !Dialog.ShareSidebarVisibilityInPaneCheck.IsVisible && !Dialog.AutoFitColumnsOnNavigationCheck.IsVisible,
+                    "Directory tree and file display options are absent from General");
                 Dialog.Categories.SelectedItem = Dialog.UICategory;
                 Dialog.UpdateLayout();
                 Check(Dialog.ShowSidebarDriveUsageCheck.IsVisible && Dialog.ShowSidebarDriveUsageCheck.IsEnabled
                     && Dialog.ShowSidebarDriveUsageCheck.IsChecked == this.Settings.ShowSidebarDriveUsage
                     && Dialog.ShowSidebarDriveUsageCheck.Content?.ToString() == LanguageService.Text("ShowSidebarDriveUsage"),
                     "UI exposes the localized drive usage choice with its saved value");
+                var ShareTree = Dialog.ShareSidebarVisibilityInPaneCheck;
+                Check(ShareTree.IsVisible && ShareTree.IsEnabled && ShareTree.IsChecked == this.HostWindow.ShareSidebarVisibilityInPane
+                    && ShareTree.Content?.ToString() == LanguageService.Text("ShareSidebarVisibilityInPane")
+                    && ShareTree.ToolTip?.ToString() == LanguageService.Text("ShareSidebarVisibilityInPaneTooltip")
+                    && Dialog.DirectoryTreeAndTabBarHeading.TranslatePoint(new Point(0, Dialog.DirectoryTreeAndTabBarHeading.ActualHeight), Dialog.UIPanel).Y
+                        <= ShareTree.TranslatePoint(new Point(), Dialog.UIPanel).Y,
+                    "The directory tree display section shows the localized sharing preference");
                 Check(Dialog.AutoFitColumnsOnNavigationCheck.IsVisible && Dialog.AutoFitColumnsOnNavigationCheck.IsEnabled
                     && Dialog.AutoFitColumnsOnNavigationCheck.IsChecked == this.Settings.AutoFitColumnsOnNavigation
                     && Dialog.AutoFitColumnsOnNavigationCheck.Content?.ToString() == LanguageService.Text("AutoFitColumnsOnNavigation")

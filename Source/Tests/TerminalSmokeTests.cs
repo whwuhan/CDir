@@ -181,14 +181,14 @@ public partial class ExplorerTab
                 "Ctrl+A from the live terminal selects the visible file panel and preserves the shell process");
             this.TerminalSurface!.Focus();
             await Settle();
-            var SidebarBeforeShortcut = this.Settings.ShowSidebar;
+            var SidebarBeforeShortcut = this.SidebarShown;
             foreach (var Expected in new[] { !SidebarBeforeShortcut, SidebarBeforeShortcut })
             {
                 var SidebarKey = new KeyEventArgs(new SmokeKeyboardDevice(ModifierKeys.Alt), PresentationSource.FromVisual(this.TerminalSurface!), 0, Key.Q)
                     { RoutedEvent = Keyboard.PreviewKeyDownEvent };
                 this.TerminalSurface!.RaiseEvent(SidebarKey);
                 await Settle();
-                Check(SidebarKey.Handled && this.Settings.ShowSidebar == Expected && !Session!.HasExited,
+                Check(SidebarKey.Handled && this.SidebarShown == Expected && !Session!.HasExited,
                     "Alt+Q toggles the sidebar from the live terminal while preserving its process");
             }
             var SearchKey = new KeyEventArgs(new SmokeKeyboardDevice(ModifierKeys.Control), PresentationSource.FromVisual(this.TerminalSurface!), 0, Key.F)

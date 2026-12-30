@@ -86,7 +86,7 @@ public partial class ExplorerTab
         }
         var InitialPath = this.CurrentPath;
         var InitialHistory = this.History.ToArray();
-        var InitialSidebar = this.Settings.ShowSidebar;
+        var InitialSidebar = this.SidebarShown;
         var InitialExpanded = this.FavoritesSection.IsExpanded;
         var InitialSort = this.SortProperty;
         var InitialDirection = this.SortDirection;
@@ -170,8 +170,7 @@ public partial class ExplorerTab
             await RenameAlias(Second, " ");
             Check(Second.TabTitle == "child" && Second.TabAlias.Length == 0 && Directory.Exists(AliasPath),
                 "Clearing an alias restores the current folder label without renaming the folder");
-            Second.Settings.ShowSidebar = !InitialSidebar;
-            Second.ApplySidebarVisibility();
+            Second.SidebarToggleButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Second.FavoritesSection.IsExpanded = !InitialExpanded;
             Second.SortProperty = nameof(FileEntry.Modified);
             Second.SortDirection = ListSortDirection.Descending;
@@ -187,20 +186,21 @@ public partial class ExplorerTab
             Check(ReferenceEquals(Shell.ActiveTab, this), "Clicking a rendered tab header selects its workspace");
             CheckHeaders("Clicking a tab updates the rendered selection border");
             Check(SamePath(this.CurrentPath, InitialPath) && this.History.SequenceEqual(InitialHistory)
-                && this.SearchBox.Text.Length == 0 && this.Settings.ShowSidebar == InitialSidebar
+                && this.SearchBox.Text.Length == 0 && this.SidebarShown != InitialSidebar
                 && this.FavoritesSection.IsExpanded == InitialExpanded && this.SortProperty == InitialSort
                 && this.SortDirection == InitialDirection && this.FileGrid.SelectedItem is FileEntry Selected
                 && SamePath(Selected.FullPath, File.FullPath) && this.SelectionStatusText.Text == Status,
-                "Switching tabs preserves path, history, search, sidebar, sorting, selection and status");
+                "Switching tabs shares sidebar visibility and preserves path, history, search, sorting, selection and status");
             await this.ToggleTerminalAsync();
             var FirstSession = this.TerminalSession;
             Check(FirstSession is { HasExited: false } && !ReferenceEquals(FirstSession, SecondSession),
                 "Each tab can run its own independent terminal session");
             await Shell.ExecuteTabCommandAsync("NextTab");
             Check(ReferenceEquals(Shell.ActiveTab, Second) && Second.SearchBox.Text == "__second_tab_query__"
-                && Second.History.SequenceEqual(SecondHistory) && Second.Settings.ShowSidebar != InitialSidebar
+                && Second.History.SequenceEqual(SecondHistory) && Second.SidebarShown != InitialSidebar
                 && ReferenceEquals(Second.TerminalSession, SecondSession) && Second.TerminalPanel.IsVisible && !this.TerminalPanel.IsVisible,
                 "Next Tab restores the second tab without reloading its state");
+            Second.SidebarToggleButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             if (AppMain.ScreenshotPath is { } Preview)
             {
                 Shell.UpdateLayout();

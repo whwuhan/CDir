@@ -33,6 +33,7 @@ internal sealed class AppSettings
     public Dictionary<string, FolderGrouping>? FolderGroupingDefaults { get; set; }
     public bool ShowHidden { get; set; } = DefaultSettings.Current.ShowHidden;
     public bool ShowSidebar { get; set; } = DefaultSettings.Current.ShowSidebar;
+    public bool ShareSidebarVisibilityInPane { get; set; } = DefaultSettings.Current.ShareSidebarVisibilityInPane;
     public double SidebarWidth { get; set; } = DefaultSettings.Current.SidebarWidth;
     public double SidebarScrollOffset { get; set; }
     public string? NavigationTreeKey { get; set; }

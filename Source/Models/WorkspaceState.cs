@@ -49,6 +49,8 @@ internal sealed class WorkspaceTabState
 
 internal sealed class WorkspacePaneState
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? ShowSidebar { get; set; }
     public string? Split { get; set; }
     public double Ratio { get; set; } = .5;
     public WorkspacePaneState? First { get; set; }

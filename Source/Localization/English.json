@@ -54,6 +54,8 @@
   "SeparatePinnedTabs": "Show Pinned Tabs In A Separate Row",
   "ShowSidebarDriveUsage": "Show Drive Usage In My Computer",
   "ShowSidebarDriveUsageTooltip": "Show used and total space, a fixed-width usage bar and percentages to the right of drive names.",
+  "ShareSidebarVisibilityInPane": "Share Directory Tree Visibility In Each Pane",
+  "ShareSidebarVisibilityInPaneTooltip": "All tabs in a pane share the same directory tree visibility. Clear this option to control visibility separately for each tab.",
   "AutoFitColumnsOnNavigation": "Auto Fit Columns In Folders And Search Results",
   "AutoFitColumnsOnNavigationTooltip": "Automatically size every visible column to fit its header and contents when opening a folder or completing a search.",
   "ResizeAddressSearch": "Resize Address And Search",
