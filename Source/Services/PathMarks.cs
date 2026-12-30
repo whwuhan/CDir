@@ -16,6 +16,7 @@ internal static class PathMarks
         : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CDir"), "PathMarks.json");
     private static readonly object Gate = new();
     private static volatile Dictionary<string, int>? Marks;
+    internal static bool IsLoadedAndEmpty => Marks is { Count: 0 };
     internal static event Action? Changed;
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]

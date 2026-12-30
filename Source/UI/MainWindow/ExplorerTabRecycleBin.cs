@@ -149,7 +149,7 @@ public partial class ExplorerTab
         }
     }
 
-    private async Task RefreshRecycleBinAsync(bool RebuildRows = false)
+    private async Task RefreshRecycleBinAsync()
     {
         if (!this.IsRecycleBin || this.WindowClosed) return;
         if (this.Loading) { this.FolderRefreshPending = true; this.ScheduleRefresh(); return; }
@@ -159,16 +159,12 @@ public partial class ExplorerTab
         try
         {
             var Entries = await this.ReadRecycleEntriesAsync();
+            await this.WaitForFileThumbAsync();
             if (this.WindowClosed || !this.IsRecycleBin || Navigation != this.NavigationVersion || Request != this.RecycleReadVersion) return;
             this.FolderEntries = Entries;
             this.FolderRefreshPending = false;
-            if (RebuildRows) await this.RebuildFileViewAsync(() => !this.WindowClosed && this.IsRecycleBin
-                && Navigation == this.NavigationVersion && Request == this.RecycleReadVersion);
-            else
-            {
-                this.RefreshFileRows(Entries);
-                ShellIconService.InvalidatePath(ShellLocations.RecycleBin);
-            }
+            this.RefreshFileRows(Entries);
+            ShellIconService.InvalidatePath(ShellLocations.RecycleBin);
         }
         catch (OperationCanceledException) { }
         catch (Exception Error) when (Error is COMException or IOException or UnauthorizedAccessException)

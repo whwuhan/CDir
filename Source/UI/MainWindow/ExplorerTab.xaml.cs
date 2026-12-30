@@ -91,6 +91,7 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
         this.ApplyUIFonts();
         AppMain.RecordSmokeProgress("Loading window XAML");
         InitializeComponent();
+        this.InitializeFileThumbScroll();
         this.InitializeRowNumbers();
         this.PreviewMouseDown += (_, _) => { this.StartupInteraction |= this.PageLoaded; this.CancelWheelScrolling(); };
         this.PreviewMouseWheel += (_, _) => this.StartupInteraction |= this.PageLoaded;
@@ -310,10 +311,16 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
     {
         if (RecordHistory && !HistoryIndex.HasValue) ++this.BrowseHistoryEpoch;
         this.RememberBrowseState();
+        this.ClearFileThumbScroll();
         this.CancelInlineRename();
         this.DismissFileDragFeedback();
         SmoothWheelScroll.Cancel(FindVisualChild<ScrollViewer>(this.ActiveFileControl));
         this.NavigationReadCancellation?.Cancel();
+        if (this.FolderListingCompletion is { } PreviousListing)
+        {
+            this.FolderListingCompletion = null;
+            PreviousListing.TrySetResult();
+        }
         if (ShellLocations.IsRecycleBin(Raw)) return await this.NavigateRecycleBinAsync(HistoryIndex, RecordHistory);
         if (ShellLocations.IsComputer(Raw)) TreeKey = "quick-access";
         // A background refresh must not cancel a user's pending breadcrumb click.
@@ -335,6 +342,7 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
         var SearchSelection = PreserveFilter ? this.SelectedEntries().Select(Entry => Entry.FullPath).ToArray() : [];
         var OldPath = this.CurrentPath;
         string? SelectPath = null;
+        TaskCompletionSource? ListingCompletion = null;
         var ShowHidden = this.Settings.ShowHidden;
         this.Loading = true;
         this.UpdateActions();
@@ -347,20 +355,28 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
             if (AppMain.SmokeTest && !Computer && !AppMain.IsInsideSmokeScope(Normalized))
                 throw new UnauthorizedAccessException("UI checks may only navigate inside their owned test scope.");
             var Result = !Computer && Preloaded is { } Listing && Listing.ShowHidden == ShowHidden && SamePath(Listing.Path, Normalized)
-                ? (Path: Listing.Path, Listing.Entries) : await Task.Run(() =>
+                ? (Path: Listing.Path, Listing.Entries, Reader: (IEnumerator<FileEntry>?)null) : await Task.Run(() =>
             {
                 ReadToken.ThrowIfCancellationRequested();
                 if (Computer)
-                {
-                    var Drives = AppMain.SmokeTest ? ComputerRoots.Select(Node => new DriveEntry(Node.Name, Node.FullPath, "")) : this.Files.GetRoots();
-                    return (Path: ShellLocations.Computer, Entries: (IReadOnlyList<FileEntry>)Drives.Select(Drive => new FileEntry
-                    { Name = Drive.Name, FullPath = Drive.FullPath, IsDirectory = true, IsDrive = true, TypeKey = "DriveLocal" }).ToArray());
-                }
+                    return (Path: ShellLocations.Computer, Entries: this.ReadDriveRows(ComputerRoots), Reader: (IEnumerator<FileEntry>?)null);
                 var Path = Normalized;
                 if (System.IO.File.Exists(Path)) { SelectPath = Path; Path = System.IO.Path.GetDirectoryName(Path)!; }
-                return (Path: Path, Entries: this.Files.GetEntries(Path, ShowHidden, SortByName: false, Cancellation: ReadToken));
+                var Reader = this.Files.EnumerateEntries(Path, ShowHidden, ReadToken).GetEnumerator();
+                try
+                {
+                    var First = ReadFileBatch(Reader, DirectoryFirstBatch, ReadToken);
+                    if (First.Count == DirectoryFirstBatch) return (Path, Entries: (IReadOnlyList<FileEntry>)First, Reader);
+                    Reader.Dispose();
+                    return (Path, Entries: (IReadOnlyList<FileEntry>)First, Reader: (IEnumerator<FileEntry>?)null);
+                }
+                catch { Reader.Dispose(); throw; }
             }, ReadToken);
+            using var Reader = Result.Reader;
             if (Version != this.NavigationVersion || this.WindowClosed) return false;
+            var StreamingRows = Reader is null ? null : new ObservableCollection<FileEntry>(Result.Entries);
+            if (StreamingRows is not null)
+                this.FolderListingCompletion = ListingCompletion = new(TaskCreationOptions.RunContinuationsAsynchronously);
             this.CurrentPath = Result.Path;
             this.RestoreFolderGrouping();
             this.ApplyRememberedFolderView(this.HostWindow.FolderViewFor(this.CurrentPath));
@@ -370,7 +386,7 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
             this.AddressIcon.IsDrive = !Computer && SamePath(this.CurrentPath, System.IO.Path.GetPathRoot(this.CurrentPath)!);
             this.AddressIcon.Path = this.CurrentPath;
             this.AddressIcon.VersionStatus = VersionStatus.None;
-            this.FolderEntries = Result.Entries;
+            this.FolderEntries = StreamingRows is null ? Result.Entries : StreamingRows;
             this.FolderRefreshPending = false;
             if (HistoryIndex.HasValue) this.HistoryIndex = HistoryIndex.Value;
             else if (RecordHistory && (this.HistoryIndex < 0 || !SamePath(this.History[this.HistoryIndex], this.CurrentPath)))
@@ -396,10 +412,6 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
             this.UpdateAddressPath(PreserveEditing: this.AddressEditing && (!this.IsInitialContentReady
                 || !RecordHistory && PreserveFilter && SamePath(OldPath, this.CurrentPath)));
             if (!PreserveFilter) this.SearchBox.Text = "";
-            var HasChildDirs = !Computer && Result.Entries.Any(Entry => Entry.IsDirectory);
-            if (!Computer)
-                foreach (var Node in this.AllVersionNodes())
-                    if (!Node.IsLoaded && SamePath(Node.FullPath, this.CurrentPath)) Node.SetHasSubdirectories(HasChildDirs);
             // QueueSearch binds the normal directory's collection and restores its selection.
             // The virtual drive view handles its collection separately.
             if (Computer) this.ShowEntries(this.FolderEntries, SearchSelection);
@@ -419,15 +431,34 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
             }
             await this.ConfigureWatcherAsync();
             if (Version != this.NavigationVersion || this.WindowClosed) return false;
+            var TreeSync = !Computer && SyncNavigationTree
+                ? this.SyncNavigationTreeAsync(TreeKey, this.CurrentPath, Version,
+                    Reveal: RevealTree && (RecordHistory || HistoryIndex.HasValue || this.ActiveFileControl.IsKeyboardFocusWithin))
+                : Task.CompletedTask;
+            if (StreamingRows is not null && Reader is not null)
+            {
+                await Task.WhenAll(this.PopulateFolderAsync(StreamingRows, Reader, Version, ReadToken), TreeSync);
+                if (Version != this.NavigationVersion || this.WindowClosed) return false;
+                if (ReferenceEquals(this.FolderListingCompletion, ListingCompletion)) this.FolderListingCompletion = null;
+                ListingCompletion!.TrySetResult();
+                if (SelectPath is not null && this.SelectedEntries().Length == 0) this.SelectPath(SelectPath);
+                this.QueueFolderSizes();
+                this.QueueShellColumnValues();
+            }
+            else await TreeSync;
+            if (Version != this.NavigationVersion || this.WindowClosed) return false;
+            if (!Computer)
+            {
+                var HasChildDirs = this.FolderEntries.Any(Entry => Entry.IsDirectory);
+                foreach (var Node in this.AllVersionNodes())
+                    if (!Node.IsLoaded && Node.LoadTask is null && SamePath(Node.FullPath, this.CurrentPath)) Node.SetHasSubdirectories(HasChildDirs);
+            }
             this.ScheduleVersionRefresh();
             // Fit newly opened folders; explicit refresh commands refit after the filtered list is ready.
             if (!Computer && !PreserveFilter && this.Settings.AutoFitColumnsOnNavigation)
                 await this.FitVisibleColumnsAsync(Version);
             if (Version != this.NavigationVersion || this.WindowClosed) return false;
             if (Computer) this.SelectSidebarNode(null);
-            else if (SyncNavigationTree)
-                await this.SyncNavigationTreeAsync(TreeKey, this.CurrentPath, Version,
-                    Reveal: RevealTree && (RecordHistory || HistoryIndex.HasValue || this.ActiveFileControl.IsKeyboardFocusWithin));
             if (Version != this.NavigationVersion || this.WindowClosed) return false;
             return true;
         }
@@ -436,7 +467,7 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
         {
             if (Version == this.NavigationVersion && !this.WindowClosed)
             {
-                if (!this.AddressEditing) this.AddressBox.Text = OldPath;
+                if (!this.AddressEditing) this.AddressBox.Text = this.CurrentPath;
                 this.ShowNotice(LanguageService.Text("OpenLocationError", FriendlyError(Ex)), true);
                 if (string.IsNullOrEmpty(OldPath)) { this.EmptyState.Visibility = Visibility.Visible; this.EmptyTitle.Text = LanguageService.Text("LocationUnavailable"); this.EmptyDescription.Text = LanguageService.Text("LocationUnavailableHint"); }
             }
@@ -444,6 +475,11 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
         }
         finally
         {
+            if (ListingCompletion is not null)
+            {
+                if (ReferenceEquals(this.FolderListingCompletion, ListingCompletion)) this.FolderListingCompletion = null;
+                ListingCompletion.TrySetResult();
+            }
             if (ReferenceEquals(this.NavigationReadCancellation, ReadCancellation)) this.NavigationReadCancellation = null;
             if (Version == this.NavigationVersion) { this.NavigatingPath = null; this.NavigatingTreeKey = null; this.SyncingTree = false; this.Loading = false; this.UpdateActions(); this.UpdateStickySidebar(); }
         }
@@ -464,18 +500,27 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
                 var Children = await (RestoringStartupTree
                     ? this.HostWindow.ReadStartupTreeChildrenAsync(Node.FullPath, ShowHidden, ReadChildren) : Task.Run(ReadChildren));
                 if (LoadVersion != Node.LoadVersion || this.WindowClosed) return;
-                Node.Children.Clear();
                 var Slice = Stopwatch.StartNew();
                 var Overflow = new List<FolderNode>();
+                var BatchCount = 0;
+                if (Children.Count == 0 && Node.Children.Count == 1 && Node.Children[0].IsPlaceholder) Node.Children.RemoveAt(0);
                 for (var Index = 0; Index < Children.Count; Index++)
                 {
                     if (LoadVersion != Node.LoadVersion || this.WindowClosed) return;
                     var Child = Children[Index];
                     var ChildNode = new FolderNode(Child.Name, Child.FullPath, HasChildren: Child.HasSubdirectories);
-                    Node.Children.Add(ChildNode);
+                    if (Index == 0 && Node.Children.Count == 1 && Node.Children[0].IsPlaceholder)
+                        Node.Children[0] = ChildNode;
+                    else Node.Children.Add(ChildNode);
                     if (!Child.Probed) Overflow.Add(ChildNode);
-                    if (Slice.ElapsedMilliseconds < 8) continue;
+                    if (++BatchCount < DirectoryUiBatch && Slice.Elapsed < DirectoryUiBudget) continue;
+                    if (Index < DirectoryUiBatch && Overflow.Count > 0)
+                    {
+                        this.QueueSubdirectoryProbe(Overflow);
+                        Overflow.Clear();
+                    }
                     await Dispatcher.Yield(DispatcherPriority.Background);
+                    BatchCount = 0;
                     Slice.Restart();
                 }
                 Node.IsLoaded = true;
@@ -513,9 +558,9 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
             if (Relative != ".")
                 foreach (var Part in Relative.Split(System.IO.Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
                 {
+                    Node.IsExpanded = true;
                     await this.EnsureChildrenAsync(Node);
                     if (Version != this.NavigationVersion || this.WindowClosed) return;
-                    Node.IsExpanded = true;
                     var Next = Node.Children.FirstOrDefault(X => string.Equals(X.Name, Part, StringComparison.OrdinalIgnoreCase));
                     if (Next is null)
                     {
@@ -528,9 +573,9 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
                 }
             if (Reveal)
             {
+                Node.IsExpanded = true;
                 await this.EnsureChildrenAsync(Node);
                 if (Version != this.NavigationVersion || this.WindowClosed) return;
-                Node.IsExpanded = true;
             }
             // Preserve the selected node instead of clearing and reselecting it on every
             // navigation. Mouse navigation also keeps the user's sidebar viewport intact.
@@ -683,16 +728,15 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
     private async void UpClick(object Sender, RoutedEventArgs E) => await this.UpAsync();
     private async Task UpAsync() { if (!this.IsVirtualLocation && !string.IsNullOrEmpty(this.CurrentPath) && this.Files.GetParent(this.CurrentPath) is { } Parent) await this.NavigateAsync(Parent, TreeKey: this.NavigationTreeKey); }
     private async void RefreshClick(object Sender, RoutedEventArgs E) => await this.RefreshAndFitColumnsAsync();
-    private async Task RefreshAsync(bool RefreshTree = false, bool RebuildRows = false)
+    private async Task RefreshAsync(bool RefreshTree = false)
     {
         if (string.IsNullOrEmpty(this.CurrentPath) || this.WindowClosed) return;
-        if (this.IsComputer) { await this.NavigateAsync(this.CurrentPath, RecordHistory: false, PreserveFilter: true, TreeKey: this.NavigationTreeKey); return; }
-        if (this.IsRecycleBin) { await this.RefreshRecycleBinAsync(RebuildRows); return; }
+        if (this.IsComputer || this.IsRecycleBin) { await this.RefreshCurrentFolderAsync(RefreshTree); return; }
         var Version = this.NavigationVersion;
         var Key = this.NavigationTreeKey;
         // Keep the selected node's identity: overlapping bookmark roots can expose
         // the same path in several independent trees. Rebuilding loses its origin.
-        await this.RefreshCurrentFolderAsync(RefreshTree, NavigationTreeOnly: true, RebuildRows: RebuildRows);
+        await this.RefreshCurrentFolderAsync(RefreshTree, NavigationTreeOnly: true);
         if (RefreshTree && Version == this.NavigationVersion && Key == this.NavigationTreeKey
             && !this.Loading && this.InlineRenameTarget is null)
             await this.SyncNavigationTreeAsync(Key, this.CurrentPath, Version, Reveal: true, ScrollToSelection: true);

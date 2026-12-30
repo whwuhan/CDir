@@ -56,7 +56,7 @@ public partial class ExplorerTab
             {
                 var Units = this.IsDetailsView ? this.FileGrid.RowHeight : 1;
                 if (SmoothWheelScroll.Wheel(Viewer, E.Delta, Units, Horizontal: !this.IsDetailsView && this.Settings.FileView == FileViewMode.List,
-                    LogicalRows: this.IsDetailsView && this.FileGrid.IsGrouping)) E.Handled = true;
+                    LogicalRows: this.IsDetailsView && this.FileGrid.IsGrouping, CoalesceRetarget: true)) E.Handled = true;
             }
             return;
         }

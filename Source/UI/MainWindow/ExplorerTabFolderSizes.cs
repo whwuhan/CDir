@@ -19,7 +19,7 @@ public partial class ExplorerTab
     private void QueueFolderSizes()
     {
         this.CancelFolderSizes();
-        if (!this.Settings.CalculateFolderSizes || this.WindowClosed || !this.IsTabSelected || this.IsVirtualLocation || this.Entries.Count == 0
+        if (this.FolderListingCompletion is not null || !this.Settings.CalculateFolderSizes || this.WindowClosed || !this.IsTabSelected || this.IsVirtualLocation || this.Entries.Count == 0
             || this.Settings.HiddenColumns?.Contains(nameof(FileEntry.Size)) == true) return;
         var Cancellation = new CancellationTokenSource();
         this.FolderSizeCancellation = Cancellation;

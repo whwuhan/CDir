@@ -2,6 +2,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Threading;
 using CDir.Models;
 
@@ -56,27 +57,22 @@ public partial class ExplorerTab
                 File.WriteAllText(Added, "Only manual refresh can discover this file");
                 File.Delete(Removed);
                 File.WriteAllText(Target, "Updated for " + Mode);
-                var PaintedClearedView = false;
-                void Changed(object Sender, SelectionChangedEventArgs E)
+                var ClearedView = false;
+                void ObserveFrame(object? Sender, EventArgs E)
                 {
-                    if (this.FileGrid.ItemsSource is not null) return;
-                    Dispatcher.BeginInvoke(DispatcherPriority.Render, () =>
-                    {
-                        if (this.FileGrid.ItemsSource is not null || this.FileTiles.ItemsSource is not null) return;
-                        PaintedClearedView = true;
-                        if (Mode == FileViewMode.LargeIcons) this.CaptureAddressBreadcrumbPreview("ManualRefresh-Cleared.png");
-                    });
+                    ClearedView |= this.FileGrid.ItemsSource is null || this.FileTiles.ItemsSource is null
+                        || this.ActiveFileItems.Items.Count == 0;
                 }
-                this.FileGrid.SelectionChanged += Changed;
+                CompositionTarget.Rendering += ObserveFrame;
                 try
                 {
                     Check(await this.HandleShortcutAsync(Key.F5, ModifierKeys.None, InText: false, InFileList: true), Mode + ": F5 dispatches manual refresh");
                     await this.SearchTask;
                     await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
                     this.UpdateLayout();
-                    Check(PaintedClearedView && !ReferenceEquals(Previous, this.View)
-                        && !ReferenceEquals(PreviousEntry, this.Entries.Single(Entry => SamePath(Entry.FullPath, Target))),
-                        Mode + ": F5 paints a cleared frame and rebuilds the view and file objects");
+                    Check(!ClearedView && ReferenceEquals(Previous, this.View)
+                        && ReferenceEquals(PreviousEntry, this.Entries.Single(Entry => SamePath(Entry.FullPath, Target))),
+                        Mode + ": F5 retains the bound view and file objects through every sampled frame");
                     Check(this.Entries.Any(Entry => SamePath(Entry.FullPath, Added)) && !this.Entries.Any(Entry => SamePath(Entry.FullPath, Removed))
                         && this.Entries.Single(Entry => SamePath(Entry.FullPath, Target)).Size == new FileInfo(Target).Length,
                         Mode + ": F5 rereads additions deletions and metadata with the filesystem watcher disabled");
@@ -95,7 +91,7 @@ public partial class ExplorerTab
                         this.CaptureAddressBreadcrumbPreview("ManualRefresh-Reloaded.png");
                     }
                 }
-                finally { this.FileGrid.SelectionChanged -= Changed; }
+                finally { CompositionTarget.Rendering -= ObserveFrame; }
             }
             this.SearchBox.Text = "File 030";
             await this.SearchTask;
@@ -104,15 +100,15 @@ public partial class ExplorerTab
             File.WriteAllText(AddedMatch, "Filtered refresh fixture");
             await this.HandleShortcutAsync(Key.F5, ModifierKeys.None, InText: true, InFileList: false);
             await this.SearchTask;
-            Check(this.SearchBox.Text == "File 030" && !ReferenceEquals(FilteredView, this.View)
+            Check(this.SearchBox.Text == "File 030" && ReferenceEquals(FilteredView, this.View)
                 && this.View!.Cast<FileEntry>().Any(Entry => SamePath(Entry.FullPath, AddedMatch))
                 && this.SelectedEntries().Any(Entry => SamePath(Entry.FullPath, Target)),
-                "F5 from a search field rebuilds filtered results and preserves the query and selection");
+                "F5 refreshes the bound filtered results and preserves the query and selection");
             this.SearchBox.Clear();
             await this.SearchTask;
             var MenuView = this.View;
-            Check(await this.ExecuteBackgroundCommandAsync("CDir.Refresh") && !ReferenceEquals(MenuView, this.View),
-                "The folder background Refresh command uses the same full reload as F5");
+            Check(await this.ExecuteBackgroundCommandAsync("CDir.Refresh") && ReferenceEquals(MenuView, this.View),
+                "The folder background Refresh command updates the view in place just like F5");
         }
         finally
         {

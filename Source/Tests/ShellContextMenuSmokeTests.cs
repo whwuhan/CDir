@@ -38,19 +38,27 @@ public partial class ExplorerTab
         static IEnumerable<ShellContextMenu.MenuEntry> Flatten(IEnumerable<ShellContextMenu.MenuEntry> Entries) =>
             Entries.SelectMany(Entry => new[] { Entry }.Concat(Flatten(Entry.Children)));
         bool DismissMenu(Func<uint> Show, bool RequireOpenAtTick = false) =>
-            DismissMenuAsync(() => Task.FromResult(Show()), RequireOpenAtTick).GetAwaiter().GetResult();
+            DismissMenuAsync(() => Task.FromResult(Show()), RequireOpenAtTick: RequireOpenAtTick).GetAwaiter().GetResult();
 
-        async Task<bool> DismissMenuAsync(Func<Task<uint>> Show, bool RequireOpenAtTick)
+        async Task<bool> DismissMenuAsync(Func<Task<uint>> Show, Func<bool>? OpeningReturned = null, bool RequireOpenAtTick = false)
         {
             var WasNativeMenuVisible = false;
             var StillOpenAtTick = false;
+            var EnteredAfterOpeningReturned = false;
+            var ExitedNativeMenu = false;
             var Ticks = 0;
             IntPtr ObserveMenuLoop(IntPtr Window, int Message, IntPtr WParam, IntPtr LParam, ref bool Handled)
             {
                 // WM_ENTERMENULOOP with a nonzero wParam identifies TrackPopupMenu.
                 // Observe entry synchronously: an unrelated desktop click can dismiss
                 // the inactive owned popup before the first polling timer fires.
-                if (Message == 0x211 && WParam != IntPtr.Zero) WasNativeMenuVisible = true;
+                if (Message == 0x211 && WParam != IntPtr.Zero)
+                {
+                    WasNativeMenuVisible = true;
+                    EnteredAfterOpeningReturned |= OpeningReturned?.Invoke() == true;
+                }
+                if (Message == 0x212 && WParam != IntPtr.Zero && EnteredAfterOpeningReturned)
+                    ExitedNativeMenu = true;
                 return IntPtr.Zero;
             }
             NativeMenuTimerCallback Cancel = (_, _, _, _) =>
@@ -69,7 +77,9 @@ public partial class ExplorerTab
             Source.AddHook(ObserveMenuLoop);
             try { Check(await Show() == 0, "Dismissing an owned native popup returns no command"); }
             finally { Source.RemoveHook(ObserveMenuLoop); KillShellSmokeTimer(Source.Handle, Timer); GC.KeepAlive(Cancel); }
-            return RequireOpenAtTick ? StillOpenAtTick : WasNativeMenuVisible;
+            if (OpeningReturned is null) return RequireOpenAtTick ? StillOpenAtTick : WasNativeMenuVisible;
+            AppMain.RecordSmokeProgress($"Shell menu loop: opened after event return={EnteredAfterOpeningReturned}, exited={ExitedNativeMenu}");
+            return EnteredAfterOpeningReturned && ExitedNativeMenu;
         }
         try
         {
@@ -264,7 +274,7 @@ public partial class ExplorerTab
                 var PopupDeadline = Environment.TickCount64 + 15000;
                 while (this.ShellMenuOpen && Environment.TickCount64 < PopupDeadline) await Task.Delay(20);
                 return 0u;
-            }, RequireOpenAtTick: true);
+            }, () => DeferredUntilAfterInput && this.ShellMenuOpen);
             Check(NativeMenuShown && DeferredUntilAfterInput && !this.ShellMenuOpen && !this.FileGrid.ContextMenu.IsOpen,
                 "The file-list context-menu event returns before the native popup opens and waits for dismissal"
                 + $" (native={NativeMenuShown}, handled={Opening.Handled}, fallback={this.FileGrid.ContextMenu.IsOpen}, loading={this.Loading}, busy={this.OperationBusy}, menuOpen={this.ShellMenuOpen}, status={this.StatusText.Text})");

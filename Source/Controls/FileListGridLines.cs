@@ -146,6 +146,47 @@ public sealed class FileListGridLines : FrameworkElement
     {
         base.OnRender(Context);
         if (this.Viewport.IsEmpty || this.RowHeight <= 0) return;
+        Context.PushClip(new RectangleGeometry(this.Viewport));
+        if (this.GroupedRows is not { } Rows)
+        {
+            this.DrawFlatGrid(Context, this.Viewport, this.Columns, this.RowOrigin, this.RowHeight);
+            Context.Pop();
+            return;
+        }
+        var (Horizontal, Vertical, Dpi) = this.GridPens();
+        var BandTop = double.NaN;
+        var BandBottom = double.NaN;
+        foreach (var Row in Rows)
+        {
+            if (double.IsNaN(BandTop) || Math.Abs(Row.Top - BandBottom) > .01)
+            {
+                if (!double.IsNaN(BandTop)) DrawColumns(Context, this.Columns, BandTop, BandBottom, Vertical, Dpi.DpiScaleX);
+                BandTop = Row.Top;
+                DrawRow(Context, this.Viewport, Row.Top, Horizontal, Dpi.DpiScaleY);
+            }
+            BandBottom = Row.Bottom;
+            DrawRow(Context, this.Viewport, Row.Bottom, Horizontal, Dpi.DpiScaleY);
+        }
+        if (!double.IsNaN(BandTop)) DrawColumns(Context, this.Columns, BandTop, BandBottom, Vertical, Dpi.DpiScaleX);
+        if (double.IsFinite(this.GroupedTail))
+        {
+            DrawColumns(Context, this.Columns, this.GroupedTail, this.Viewport.Bottom, Vertical, Dpi.DpiScaleX);
+            for (var Y = this.GroupedTail + this.RowHeight; Y <= this.Viewport.Bottom; Y += this.RowHeight)
+                DrawRow(Context, this.Viewport, Y, Horizontal, Dpi.DpiScaleY);
+        }
+        Context.Pop();
+    }
+
+    internal void DrawFlatGrid(DrawingContext Context, Rect Viewport, IEnumerable<double> Columns, double RowOrigin, double RowHeight)
+    {
+        var (Horizontal, Vertical, Dpi) = this.GridPens();
+        DrawColumns(Context, Columns, Viewport.Top, Viewport.Bottom, Vertical, Dpi.DpiScaleX);
+        for (var Y = RowOrigin; Y <= Viewport.Bottom; Y += RowHeight)
+            DrawRow(Context, Viewport, Y, Horizontal, Dpi.DpiScaleY);
+    }
+
+    private (Pen Horizontal, Pen Vertical, DpiScale Dpi) GridPens()
+    {
         var Dpi = VisualTreeHelper.GetDpi(this);
         var Brush = (Brush)this.FindResource("Line");
         if (!ReferenceEquals(this.CachedPenBrush, Brush) || this.CachedDpiX != Dpi.DpiScaleX || this.CachedDpiY != Dpi.DpiScaleY
@@ -159,50 +200,22 @@ public sealed class FileListGridLines : FrameworkElement
             this.CachedVerticalPen = new Pen(Brush, 1 / Dpi.DpiScaleX);
             this.CachedVerticalPen.Freeze();
         }
-        var Horizontal = this.CachedHorizontalPen;
-        var Vertical = this.CachedVerticalPen;
-        Context.PushClip(new RectangleGeometry(this.Viewport));
-        void DrawColumns(double Top, double Bottom)
+        return (this.CachedHorizontalPen, this.CachedVerticalPen, Dpi);
+    }
+
+    private static void DrawColumns(DrawingContext Context, IEnumerable<double> Columns, double Top, double Bottom, Pen Pen, double Dpi)
+    {
+        foreach (var X in Columns)
         {
-            foreach (var X in this.Columns)
-            {
-                var Aligned = (Math.Round(X * Dpi.DpiScaleX) - 0.5) / Dpi.DpiScaleX;
-                Context.DrawLine(Vertical, new Point(Aligned, Top), new Point(Aligned, Bottom));
-            }
+            var Aligned = (Math.Round(X * Dpi) - 0.5) / Dpi;
+            Context.DrawLine(Pen, new Point(Aligned, Top), new Point(Aligned, Bottom));
         }
-        void DrawRow(double Y)
-        {
-            if (Y <= this.Viewport.Top) return;
-            var Aligned = (Math.Round(Y * Dpi.DpiScaleY) - 0.5) / Dpi.DpiScaleY;
-            Context.DrawLine(Horizontal, new Point(this.Viewport.Left, Aligned), new Point(this.Viewport.Right, Aligned));
-        }
-        if (this.GroupedRows is { } Rows)
-        {
-            var BandTop = double.NaN;
-            var BandBottom = double.NaN;
-            foreach (var Row in Rows)
-            {
-                if (double.IsNaN(BandTop) || Math.Abs(Row.Top - BandBottom) > .01)
-                {
-                    if (!double.IsNaN(BandTop)) DrawColumns(BandTop, BandBottom);
-                    BandTop = Row.Top;
-                    DrawRow(Row.Top);
-                }
-                BandBottom = Row.Bottom;
-                DrawRow(Row.Bottom);
-            }
-            if (!double.IsNaN(BandTop)) DrawColumns(BandTop, BandBottom);
-            if (double.IsFinite(this.GroupedTail))
-            {
-                DrawColumns(this.GroupedTail, this.Viewport.Bottom);
-                for (var Y = this.GroupedTail + this.RowHeight; Y <= this.Viewport.Bottom; Y += this.RowHeight) DrawRow(Y);
-            }
-        }
-        else
-        {
-            DrawColumns(this.Viewport.Top, this.Viewport.Bottom);
-            for (var Y = this.RowOrigin; Y <= this.Viewport.Bottom; Y += this.RowHeight) DrawRow(Y);
-        }
-        Context.Pop();
+    }
+
+    private static void DrawRow(DrawingContext Context, Rect Viewport, double Y, Pen Pen, double Dpi)
+    {
+        if (Y <= Viewport.Top) return;
+        var Aligned = (Math.Round(Y * Dpi) - 0.5) / Dpi;
+        Context.DrawLine(Pen, new Point(Viewport.Left, Aligned), new Point(Viewport.Right, Aligned));
     }
 }

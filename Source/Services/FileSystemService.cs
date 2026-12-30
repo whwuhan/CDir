@@ -113,10 +113,9 @@ public sealed class FileSystemService
     internal IReadOnlyList<FileEntry>? TryReadTabPreload(string Path, bool ShowHidden, int Limit, CancellationToken Cancellation)
         => ReadEntries(Path, ShowHidden, SortByName: false, Cancellation, Limit);
 
-    private IReadOnlyList<FileEntry>? ReadEntries(string Path, bool ShowHidden, bool SortByName, CancellationToken Cancellation, int? Limit)
+    internal IEnumerable<FileEntry> EnumerateEntries(string Path, bool ShowHidden, CancellationToken Cancellation)
     {
         Cancellation.ThrowIfCancellationRequested();
-        var Result = new List<FileEntry>();
         var Enumerator = new FileSystemEnumerable<FileEntry>(
             Path,
             (ref FileSystemEntry Entry) => ReadEntry(ref Entry),
@@ -128,7 +127,13 @@ public sealed class FileSystemService
                 return ShowHidden || !IsHidden(Entry.Attributes);
             }
         };
-        foreach (var Item in Enumerator)
+        foreach (var Item in Enumerator) yield return Item;
+    }
+
+    private IReadOnlyList<FileEntry>? ReadEntries(string Path, bool ShowHidden, bool SortByName, CancellationToken Cancellation, int? Limit)
+    {
+        var Result = new List<FileEntry>();
+        foreach (var Item in this.EnumerateEntries(Path, ShowHidden, Cancellation))
         {
             if (Limit == Result.Count) return null;
             Result.Add(Item);

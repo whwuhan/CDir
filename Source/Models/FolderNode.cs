@@ -9,11 +9,11 @@ namespace CDir.Models;
 
 public sealed class FolderNode : INotifyPropertyChanged
 {
-    private sealed class LayoutChildren : ObservableCollection<FolderNode>
+    private sealed class LayoutChildren(FolderNode Owner) : ObservableCollection<FolderNode>
     {
         protected override void OnCollectionChanged(NotifyCollectionChangedEventArgs E)
         {
-            Interlocked.Increment(ref FolderNode.TreeLayoutRevision);
+            if (Owner.IsExpanded) Interlocked.Increment(ref FolderNode.TreeLayoutRevision);
             base.OnCollectionChanged(E);
         }
     }
@@ -69,7 +69,7 @@ public sealed class FolderNode : INotifyPropertyChanged
     public bool IsLoaded { get; set; }
     public int LoadVersion { get; set; }
     public Task? LoadTask { get; set; }
-    public ObservableCollection<FolderNode> Children { get; } = new LayoutChildren();
+    public ObservableCollection<FolderNode> Children { get; }
     public bool IsExpanded
     {
         get => this.Expanded;
@@ -93,6 +93,7 @@ public sealed class FolderNode : INotifyPropertyChanged
     }
     public FolderNode(string Name, string FullPath, bool IsDrive = false, string? NameKey = null, bool HasChildren = true)
     {
+        this.Children = new LayoutChildren(this);
         this.OriginalName = Name;
         this.NameKey = NameKey;
         this.FullPath = FullPath;

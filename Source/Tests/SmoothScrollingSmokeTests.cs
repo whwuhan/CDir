@@ -4,7 +4,9 @@ using System.IO;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Threading;
 using CDir.Controls;
 using CDir.Models;
@@ -63,6 +65,35 @@ public partial class ExplorerTab
                 Name = $"Scroll {Index:00000}.txt", FullPath = Path.Combine(Folder, $"Scroll {Index:00000}.txt"),
                 TypeName = Index < 5000 ? "Text" : "Other"
             }).ToArray());
+            Page.ChangeFileView(FileViewMode.Details, FocusPanel: false, SaveImmediately: false);
+            await Settle();
+            var GridViewer = FindVisualChild<ScrollViewer>(Page.FileGrid)!;
+            var RowsPanel = FindVisualChild<FileListRowsPresenter>(Page.FileGrid)!;
+            var GridViewport = FindVisualChild<ScrollContentPresenter>(GridViewer)!;
+            var VerticalBar = (ScrollBar)GridViewer.Template.FindName("PART_VerticalScrollBar", GridViewer);
+            async Task VerifyThumbOffset(double Offset)
+            {
+                ScrollBar.ScrollToVerticalOffsetCommand.Execute(Offset, VerticalBar);
+                await Settle();
+                var First = (int)Math.Floor(Offset);
+                var Last = Math.Min(Page.FileGrid.Items.Count - 1, (int)Math.Ceiling(Offset + GridViewer.ViewportHeight) - 1);
+                var FirstRow = Page.FileGrid.ItemContainerGenerator.ContainerFromIndex(First) as DataGridRow;
+                var LastRow = Page.FileGrid.ItemContainerGenerator.ContainerFromIndex(Last) as DataGridRow;
+                if (FirstRow is null || LastRow is null || Math.Abs(GridViewer.VerticalOffset - Offset) > .01
+                    || Math.Abs(FirstRow.TranslatePoint(new Point(), GridViewport).Y + (Offset - First) * FirstRow.ActualHeight) > 1.5
+                    || LastRow.TranslatePoint(new Point(), GridViewport).Y >= GridViewport.ActualHeight + 1.5)
+                    throw new InvalidOperationException($"File thumb drag did not give a complete viewport at row {Offset}: offset {GridViewer.VerticalOffset}.");
+            }
+            foreach (var Jump in new[] { 3200.25, 7800.5, 900.25, 9999, 4200.5 })
+                await VerifyThumbOffset(Jump);
+            Check(VisualTreeHelper.GetChildrenCount(RowsPanel) < 300,
+                "Distant thumb jumps present complete Details viewports while 10,000 rows stay virtualized");
+            await Task.Delay(200); await Settle();
+            var NativeAnchor = RowsPanel.VerticalOffset;
+            await VerifyThumbOffset(4202.25);
+            Check(RowsPanel.VerticalOffset == NativeAnchor, "Details thumb motion inside the prepared window reuses the native layout anchor");
+            await VerifyThumbOffset(4198.5);
+            Check(RowsPanel.VerticalOffset == NativeAnchor, "Details thumb reversals inside the prepared window reuse the native layout anchor");
             foreach (var Mode in new[] { FileViewMode.Details, FileViewMode.LargeIcons, FileViewMode.List })
             {
                 Page.ChangeFileView(Mode, FocusPanel: false, SaveImmediately: false); await Settle();
@@ -117,6 +148,15 @@ public partial class ExplorerTab
                     await Task.Delay(150); await Settle();
                     Check(!SmoothWheelScroll.IsActive(Viewer) && Math.Abs(Offset() - AfterKey) < .05,
                         Mode + " cancels motion when the file control itself receives keyboard input");
+                    if (Horizontal) Viewer.ScrollToLeftEnd(); else Viewer.ScrollToTop();
+                    await Settle();
+                    for (var Detent = 0; Detent < 6; Detent++) Wheel(Page, -120);
+                    await Finish(Viewer);
+                    var Down = Offset();
+                    for (var Detent = 0; Detent < 3; Detent++) Wheel(Page, 120);
+                    await Finish(Viewer);
+                    Check(Math.Abs(Down - 6 * Distance) < .05 && Math.Abs(Offset() - 3 * Distance) < .05,
+                        Mode + " accumulates coalesced wheel bursts in both directions without losing detents");
                     Check(ReferenceEquals(Page.View, View) && Changes == 0 && Page.SelectedEntries().SequenceEqual(Selected),
                         Mode + " retains selection and the sorted collection throughout scrolling");
                     Check(Page.Settings.FileView == Mode, Mode + " ordinary wheel input never triggers icon zoom");

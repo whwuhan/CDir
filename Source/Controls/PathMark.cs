@@ -59,8 +59,9 @@ public sealed class PathMark : FrameworkElement
         var Version = ++Revision;
         if (!IsLoaded || Path is not { Length: > 0 } Name) return;
         var Inherit = IncludeAncestors;
-        var Result = await Task.Run(() => PathMarks.Get(Name, Inherit));
+        var Result = PathMarks.IsLoadedAndEmpty ? -1 : await Task.Run(() => PathMarks.Get(Name, Inherit));
         if (Version != Revision || !IsLoaded) return;
+        if (MarkColor == Result) return;
         MarkColor = Result;
         UpdateViewportTracking();
         InvalidateVisual();

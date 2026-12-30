@@ -193,12 +193,14 @@
     </Style>
     <Style x:Key="DirectoryTreeExpander" TargetType="ToggleButton">
       <Setter Property="Focusable" Value="False" />
+      <Setter Property="Background" Value="{StaticResource SurfaceMiddle}" />
+      <Setter Property="Foreground" Value="{StaticResource Muted}" />
       <Setter Property="Width" Value="19" /><Setter Property="Height" Value="20" />
       <Setter Property="Template"><Setter.Value>
         <ControlTemplate TargetType="ToggleButton">
           <Grid Background="Transparent">
-            <Border Background="{StaticResource SurfaceMiddle}" Width="10" Height="12" HorizontalAlignment="Center" VerticalAlignment="Center">
-              <Path x:Name="Arrow" Data="M 0,0 L 4,4 L 0,8" Stroke="{StaticResource Muted}" StrokeThickness="1"
+            <Border Background="{TemplateBinding Background}" Width="10" Height="12" HorizontalAlignment="Center" VerticalAlignment="Center">
+              <Path x:Name="Arrow" Data="M 0,0 L 4,4 L 0,8" Stroke="{TemplateBinding Foreground}" StrokeThickness="1"
                     HorizontalAlignment="Center" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5" />
             </Border>
           </Grid>
@@ -208,6 +210,14 @@
           </ControlTemplate.Triggers>
         </ControlTemplate>
       </Setter.Value></Setter>
+    </Style>
+    <SolidColorBrush x:Key="StickyFolderBackground" Color="#DDECFB" />
+    <Style x:Key="StickyFolderExpander" TargetType="ToggleButton" BasedOn="{StaticResource DirectoryTreeExpander}">
+      <Setter Property="Background" Value="{StaticResource StickyFolderBackground}" />
+      <Setter Property="Foreground" Value="#365A7D" />
+      <Style.Triggers>
+        <DataTrigger Binding="{Binding Children.Count}" Value="0"><Setter Property="Visibility" Value="Hidden" /></DataTrigger>
+      </Style.Triggers>
     </Style>
     <DataTemplate x:Key="CategoryMenuHeader"><TextBlock Text="{Binding}" /></DataTemplate>
     <ContextMenu x:Key="BuiltInCategoryContextMenu" Opened="CategoryContextOpened">
@@ -751,46 +761,43 @@
             <StackPanel x:Name="StickySidebar" VerticalAlignment="Top" Margin="12,16,10,0" Visibility="Collapsed" ClipToBounds="True"
                         Background="{StaticResource SurfaceMiddle}" PreviewMouseWheel="StickySidebarMouseWheel">
               <Expander x:Name="StickySidebarSection" Style="{StaticResource SidebarSection}" />
-              <StackPanel x:Name="StickyFolderRows" ClipToBounds="True">
-              <Grid x:Name="StickyRootRow" Loaded="StickyRowLoaded" Visibility="{Binding Visibility, ElementName=StickySidebarRoot}">
-              <controls:TreeBranchLines IsPinned="True" PinnedDepth="0" IsHitTestVisible="False"
-                  Visibility="{Binding Visibility, ElementName=StickySidebarRoot}"
-                  IsExpanded="{Binding DataContext.IsExpanded, ElementName=StickySidebarRoot}"
-                  ChildCount="{Binding DataContext.Children.Count, ElementName=StickySidebarRoot}" />
-              <Button x:Name="StickySidebarRoot" Style="{StaticResource SidebarFolderHeader}" Visibility="Collapsed"
-                      HorizontalContentAlignment="Stretch" FontSize="{DynamicResource UIFontSidebar}" Padding="3,2" Margin="0" Click="StickySidebarRootClick"
-                      ContextMenu="{StaticResource FolderTreeContextMenu}" ToolTip="{Binding FullPath}">
-                <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource BookmarkFolderContent}" />
-              </Button>
-              <ToggleButton DataContext="{Binding DataContext, ElementName=StickySidebarRoot}" IsChecked="{Binding IsExpanded, Mode=TwoWay}"
-                            HorizontalAlignment="Left" VerticalAlignment="Center" ClickMode="Press" Click="StickyFolderToggleClick">
-                <ToggleButton.Style><Style TargetType="ToggleButton" BasedOn="{StaticResource DirectoryTreeExpander}"><Style.Triggers>
-                  <DataTrigger Binding="{Binding Children.Count}" Value="0"><Setter Property="Visibility" Value="Hidden" /></DataTrigger>
-                </Style.Triggers></Style></ToggleButton.Style>
-              </ToggleButton>
+              <Grid>
+                <StackPanel x:Name="StickyFolderRows" ClipToBounds="True" Background="{StaticResource StickyFolderBackground}">
+                <Grid x:Name="StickyRootRow" Loaded="StickyRowLoaded" Visibility="{Binding Visibility, ElementName=StickySidebarRoot}">
+                <controls:TreeBranchLines IsPinned="True" PinnedDepth="0" IsHitTestVisible="False"
+                    Visibility="{Binding Visibility, ElementName=StickySidebarRoot}"
+                    IsExpanded="{Binding DataContext.IsExpanded, ElementName=StickySidebarRoot}"
+                    ChildCount="{Binding DataContext.Children.Count, ElementName=StickySidebarRoot}" />
+                <Button x:Name="StickySidebarRoot" Style="{StaticResource SidebarFolderHeader}" Visibility="Collapsed"
+                        HorizontalContentAlignment="Stretch" FontSize="{DynamicResource UIFontSidebar}" Padding="3,2" Margin="0" Click="StickySidebarRootClick"
+                        ContextMenu="{StaticResource FolderTreeContextMenu}" ToolTip="{Binding FullPath}">
+                  <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource BookmarkFolderContent}" />
+                </Button>
+                <ToggleButton Style="{StaticResource StickyFolderExpander}" DataContext="{Binding DataContext, ElementName=StickySidebarRoot}"
+                              IsChecked="{Binding IsExpanded, Mode=TwoWay}" HorizontalAlignment="Left" VerticalAlignment="Center"
+                              ClickMode="Press" Click="StickyFolderToggleClick" />
+                </Grid>
+                <ScrollViewer x:Name="StickyAncestorScroll" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <ItemsControl x:Name="StickySidebarAncestors" AlternationCount="2147483647">
+                    <ItemsControl.ItemTemplate><DataTemplate>
+                      <Grid Loaded="StickyRowLoaded">
+                      <controls:TreeBranchLines IsPinned="True" IsHitTestVisible="False" IsExpanded="{Binding IsExpanded}" ChildCount="{Binding Children.Count}"
+                          PinnedDepth="{Binding (ItemsControl.AlternationIndex), RelativeSource={RelativeSource AncestorType=ContentPresenter}, Converter={StaticResource TreeIndent}, ConverterParameter=Depth}" />
+                      <Button Style="{StaticResource SidebarFolderHeader}" HorizontalContentAlignment="Stretch" FontSize="{DynamicResource UIFontSidebar}" Padding="3,2"
+                              Margin="{Binding (ItemsControl.AlternationIndex), RelativeSource={RelativeSource AncestorType=ContentPresenter}, Converter={StaticResource TreeIndent}}"
+                              Click="StickySidebarRootClick" ContextMenu="{StaticResource FolderTreeContextMenu}" ToolTip="{Binding FullPath}">
+                        <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource BookmarkFolderContent}" />
+                      </Button>
+                      <ToggleButton Style="{StaticResource StickyFolderExpander}" IsChecked="{Binding IsExpanded, Mode=TwoWay}"
+                                    HorizontalAlignment="Left" VerticalAlignment="Center" ClickMode="Press" Click="StickyFolderToggleClick" />
+                      </Grid>
+                    </DataTemplate></ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </ScrollViewer>
+                </StackPanel>
+                <Border BorderBrush="#6598C5" BorderThickness="1,1,1,2" IsHitTestVisible="False"
+                        Visibility="{Binding Visibility, ElementName=StickyRootRow}" />
               </Grid>
-              <ScrollViewer x:Name="StickyAncestorScroll" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <ItemsControl x:Name="StickySidebarAncestors" AlternationCount="2147483647">
-                  <ItemsControl.ItemTemplate><DataTemplate>
-                    <Grid Loaded="StickyRowLoaded">
-                    <controls:TreeBranchLines IsPinned="True" IsHitTestVisible="False" IsExpanded="{Binding IsExpanded}" ChildCount="{Binding Children.Count}"
-                        PinnedDepth="{Binding (ItemsControl.AlternationIndex), RelativeSource={RelativeSource AncestorType=ContentPresenter}, Converter={StaticResource TreeIndent}, ConverterParameter=Depth}" />
-                    <Button Style="{StaticResource SidebarFolderHeader}" HorizontalContentAlignment="Stretch" FontSize="{DynamicResource UIFontSidebar}" Padding="3,2"
-                            Margin="{Binding (ItemsControl.AlternationIndex), RelativeSource={RelativeSource AncestorType=ContentPresenter}, Converter={StaticResource TreeIndent}}"
-                            Click="StickySidebarRootClick" ContextMenu="{StaticResource FolderTreeContextMenu}" ToolTip="{Binding FullPath}">
-                      <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource BookmarkFolderContent}" />
-                    </Button>
-                    <ToggleButton IsChecked="{Binding IsExpanded, Mode=TwoWay}" HorizontalAlignment="Left" VerticalAlignment="Center"
-                                  ClickMode="Press" Click="StickyFolderToggleClick">
-                      <ToggleButton.Style><Style TargetType="ToggleButton" BasedOn="{StaticResource DirectoryTreeExpander}"><Style.Triggers>
-                        <DataTrigger Binding="{Binding Children.Count}" Value="0"><Setter Property="Visibility" Value="Hidden" /></DataTrigger>
-                      </Style.Triggers></Style></ToggleButton.Style>
-                    </ToggleButton>
-                    </Grid>
-                  </DataTemplate></ItemsControl.ItemTemplate>
-                </ItemsControl>
-              </ScrollViewer>
-              </StackPanel>
             </StackPanel>
             <ScrollBar x:Name="CategoryOverlayScrollBar" Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Bottom" Visibility="Collapsed"
                        Minimum="0" SmallChange="16" ValueChanged="CategoryOverlayScrollValueChanged" AutomationProperties.Name="{DynamicResource TextDirectoryTree}" />
@@ -834,8 +841,9 @@
         </Grid.RowDefinitions>
         <Grid x:Name="MainPanelContent" Background="Transparent" AllowDrop="True" PreviewMouseWheel="MainPanelViewMouseWheel" MouseLeave="MainPanelViewMouseLeave" PreviewDragEnter="FileTransferDragOver" PreviewDragOver="FileTransferDragOver" PreviewDragLeave="FileTransferDragLeave" PreviewDrop="FileTransferDrop">
           <Grid>
-            <DataGrid x:Name="FileGrid" UseLayoutRounding="True" SnapsToDevicePixels="True" ContextMenuOpening="FileContextOpening" FontSize="{DynamicResource UIFontFileList}" RowHeight="{DynamicResource UIFileRowHeight}" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" CanUserDeleteRows="False" CanUserReorderColumns="True" ColumnReordered="FileGridColumnReordered" CanUserResizeRows="False" SelectionMode="Extended" SelectionUnit="FullRow" HeadersVisibility="Column" GridLinesVisibility="None" RowHeaderWidth="0" Background="{StaticResource SurfaceInner}" BorderThickness="1" HorizontalGridLinesBrush="{StaticResource Line}" EnableRowVirtualization="True" EnableColumnVirtualization="True" ScrollViewer.CanContentScroll="True" ScrollViewer.HorizontalScrollBarVisibility="Auto" MouseDoubleClick="FileGridMouseDoubleClick" SelectionChanged="FileGridSelectionChanged" Sorting="FileGridSorting" PreviewMouseRightButtonDown="FileGridRightClick" PreviewMouseLeftButtonDown="FileGridDragMouseDown" PreviewMouseMove="FileGridDragMouseMove" PreviewMouseLeftButtonUp="FileGridDragMouseUp"
+            <controls:FileListGrid x:Name="FileGrid" ItemContainerStyle="{StaticResource {x:Type DataGridRow}}" UseLayoutRounding="True" SnapsToDevicePixels="True" ContextMenuOpening="FileContextOpening" FontSize="{DynamicResource UIFontFileList}" RowHeight="{DynamicResource UIFileRowHeight}" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" CanUserDeleteRows="False" CanUserReorderColumns="True" ColumnReordered="FileGridColumnReordered" CanUserResizeRows="False" SelectionMode="Extended" SelectionUnit="FullRow" HeadersVisibility="Column" GridLinesVisibility="None" RowHeaderWidth="0" Background="{StaticResource SurfaceInner}" BorderThickness="1" HorizontalGridLinesBrush="{StaticResource Line}" EnableRowVirtualization="True" EnableColumnVirtualization="True" ScrollViewer.CanContentScroll="True" ScrollViewer.HorizontalScrollBarVisibility="Auto" MouseDoubleClick="FileGridMouseDoubleClick" SelectionChanged="FileGridSelectionChanged" Sorting="FileGridSorting" PreviewMouseRightButtonDown="FileGridRightClick" PreviewMouseLeftButtonDown="FileGridDragMouseDown" PreviewMouseMove="FileGridDragMouseMove" PreviewMouseLeftButtonUp="FileGridDragMouseUp"
                       VirtualizingPanel.IsVirtualizingWhenGrouping="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                      VirtualizingPanel.CacheLength="1,1" VirtualizingPanel.CacheLengthUnit="Page"
                       IsKeyboardFocusWithinChanged="FileGridKeyboardFocusWithinChanged" PreviewKeyDown="FileGridPreviewKeyDown" LostMouseCapture="FileGridLostMouseCapture">
               <DataGrid.ItemsPanel><ItemsPanelTemplate><controls:FileListRowsPresenter /></ItemsPanelTemplate></DataGrid.ItemsPanel>
               <DataGrid.GroupStyle><GroupStyle>
@@ -876,7 +884,6 @@
                         <TextBlock.Text>
                           <MultiBinding Converter="{StaticResource FileRowNumber}" Mode="OneWay">
                             <Binding RelativeSource="{RelativeSource AncestorType=DataGridRow}" />
-                            <Binding Path="Item" RelativeSource="{RelativeSource AncestorType=DataGridRow}" />
                             <Binding Path="RowNumberRevision" RelativeSource="{RelativeSource AncestorType=local:ExplorerTab}" />
                           </MultiBinding>
                         </TextBlock.Text>
@@ -888,7 +895,7 @@
                   <DataGridTextColumn.ElementStyle><Style TargetType="TextBlock" BasedOn="{StaticResource FileMetadataText}"><Setter Property="TextTrimming" Value="CharacterEllipsis" /><Setter Property="ToolTip" Value="{Binding FullPath}" /><Setter Property="VerticalAlignment" Value="Center" /></Style></DataGridTextColumn.ElementStyle>
                 </DataGridTextColumn>
               </DataGrid.Columns>
-            </DataGrid>
+            </controls:FileListGrid>
 
             <ListBox x:Name="FileTiles" Visibility="Collapsed" SelectionMode="Extended" FontSize="{DynamicResource UIFontFileList}"
                 Style="{StaticResource FileViewFocusStyle}" Background="{StaticResource SurfaceInner}" BorderThickness="1"

@@ -160,6 +160,7 @@ public static class ShellIconService
         lock (Sync) return GetCachedStock(StockIconId.FixedDrive, Pixels);
     }
 
+
     /// <summary>Refreshes path-specific icons without interrupting an in-progress native Shell call.</summary>
     public static void InvalidateCache()
     {

@@ -4,6 +4,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Threading;
+using System.Diagnostics;
 using CDir.Models;
 
 namespace CDir.Controls;
@@ -207,6 +208,7 @@ public sealed class SidebarVirtualizedTree : TreeView
 
 public sealed class SidebarTreeItemsPanel : VirtualizingPanel
 {
+    internal Action<string, long>? LayoutSample;
     public static readonly DependencyProperty RowHeightProperty = DependencyProperty.RegisterAttached("RowHeight",
         typeof(double), typeof(SidebarTreeItemsPanel), new PropertyMetadata(double.NaN));
     public static double GetRowHeight(DependencyObject Owner) => (double)Owner.GetValue(RowHeightProperty);
@@ -295,6 +297,8 @@ public sealed class SidebarTreeItemsPanel : VirtualizingPanel
         else if (Owner.GetValue(SliceProperty) is Slice ChildSlice) Visible = ChildSlice;
         else return default;
 
+        var Sample = this.LayoutSample;
+        var Start = Sample is null ? 0 : Stopwatch.GetTimestamp();
         ++MeasureDepth;
         try
         {
@@ -386,7 +390,7 @@ public sealed class SidebarTreeItemsPanel : VirtualizingPanel
             }
             return new Size(this.MeasuredWidth, this.Starts[^1] * this.RowHeight);
         }
-        finally { --MeasureDepth; }
+        finally { --MeasureDepth; Sample?.Invoke("tree measure", Start); }
     }
 
     private int Boundary(double Offset, bool End)
@@ -406,6 +410,8 @@ public sealed class SidebarTreeItemsPanel : VirtualizingPanel
 
     protected override Size ArrangeOverride(Size Available)
     {
+        var Sample = this.LayoutSample;
+        var Start = Sample is null ? 0 : Stopwatch.GetTimestamp();
         for (var Index = 0; Index < this.InternalChildren.Count; Index++)
         {
             var Item = this.ItemContainerGenerator.IndexFromGeneratorPosition(new GeneratorPosition(Index, 0));
@@ -413,6 +419,7 @@ public sealed class SidebarTreeItemsPanel : VirtualizingPanel
             this.InternalChildren[Index].Arrange(new Rect(0, this.Starts[Item] * this.RowHeight, Available.Width,
                 (this.Starts[Item + 1] - this.Starts[Item]) * this.RowHeight));
         }
+        Sample?.Invoke("tree arrange", Start);
         return Available;
     }
 

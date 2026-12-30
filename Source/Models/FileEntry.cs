@@ -110,6 +110,7 @@ public sealed class FileEntry : INotifyPropertyChanged
         PropertyChanged?.Invoke(this, new(nameof(Size)));
         PropertyChanged?.Invoke(this, new(nameof(DisplaySize)));
     }
+    internal void RecheckFolderSize() => this.FolderSizeComplete = false;
     private DateTime CurrentModified;
     public DateTime Modified { get => this.CurrentModified; init => this.CurrentModified = value; }
     private bool CurrentIsHidden;

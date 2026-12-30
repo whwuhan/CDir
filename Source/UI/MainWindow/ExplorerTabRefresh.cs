@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Threading;
 using CDir.Localization;
 using CDir.Models;
+using CDir.Services;
 
 namespace CDir.UI;
 
@@ -15,21 +16,39 @@ public partial class ExplorerTab
 
     // Refresh the current location without navigating, rebuilding its controls, or
     // collapsing the sidebar. A later navigation/operation always wins an old read.
-    private async Task RefreshCurrentFolderAsync(bool RefreshTree, bool NavigationTreeOnly = false, bool RebuildRows = false)
+    private async Task RefreshCurrentFolderAsync(bool RefreshTree, bool NavigationTreeOnly = false)
     {
         // A watcher read must not supersede the refresh awaited by a completed
         // operation. Serialize reads so completion also means the visible rows are current.
         await this.FolderRefreshGate.WaitAsync();
-        try { await this.RefreshCurrentFolderCoreAsync(RefreshTree, NavigationTreeOnly, RebuildRows); }
+        try
+        {
+            var Navigation = this.NavigationVersion;
+            await this.WaitForFileThumbAsync();
+            if (this.FolderListingCompletion is { } Listing) await Listing.Task;
+            if (Navigation == this.NavigationVersion) await this.RefreshCurrentFolderCoreAsync(RefreshTree, NavigationTreeOnly);
+        }
         finally { this.FolderRefreshGate.Release(); }
     }
 
-    private async Task RefreshCurrentFolderCoreAsync(bool RefreshTree, bool NavigationTreeOnly, bool RebuildRows)
+    private async Task RefreshCurrentFolderCoreAsync(bool RefreshTree, bool NavigationTreeOnly)
     {
         if (this.WindowClosed || this.CurrentPath.Length == 0) return;
         if (this.InlineRenameTarget is not null) { this.FolderRefreshPending = true; return; }
-        if (this.IsRecycleBin) { await this.RefreshRecycleBinAsync(RebuildRows); return; }
-        if (this.IsComputer) { await this.NavigateAsync(this.CurrentPath, RecordHistory: false, PreserveFilter: true); return; }
+        if (this.IsRecycleBin) { await this.RefreshRecycleBinAsync(); return; }
+        if (this.IsComputer)
+        {
+            var Version = this.NavigationVersion;
+            var Drives = this.Roots.ToArray();
+            var Entries = await Task.Run(() => this.ReadDriveRows(Drives));
+            await this.WaitForFileThumbAsync();
+            if (!this.WindowClosed && Version == this.NavigationVersion && this.IsComputer)
+            {
+                this.FolderEntries = Entries;
+                this.RefreshFileRows(Entries);
+            }
+            return;
+        }
         var Request = ++this.FolderRefreshVersion;
         var Navigation = this.NavigationVersion;
         var Search = this.SearchVersion;
@@ -43,6 +62,7 @@ public partial class ExplorerTab
         try
         {
             var Updated = await Task.Run(() => this.Files.GetEntries(Path, ShowHidden, SortByName: false));
+            await this.WaitForFileThumbAsync();
             bool Current() => !this.WindowClosed && !this.Loading && Navigation == this.NavigationVersion
                 && Search == this.SearchVersion && Request == this.FolderRefreshVersion && SamePath(Path, this.CurrentPath);
             if (this.InlineRenameTarget is not null) { this.FolderRefreshPending = true; return; }
@@ -52,23 +72,33 @@ public partial class ExplorerTab
             if (RefreshTree && NavigationTreeOnly)
             {
                 this.CancelFolderSizes();
-                foreach (var Entry in this.Entries) Entry.ResetFolderSize();
+                foreach (var Entry in this.Entries) Entry.RecheckFolderSize();
             }
             this.FolderEntries = Updated;
             this.FolderRefreshPending = false;
-            // The main panel must reflect deletion before scanning unrelated expanded trees.
-            if (RebuildRows)
+            if (this.CurrentSearch.IsActive)
             {
-                if (!await this.RebuildFileViewAsync(Current)) return;
+                var Query = this.CurrentSearch;
+                this.CancelSearch();
                 Search = this.SearchVersion;
+                using var Cancellation = new CancellationTokenSource();
+                this.SearchCancellation = Cancellation;
+                try
+                {
+                    var Matches = await Task.Run(() => this.Files.SearchEntries(Path, Query, ShowHidden, Cancellation.Token));
+                    await this.WaitForFileThumbAsync(Cancellation.Token);
+                    if (!Current()) return;
+                    this.RefreshFileRows(Matches);
+                }
+                catch (OperationCanceledException) when (Cancellation.IsCancellationRequested) { return; }
+                finally { if (ReferenceEquals(this.SearchCancellation, Cancellation)) this.SearchCancellation = null; }
             }
-            else if (this.CurrentSearch.IsActive) { this.QueueSearch(Debounce: false); Search = this.SearchVersion; }
             else this.RefreshFileRows(Updated);
             this.QueueShellColumnValues();
             this.QueueDriveUsageRefresh(Path);
             var HasChildDirs = Updated.Any(Entry => Entry.IsDirectory);
             foreach (var Node in this.AllVersionNodes())
-                if (!Node.IsLoaded && SamePath(Node.FullPath, Path)) Node.SetHasSubdirectories(HasChildDirs);
+                if (!Node.IsLoaded && Node.LoadTask is null && SamePath(Node.FullPath, Path)) Node.SetHasSubdirectories(HasChildDirs);
             var Trees = await Task.Run(() =>
             {
                 var Known = new Dictionary<string, IReadOnlyList<DirectoryEntry>?>(StringComparer.OrdinalIgnoreCase);
@@ -121,45 +151,6 @@ public partial class ExplorerTab
             if (!this.WindowClosed && Navigation == this.NavigationVersion && Request == this.FolderRefreshVersion)
                 this.ShowNotice(LanguageService.Text("OpenLocationError", FriendlyError(Error)), true);
         }
-    }
-
-    private async Task<bool> RebuildFileViewAsync(Func<bool> IsCurrent)
-    {
-        var Selected = this.SelectedEntries().Select(Entry => Entry.FullPath).ToArray();
-        var Viewer = FindVisualChild<ScrollViewer>(this.ActiveFileControl);
-        var Vertical = Viewer?.VerticalOffset ?? 0;
-        var Horizontal = Viewer?.HorizontalOffset ?? 0;
-        var PreviousView = this.View;
-        this.CancelFolderSizes();
-        this.EndMarqueeSelection();
-        void Bind(System.Collections.IEnumerable? Items)
-        {
-            this.SyncingFileViews = true;
-            try { this.FileTiles.ItemsSource = Items; this.FileGrid.ItemsSource = Items; }
-            finally { this.SyncingFileViews = false; }
-        }
-        Bind(null);
-        // Let WPF unload and paint the cleared view before recreating its rows and
-        // icons. This is a real manual reload, without a simulated flash or delay.
-        await Dispatcher.Yield(DispatcherPriority.Background);
-        if (!IsCurrent())
-        {
-            // A newer navigation/search owns any view it has already installed.
-            if (!this.WindowClosed && ReferenceEquals(this.View, PreviousView) && this.FileGrid.ItemsSource is null)
-            {
-                Bind(PreviousView);
-                this.RestoreFileSelection(Selected, Reveal: false);
-            }
-            return false;
-        }
-        // Restore selection independently of ensuring it is visible. Revealing
-        // each item here generates off-panel containers and moves the viewport.
-        if (this.CurrentSearch.IsActive && !this.IsVirtualLocation) this.QueueSearch(Debounce: false, Selection: Selected, RevealSelection: false);
-        else this.ShowEntries(this.FolderEntries, Selected, RevealSelection: false);
-        this.ActiveFileControl.UpdateLayout();
-        Viewer?.ScrollToVerticalOffset(Vertical);
-        Viewer?.ScrollToHorizontalOffset(Horizontal);
-        return true;
     }
 
     private void RefreshFileRows(IReadOnlyList<FileEntry> Updated)

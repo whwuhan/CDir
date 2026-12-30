@@ -56,9 +56,11 @@ public partial class ExplorerTab
                     // virtualizer alternate between neighboring row offsets.
                     FindVisualChild<ScrollViewer>(this.FileGrid)!.ScrollToVerticalOffset(39.125);
                     await Settle();
+                    AppMain.RecordSmokeProgress("Generated files: fractional detail offset settled");
                 }
                 this.SelectPath(Solution);
                 this.RevealFile(Target);
+                AppMain.RecordSmokeProgress("Generated files: waiting for file reveal");
                 await Settle();
                 if (Mode == FileViewMode.Details)
                 {
