@@ -23,6 +23,17 @@ Keep all files and subfolders in the release together. The package includes the 
 
 The target platforms are **Windows 10 / Windows 11, 64-bit**. Builds and automated regression checks currently run on Windows 11 x64; Windows 10 still needs validation on an actual installation. Windows 10 compatibility depends on the exact edition and version: the official .NET 10 support list is limited to supported LTSC / Enterprise releases. Windows 10 Home/Pro 22H2 is not on that list. See [Microsoft's installation and support information](https://learn.microsoft.com/en-us/dotnet/core/install/windows) and the [.NET 10 supported operating systems](https://github.com/dotnet/core/blob/main/release-notes/10.0/supported-os.md).
 
+### Installing Or Updating With CDirUpdate.bat
+
+1. Save [CDirUpdate.bat](Script/CDirUpdate.bat) and open it in a text editor.
+2. Edit `set "CDIR_INSTALL_DIR=E:\CDir"` near the top of the script. To update, enter the folder that already contains `CDir.exe`. For a first installation, enter the folder where you want `CDir.exe` to be installed. Keep the surrounding quotes and save the script.
+3. Double-click `CDirUpdate.bat`. It downloads the latest stable Windows x64 ZIP from GitHub Releases to your `%USERPROFILE%\Downloads` folder.
+4. When the script displays `Extracted to` and reaches the key prompt without an error, press any key and open `CDir.exe` in the installation folder.
+
+Before extracting, the script tries to close running CDir instances whose executable path matches the installation folder. It may force them to exit if they stay open. Finish any file operations in CDir before updating.
+
+The script extracts the release files directly into the installation folder and overwrites matching files. It deletes the downloaded ZIP after successful extraction. If extraction fails, the ZIP stays in Downloads and the console displays the error before waiting for a key.
+
 ### Features
 
 - Sidebar and status-bar drive meters share a one-screen-pixel frame with no inner gap. Usage colors are green `#079C19`, orange `#FFBF00`, and red `#FF3800`.
@@ -281,6 +292,17 @@ CDir 使用 C#、WPF 和 .NET 10 构建，支持 English、简体中文、日本
 请保留发布目录中的全部文件和子文件夹。发布包自带 .NET 运行时，无需安装程序或另外安装 .NET，也不需要管理员权限。
 
 设计目标为 **Windows 10 / Windows 11 64 位**。当前构建与自动回归验证环境为 Windows 11 x64，Windows 10 尚需实机验收。Windows 10 兼容性取决于具体版本和版本类型：.NET 10 的 Windows 10 官方支持清单限于仍在支持期的 LTSC / Enterprise 版本，不包含 Windows 10 Home/Pro 22H2，详见 [Microsoft 支持说明](https://learn.microsoft.com/en-us/dotnet/core/install/windows) 和 [.NET 10 系统清单](https://github.com/dotnet/core/blob/main/release-notes/10.0/supported-os.md)。
+
+### 使用 CDirUpdate.bat 安装或更新
+
+1. 保存 [CDirUpdate.bat](Script/CDirUpdate.bat)，用文本编辑器打开。
+2. 修改脚本开头的 `set "CDIR_INSTALL_DIR=E:\CDir"`。更新时填写现有 `CDir.exe` 所在的文件夹，首次安装时填写希望安装到的文件夹。保留外层双引号，然后保存脚本。
+3. 双击 `CDirUpdate.bat`。脚本会从 GitHub Releases 下载最新的 Windows x64 正式版 ZIP，存到当前用户的 `%USERPROFILE%\Downloads` 文件夹。
+4. 看到 `Extracted to`，且脚本无报错并提示按键时，按任意键关闭窗口，再打开安装目录中的 `CDir.exe`。
+
+解压前，脚本会尝试关闭可执行文件路径与安装位置匹配的 CDir 实例。如果实例仍在运行，脚本可能强制结束它。更新前请先完成 CDir 中正在进行的文件操作。
+
+发布包中的文件会直接解压到安装目录，并覆盖同路径的文件。解压成功后，脚本会删除下载的 ZIP。解压失败时，ZIP 会保留在 Downloads 中，命令窗口会显示错误并等待按键。
 
 ### 已有功能
 
