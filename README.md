@@ -267,7 +267,7 @@ After updating the release preview, copy `Artifacts/CDirPreview.png` to `Docs/Im
 - `Docs/`: user documentation. `Docs/Images/CDirPreview.png`: README preview included in Git. `Publish/CDirWinX64/`: runnable release.
 - `Build/Bin/<project>/`, `Build/Obj/<project>/`: build outputs and regenerable intermediate caches.
 - `Build/PublicationWorkspaces/`: preserved live workspaces and settings backups used during publication.
-- `Trash/`: archived superseded packages, previews, and diagnostics, retaining their original relative paths. `Publish/` keeps the current runnable release, latest versioned ZIP, and historical versioned ZIPs until explicitly requested cleanup.
+- `Trash/`: archived superseded packages, previews, and diagnostics, retaining their original relative paths. Before staging a GitHub release, the local workflow keeps the current ZIP and the nine most recent historical ZIPs by version in `Publish/` and archives older packages.
 - `Artifacts/CDir_WinX64_v<major>.<minor>.<patch>.zip`, `Artifacts/CDirPreview.png`: distribution archive and interface preview.
 
 ## 中文
@@ -536,7 +536,7 @@ Artifacts/CDir_WinX64_v<major>.<minor>.<patch>.zip
 - `Docs/`：使用文档；`Docs/Images/CDirPreview.png`：纳入 Git 的 README 预览图；`Publish/CDirWinX64/`：可直接运行的发布包。
 - `Build/Bin/<项目名>/`、`Build/Obj/<项目名>/`：构建产物与可重新生成的中间缓存。
 - `Build/PublicationWorkspaces/`：发布时保存的实时工作区及设置备份。
-- `Trash/`：按原相对路径归档的旧发布包、旧预览及诊断文件；`Publish/` 保留当前可运行程序、最新版本 ZIP 以及历史版本 ZIP，只有用户明确要求时才清理历史 ZIP。
+- `Trash/`：按原相对路径归档的旧发布包、旧预览及诊断文件。本地流程在暂存 GitHub 发布提交前，只在 `Publish/` 保留当前版本 ZIP 和按版本号排序的最近 9 个历史包。
 - `Artifacts/CDir_WinX64_v<major>.<minor>.<patch>.zip`、`Artifacts/CDirPreview.png`：分发包和界面预览。
 
 ---
