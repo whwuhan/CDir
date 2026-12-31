@@ -201,7 +201,7 @@ public partial class ExplorerTab
                         "Startup preserves split-pane and file selections and all tab pin flags: " + Trial);
                     Check(Probe.Tabs.Except(VisiblePages).All(Page => Page.IsDeferredWorkspaceUnopened && !Page.IsVisible && Page.Entries.Count == 0),
                         "Only the selected tabs in the three panes load their file lists at startup: " + Trial);
-                    Check(Probe.PersistWorkspaceNow() && DurableJsonStore.Read<WorkspaceState>(SettingsFile + ".workspace.json")
+                    Check(Probe.PersistWorkspaceNow() && WorkspaceDeltaStore.Read(SettingsFile + ".workspace.json")
                         is { Tabs.Count: 12, ActiveTab: 11 } Checkpoint && Checkpoint.Tabs[0].Search == "File"
                             && Checkpoint.Tabs[0].ScrollOffset == 4 && Checkpoint.Tabs[0].Descending
                             && Checkpoint.Tabs[0].SelectedPaths.SequenceEqual(State.Tabs[0].SelectedPaths),
@@ -268,30 +268,45 @@ public partial class ExplorerTab
             }
             var PreloadState = new WorkspaceState
             {
-                Tabs = State.Tabs.Skip(4).Take(3)
+                ActiveTab = 2,
+                Tabs = State.Tabs.Skip(4).Take(4)
                     .Select(Tab => JsonSerializer.Deserialize<WorkspaceTabState>(JsonSerializer.Serialize(Tab))!).ToList()
             };
+            PreloadState.Tabs[1].ScrollOffset = 6;
+            PreloadState.Tabs[3].Search = "File";
             Probe = new MainWindow(SettingsFile, RestoreWorkspace: true, InitialWorkspace: PreloadState)
                 { Owner = this.HostWindow, ShowActivated = false, ShowInTaskbar = false };
-            Probe.TabPreloadWindowActiveForTests = () => true;
+            var AllowPreloading = false;
+            Probe.TabPreloadWindowActiveForTests = () => AllowPreloading;
             Probe.Show();
             await Probe.WorkspaceRestored;
             var Original = Probe.ActiveTab!;
             var Preloaded = Probe.Tabs[1];
-            var Next = Probe.Tabs[2];
+            var Next = Probe.Tabs[3];
+            var Far = Probe.Tabs[0];
+            var NextReadStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var AllowNextRead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            Next.BeforeTabPreloadReadForTests = () =>
+            {
+                NextReadStarted.TrySetResult();
+                return AllowNextRead.Task;
+            };
             var PreloadFavoritesReads = 0;
             Preloaded.ReadFavoritesForTests = () =>
             {
                 Interlocked.Increment(ref PreloadFavoritesReads);
                 return CreateQuickAccess(PreloadState.Tabs[1].Settings.LastPath!, "", "", "", "");
             };
-            Check(Preloaded.IsDeferredWorkspaceUnopened && Next.IsDeferredWorkspaceUnopened,
-                "Idle tab preloading does not read inactive tabs during workspace startup");
-            var PreloadDeadline = Environment.TickCount64 + 10000;
-            while (!Preloaded.CanPresentTabContent && Environment.TickCount64 < PreloadDeadline) await Task.Delay(20);
-            Check(Preloaded.CanPresentTabContent && !Preloaded.IsVisible && Next.IsDeferredWorkspaceUnopened
+            var ReadDeadline = Environment.TickCount64 + 5000;
+            while (!Preloaded.HasWorkspaceDirectoryRead && Environment.TickCount64 < ReadDeadline) await Task.Delay(20);
+            Check(Preloaded.HasWorkspaceDirectoryRead && Preloaded.IsDeferredWorkspaceUnopened && Next.IsDeferredWorkspaceUnopened,
+                "The nearest tab reads its directory in the background without binding a hidden file view");
+            var PreloadTime = Stopwatch.StartNew();
+            AllowPreloading = true;
+            await NextReadStarted.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            Check(Preloaded.CanPresentTabContent && Preloaded.Visibility == Visibility.Collapsed && Next.IsDeferredWorkspaceUnopened && Far.IsDeferredWorkspaceUnopened
                 && Probe.ActiveTab == Original && Probe.PresentedTab == Original && PreloadFavoritesReads == 0,
-                "Idle preloading prepares one hidden file view without selecting it or starting its sidebar");
+                $"Neighboring tabs preload before distant tabs, with the first file view ready in {PreloadTime.ElapsedMilliseconds} ms");
             var PreloadedEntries = Preloaded.Entries;
             Probe.SelectTab(Preloaded);
             Check(Probe.PresentedTab == Preloaded && Preloaded.IsHitTestVisible
@@ -301,6 +316,22 @@ public partial class ExplorerTab
             await Preloaded.WaitUntilReadyAsync();
             Check(PreloadFavoritesReads == 1 && Preloaded.IsInitialLayoutReady,
                 "Selecting the preloaded tab then restores its sidebar once");
+            await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
+            Check(FindVisualChild<ScrollViewer>(Preloaded.ActiveFileControl) is { VerticalOffset: 6 },
+                "A collapsed preloaded tab restores its saved scroll position after presentation");
+            Probe.SelectTab(Next);
+            await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+            Check(Next.IsDeferredWorkspaceUnopened && Probe.PresentedTab == Preloaded,
+                "Selecting a tab during its directory pre-read joins that read");
+            AllowNextRead.TrySetResult();
+            await Next.WaitUntilReadyAsync();
+            Check(Probe.PresentedTab == Next && Next.SearchBox.Text == "File"
+                && Next.SelectedEntries().SingleOrDefault()?.Name == "File 00.txt",
+                "The selected tab presents its saved search and selection after the shared read");
+            var PreloadDeadline = Environment.TickCount64 + 10000;
+            while (!Far.CanPresentTabContent && Environment.TickCount64 < PreloadDeadline) await Task.Delay(20);
+            Check(Far.CanPresentTabContent && !Far.IsVisible && Probe.PresentedTab == Next,
+                "Background preparation resumes for remaining tabs after the selected file view is ready");
             Probe.RequestExit(); Probe = null;
             var TerminalState = new WorkspaceState { Width = 1400, Height = 850, ActiveTab = 2,
                 Tabs = new[] { State.Tabs[0], State.Tabs[4], State.Tabs[11] }
@@ -321,12 +352,12 @@ public partial class ExplorerTab
             Check(Probe.CaptureWorkspace() is { ActiveTab: 2 } TerminalSaved && TerminalSaved.Tabs[0].TerminalVisible,
                 "The restored terminal and active pane are preserved in the next complete snapshot");
             Probe.RequestExit(); Probe = null;
-            var BeforeClose = File.ReadAllText(SettingsFile + ".workspace.json");
+            var BeforeClose = WorkspaceDeltaStore.ReadText(SettingsFile + ".workspace.json");
             Probe = new MainWindow(SettingsFile, RestoreWorkspace: true, InitialWorkspace: State)
                 { Owner = this.HostWindow, ShowActivated = false, ShowInTaskbar = false };
             Probe.Show(); await Probe.ActiveTab!.WaitUntilReadyAsync();
             Probe.RequestExit(); await Probe.WorkspaceRestored.WaitAsync(TimeSpan.FromSeconds(5));
-            Check(!Probe.IsVisible && File.ReadAllText(SettingsFile + ".workspace.json") == BeforeClose,
+            Check(!Probe.IsVisible && WorkspaceDeltaStore.ReadText(SettingsFile + ".workspace.json") == BeforeClose,
                 "Closing during startup preserves the previous complete workspace instead of saving a partial restoration");
             Probe = null;
             if (AppMain.ScreenshotPath is { } Output)

@@ -62,7 +62,7 @@ public partial class ExplorerTab
         this.CancelSearch();
         this.EndMarqueeSelection();
         this.Loading = true;
-        this.CancelThumbnailPrefetch();
+        this.ResetThumbnailViewport();
         this.UpdateActions();
         string? FailureNotice = null;
         try

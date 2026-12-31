@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
 using CDir.Models;
+using CDir.Services;
 
 namespace CDir.UI;
 
@@ -76,12 +77,12 @@ public partial class ExplorerTab
             Check(Probe.Tabs.SequenceEqual(Pinned.Append(Anchor)) && ReferenceEquals(Probe.ActiveTab, Anchor)
                 && Targets.All(Page => Page.WindowClosed && !Page.RefreshTimer.IsEnabled && !Page.DriveUsageTimer.IsEnabled),
                 "Closing twenty other tabs preserves both pinned workspaces, selects the anchor once and releases every closed tab");
-            Check(Measurement.Writes == 1 && Measurement.Captures == 1,
-                $"Bulk close captures and writes only the final workspace (writes={Measurement.Writes}, captures={Measurement.Captures}, elapsed={Measurement.ElapsedMs:F1} ms)");
-            var Saved = JsonSerializer.Deserialize<WorkspaceState>(File.ReadAllText(SettingsFile + ".workspace.json"))!;
-            Check(Saved.Tabs.Select(Tab => Tab.Alias).SequenceEqual(new[] { "Pinned 1", "Pinned 2", "Keep" })
-                && Saved.ActiveTab == 2, "The final bulk-close state is durably saved before the menu command returns");
+            Check(Measurement.Writes == 0 && Measurement.Captures == 0,
+                $"Bulk close keeps the workspace in memory (writes={Measurement.Writes}, captures={Measurement.Captures}, elapsed={Measurement.ElapsedMs:F1} ms)");
             Probe.RequestExit(); Probe = null;
+            var Saved = WorkspaceDeltaStore.Read(SettingsFile + ".workspace.json")!;
+            Check(Saved.Tabs.Select(Tab => Tab.Alias).SequenceEqual(new[] { "Pinned 1", "Pinned 2", "Keep" })
+                && Saved.ActiveTab == 2, "Normal exit saves the final bulk-close state");
             await Open();
             Check(Probe!.Tabs.Select(Page => Page.TabAlias).SequenceEqual(new[] { "Pinned 1", "Pinned 2", "Keep" })
                 && Probe.Tabs.Take(2).All(Page => Page.IsTabPinned) && Probe.ActiveTab!.TabAlias == "Keep",
@@ -92,8 +93,8 @@ public partial class ExplorerTab
             Probe.SelectTab(SelectedPinned);
             Measurement = await CloseOthers(Anchor);
             Check(ReferenceEquals(Probe.ActiveTab, SelectedPinned) && Probe.Tabs.Count == 3
-                && Measurement.Writes == 1 && Measurement.Captures == 1,
-                $"Bulk close preserves a surviving active pinned tab and still saves only once (writes={Measurement.Writes}, captures={Measurement.Captures})");
+                && Measurement.Writes == 0 && Measurement.Captures == 0,
+                $"Bulk close preserves a surviving active pinned tab without a workspace save (writes={Measurement.Writes}, captures={Measurement.Captures})");
         }
         finally
         {

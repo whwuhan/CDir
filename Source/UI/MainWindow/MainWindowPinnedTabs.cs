@@ -1,4 +1,4 @@
-﻿using System.Collections.ObjectModel;
+using System.Collections.ObjectModel;
 using System.Windows;
 using System.Windows.Controls;
 
@@ -32,7 +32,6 @@ public partial class MainWindow
             this.Headers.Move(this.Headers.IndexOf(this.Headers.Single(Header => ReferenceEquals(Header.Page, Local[Index]))), Slots[Index]);
         }
         this.RefreshTabHeaders();
-        this.PersistWorkspaceNow();
         var Control = this.SeparatePinnedTabs && Pinned ? Pane.PinnedTabHeaders : Pane.TabHeaders;
         Control.UpdateLayout();
         (Control.ItemContainerGenerator.ContainerFromItem(this.Headers.Single(Header => ReferenceEquals(Header.Page, Page))) as FrameworkElement)?.BringIntoView();

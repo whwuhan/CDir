@@ -137,7 +137,8 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
         else await this.LoadInitialPageAsync();
     }
 
-    private async Task LoadInitialPageAsync(WorkspaceTabState? DeferredState = null, PreloadedDirectory? Preloaded = null)
+    private async Task LoadInitialPageAsync(WorkspaceTabState? DeferredState = null, PreloadedDirectory? Preloaded = null,
+        CancellationToken PreloadCancellation = default)
     {
         if (this.PageLoaded) return;
         this.PageLoaded = true;
@@ -173,7 +174,12 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
         {
             // Apply the saved file view before the first frame, independently of
             // drive probing, known folders and the saved sidebar tree.
-            await this.RestoreInitialFileViewAsync(DeferredState);
+            if (Preloaded is not null && !this.IsTabSelected)
+            {
+                await FileViewIdleWork.For(this.Dispatcher).WaitForTurnAsync(PreloadCancellation);
+                if (this.WindowClosed) { this.InitialLayoutReady.TrySetResult(); return; }
+            }
+            await this.RestoreInitialFileViewAsync(DeferredState, Preloading: Preloaded is not null);
             this.DeferredFileViewReady = true;
         }
         this.HostWindow.TabReady(this);
@@ -181,7 +187,7 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
         if (Preloaded is not null && !this.IsTabSelected && !this.WindowClosed)
         {
             this.DeferredSidebarLoad = () => this.CompleteInitialSidebarAsync(Favorites, TreeLayouts, TreeKey, SidebarOffset);
-            this.Visibility = Visibility.Hidden;
+            this.Visibility = Visibility.Collapsed;
             return;
         }
         await this.CompleteInitialSidebarAsync(Favorites, TreeLayouts, TreeKey, SidebarOffset);
@@ -346,7 +352,7 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
         TaskCompletionSource? ListingCompletion = null;
         var ShowHidden = this.Settings.ShowHidden;
         this.Loading = true;
-        this.CancelThumbnailPrefetch();
+        this.ResetThumbnailViewport();
         this.UpdateActions();
         try
         {
@@ -1271,7 +1277,7 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
         this.EndMarqueeSelection();
         this.WindowClosed = true;
         this.UpdateThumbnailCacheFolder();
-        this.CancelThumbnailPrefetch();
+        this.ResetThumbnailViewport();
         this.ShellColumnsCancellation?.Cancel();
         this.ShellColumnsCancellation?.Dispose();
         this.ShellColumnsCancellation = null;

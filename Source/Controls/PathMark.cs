@@ -55,9 +55,12 @@ public sealed class PathMark : FrameworkElement
 
     private void PathChanged()
     {
-        MarkColor = -1;
-        UpdateViewportTracking();
-        InvalidateVisual();
+        if (MarkColor >= 0)
+        {
+            MarkColor = -1;
+            UpdateViewportTracking();
+            InvalidateVisual();
+        }
         Refresh();
     }
 

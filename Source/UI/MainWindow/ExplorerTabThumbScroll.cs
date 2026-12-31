@@ -33,7 +33,9 @@ public partial class ExplorerTab
         this.ClearFileThumbScroll();
         SmoothWheelScroll.Cancel(Viewer);
         Rows.BeginThumbTracking();
-        this.FileGrid.BeginThumbAutomation();
+        this.FileGrid.BeginThumbAutomation(Rows);
+        if (!this.FileGrid.IsGrouping && !Rows.IsFolderCacheReady)
+            this.FileGrid.SetValue(ShellIcon.DeferPathRequestsProperty, true);
         this.FileThumbScroll = new(Thumb, Rows);
     }
 
@@ -65,6 +67,7 @@ public partial class ExplorerTab
         this.FileThumbScroll = null;
         Session.Rows.EndThumbTracking();
         this.FileGrid.EndThumbAutomation(Session.Rows);
+        this.FileGrid.ClearValue(ShellIcon.DeferPathRequestsProperty);
         Session.Completion.TrySetResult();
     }
 }

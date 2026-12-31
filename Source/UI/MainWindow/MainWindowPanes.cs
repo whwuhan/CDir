@@ -136,7 +136,6 @@ public partial class MainWindow
             Grid.SetRow(Splitter, 1); Grid.SetRow(Node.Second!.View, 2);
         }
         Grid.Children.Add(Node.First!.View); Grid.Children.Add(Splitter); Grid.Children.Add(Node.Second!.View);
-        Splitter.DragCompleted += (_, _) => this.PersistWorkspaceNow();
     }
 
     private void UpdatePaneMinimums()
@@ -288,7 +287,6 @@ public partial class MainWindow
         this.TransferTab(Page, Source, NewPane);
         this.UpdatePaneMinimums();
         this.SelectTab(Page);
-        this.PersistWorkspaceNow();
         return true;
     }
 

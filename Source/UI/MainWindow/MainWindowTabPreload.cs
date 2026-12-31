@@ -1,4 +1,3 @@
-using System.IO;
 using System.Windows;
 using System.Windows.Threading;
 
@@ -6,72 +5,55 @@ namespace CDir.UI;
 
 public partial class MainWindow
 {
-    private const int TabPreloadQuietMilliseconds = 2000;
     private DispatcherTimer? TabPreloadTimer;
-    private long LastTabPreloadActivity;
     private CancellationTokenSource? TabPreloadRead;
-    private readonly HashSet<ExplorerTab> AttemptedTabPreloads = [];
     internal Func<bool>? TabPreloadWindowActiveForTests;
 
-    private void StartIdleTabPreloading()
+    internal bool VisibleTabFilesReady => this.Panes.All(Pane => Pane.Selected is { CanPresentTabContent: true });
+    internal bool CanWarmFileRows => !this.WorkspaceClosed && this.WindowState != WindowState.Minimized
+        && (AppMain.SmokeTest && this.TabPreloadWindowActiveForTests is { } TestActive
+            ? TestActive() : !this.TrackInstances || this.IsActive);
+    private bool CanReadTabPreload => !this.WorkspaceClosed && this.WindowState != WindowState.Minimized
+        && !this.TabWindowDragActive && this.PendingNativeTab is null && this.VisibleTabFilesReady
+        && this.InitialPageReadGate.CurrentCount >= 2;
+    internal bool CanApplyTabPreload => this.CanReadTabPreload
+        && (AppMain.SmokeTest && this.TabPreloadWindowActiveForTests is { } TestActive ? TestActive() : this.IsActive);
+
+    private void StartTabPreloading()
     {
-        if (this.WorkspaceClosed || this.TabPreloadTimer is not null || !this.Tabs.Any(Page => Page.CanIdlePreload)) return;
-        this.NoteTabPreloadActivity();
-        this.PreviewMouseMove += (_, _) => this.NoteTabPreloadActivity();
-        this.PreviewMouseDown += (_, _) => this.NoteTabPreloadActivity();
-        this.PreviewMouseWheel += (_, _) => this.NoteTabPreloadActivity();
-        this.PreviewKeyDown += (_, _) => this.NoteTabPreloadActivity();
-        this.Activated += (_, _) => this.NoteTabPreloadActivity();
-        this.Deactivated += (_, _) => this.NoteTabPreloadActivity();
-        this.Closed += (_, _) => this.StopIdleTabPreloading();
+        if (this.WorkspaceClosed || !this.Tabs.Any(Page => Page.CanPreloadWorkspace)) return;
         this.TabPreloadTimer = new DispatcherTimer(DispatcherPriority.ApplicationIdle, this.Dispatcher)
         {
-            Interval = TimeSpan.FromMilliseconds(500)
+            Interval = TimeSpan.FromMilliseconds(50)
         };
-        this.TabPreloadTimer.Tick += this.OnIdleTabPreload;
+        this.TabPreloadTimer.Tick += this.OnTabPreload;
+        this.Closed += (_, _) =>
+        {
+            this.TabPreloadTimer.Stop();
+            this.TabPreloadRead?.Cancel();
+        };
         this.TabPreloadTimer.Start();
     }
 
-    private void NoteTabPreloadActivity()
+    private async void OnTabPreload(object? Sender, EventArgs E)
     {
-        this.LastTabPreloadActivity = Environment.TickCount64;
-        if (this.TabPreloadRead is { IsCancellationRequested: false } Read) Read.Cancel();
-    }
-
-    private void StopIdleTabPreloading()
-    {
-        this.TabPreloadTimer?.Stop();
-        this.NoteTabPreloadActivity();
-        this.AttemptedTabPreloads.Clear();
-    }
-
-    private async void OnIdleTabPreload(object? Sender, EventArgs E)
-    {
-        var Active = AppMain.SmokeTest && this.TabPreloadWindowActiveForTests is { } TestActive
-            ? TestActive() : this.IsActive;
-        if (!Active || this.WindowState == WindowState.Minimized || this.TabPreloadRead is not null || this.TabWindowDragActive
-            || this.PendingNativeTab is not null || this.ActiveTab is not { CanPresentTabContent: true }
-            || this.InitialPageReadGate.CurrentCount < 2 || Environment.TickCount64 - this.LastTabPreloadActivity < TabPreloadQuietMilliseconds)
-            return;
-        var Page = this.Tabs.FirstOrDefault(Tab => Tab.CanIdlePreload && !this.AttemptedTabPreloads.Contains(Tab));
-        if (Page is null) { this.StopIdleTabPreloading(); return; }
+        if (this.TabPreloadRead is not null || !this.CanReadTabPreload) return;
+        var Page = this.Panes
+            .OrderBy(Pane => !ReferenceEquals(Pane, this.ActivePane))
+            .SelectMany(Pane =>
+            {
+                var Tabs = this.PaneTabs(Pane);
+                var Selected = Array.IndexOf(Tabs, Pane.Selected);
+                return Tabs.Select((Tab, Index) => (Tab, Distance: Math.Abs(Index - Selected)))
+                    .OrderBy(Item => Item.Distance).Select(Item => Item.Tab);
+            })
+            .FirstOrDefault(Tab => Tab.CanPreloadWorkspace);
+        if (Page is null) { this.TabPreloadTimer?.Stop(); return; }
+        if (Page.HasWorkspaceDirectoryRead && !this.CanApplyTabPreload) return;
         using var Read = new CancellationTokenSource();
         this.TabPreloadRead = Read;
-        try
-        {
-            await Page.PreloadDeferredWorkspaceAsync(Read.Token);
-            if (!this.WorkspaceClosed) this.AttemptedTabPreloads.Add(Page);
-        }
+        try { await Page.PreloadDeferredWorkspaceAsync(Read.Token); }
         catch (OperationCanceledException) when (Read.IsCancellationRequested) { }
-        catch (Exception Error) when (Error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
-        {
-            // A speculative read can fail without changing the saved tab.
-            if (!this.WorkspaceClosed) this.AttemptedTabPreloads.Add(Page);
-        }
-        finally
-        {
-            this.TabPreloadRead = null;
-            this.LastTabPreloadActivity = Environment.TickCount64;
-        }
+        finally { this.TabPreloadRead = null; }
     }
 }

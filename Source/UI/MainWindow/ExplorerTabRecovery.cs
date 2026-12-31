@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Threading;
 using CDir.Models;
 using CDir.Localization;
+using CDir.Services;
 
 namespace CDir.UI;
 
@@ -15,34 +16,69 @@ public partial class ExplorerTab
     private bool DeferredLoadQueued;
     private bool DeferredFileViewReady;
     private Func<Task>? DeferredSidebarLoad;
+    private Task<PreloadedDirectory?>? WorkspaceDirectoryRead;
+    private bool WorkspacePreloadFinished;
+    private (double Vertical, double Horizontal)? PreloadedScrollOffsets;
+    internal Func<Task>? BeforeTabPreloadReadForTests;
     private sealed record PreloadedDirectory(string Path, bool ShowHidden, IReadOnlyList<FileEntry> Entries);
     internal bool HasDeferredWorkspace => this.DeferredWorkspace is not null;
     internal bool IsDeferredWorkspaceUnopened => this.HasDeferredWorkspace && !this.PageLoaded;
     internal bool CanCaptureWorkspaceTab => this.HasDeferredWorkspace || this.IsInitialLayoutReady;
     internal bool CanPresentTabContent => this.IsInitialContentReady && (!this.HasDeferredWorkspace || this.DeferredFileViewReady);
-    internal bool CanIdlePreload => this.IsDeferredWorkspaceUnopened && !this.DeferredLoadQueued && !this.IsTabSelected
-        && this.DeferredWorkspace is { } State && string.IsNullOrEmpty(State.Search) && !State.TerminalVisible
-        && (State.SelectedPaths?.Count ?? 0) <= 16 && !this.Settings.AutoFitColumnsOnNavigation
+    internal bool HasWorkspaceDirectoryRead => this.WorkspaceDirectoryRead is not null;
+    internal bool CanPreloadWorkspace => !this.WindowClosed && !this.WorkspacePreloadFinished
+        && this.IsDeferredWorkspaceUnopened && !this.DeferredLoadQueued && !this.IsTabSelected
         && this.InitialPath is { Length: >= 3 } Path && Path[1] == ':' && Path[2] is '\\' or '/';
 
     internal async Task PreloadDeferredWorkspaceAsync(CancellationToken Cancellation)
     {
-        if (!this.CanIdlePreload || this.InitialPath is not { } Path || this.DeferredWorkspace is not { } State) return;
-        if (AppMain.SmokeTest && !AppMain.IsInsideSmokeScope(Path)) return;
-        var ShowHidden = this.Settings.ShowHidden;
-        var Listed = await Task.Run(() =>
-        {
-            var FullPath = this.Files.NormalizePath(Path);
-            if (new DriveInfo(System.IO.Path.GetPathRoot(FullPath)!).DriveType != DriveType.Fixed) return null;
-            var Entries = this.Files.TryReadTabPreload(FullPath, ShowHidden, Limit: 1024, Cancellation);
-            return Entries is null ? null : new PreloadedDirectory(FullPath, ShowHidden, Entries);
-        }, Cancellation);
-        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        if (!this.CanPreloadWorkspace || this.InitialPath is not { } Path || this.DeferredWorkspace is not { } State) return;
+        var Read = this.WorkspaceDirectoryRead ??= this.ReadWorkspaceDirectoryAsync(Path, Cancellation);
+        var Listed = await Read;
         Cancellation.ThrowIfCancellationRequested();
-        if (Listed is null || this.WindowClosed || !this.CanIdlePreload || this.Settings.ShowHidden != ShowHidden) return;
-        // Hidden content participates in layout without painting or accepting input.
-        this.Visibility = Visibility.Hidden;
-        await this.LoadDeferredWorkspaceAsync(State, Listed);
+        if (!this.CanPreloadWorkspace || !ReferenceEquals(this.WorkspaceDirectoryRead, Read)) return;
+        // Keep the directory listing ready for saved searches. A recursive search
+        // can be much larger than the directory and would delay the remaining tabs.
+        if (!string.IsNullOrEmpty(State.Search))
+        {
+            this.WorkspacePreloadFinished = true;
+            return;
+        }
+        if (Listed is null || this.Settings.ShowHidden != Listed.ShowHidden)
+        {
+            this.WorkspacePreloadFinished = true;
+            this.WorkspaceDirectoryRead = null;
+            return;
+        }
+        // Disk enumeration can run in parallel. Binding a hidden tab can still
+        // invalidate WPF layout and automation, so share a turn with row caching.
+        if (!this.HostWindow.CanApplyTabPreload) return;
+        await FileViewIdleWork.For(this.Dispatcher).WaitForTurnAsync(Cancellation);
+        if (!this.CanPreloadWorkspace || !ReferenceEquals(this.WorkspaceDirectoryRead, Read) || !this.HostWindow.CanApplyTabPreload) return;
+        this.WorkspacePreloadFinished = true;
+        this.WorkspaceDirectoryRead = null;
+        await this.LoadDeferredWorkspaceAsync(State, Listed, Cancellation);
+    }
+
+    private Task<PreloadedDirectory?> ReadWorkspaceDirectoryAsync(string Path, CancellationToken Cancellation)
+    {
+        if (AppMain.SmokeTest && !AppMain.IsInsideSmokeScope(Path)) return Task.FromResult<PreloadedDirectory?>(null);
+        var ShowHidden = this.Settings.ShowHidden;
+        var BeforeRead = AppMain.SmokeTest ? this.BeforeTabPreloadReadForTests : null;
+        return Task.Run<PreloadedDirectory?>(async () =>
+        {
+            try
+            {
+                if (BeforeRead is not null) await BeforeRead().WaitAsync(Cancellation).ConfigureAwait(false);
+                var FullPath = this.Files.NormalizePath(Path);
+                if (new DriveInfo(System.IO.Path.GetPathRoot(FullPath)!).DriveType != DriveType.Fixed) return null;
+                var Entries = this.Files.TryReadTabPreload(FullPath, ShowHidden, Limit: 1024, Cancellation);
+                return Entries is null ? null : new PreloadedDirectory(FullPath, ShowHidden, Entries);
+            }
+            catch (OperationCanceledException) when (Cancellation.IsCancellationRequested) { return null; }
+            catch (Exception Error) when (Error is IOException or UnauthorizedAccessException or ArgumentException
+                or NotSupportedException or System.Security.SecurityException) { return null; }
+        });
     }
 
     internal async void StartDeferredWorkspaceLoad()
@@ -51,19 +87,28 @@ public partial class ExplorerTab
         this.DeferredLoadQueued = true;
         // Paint the selected header and process input before starting the cold load.
         await Dispatcher.Yield(DispatcherPriority.Background);
+        var Read = this.WorkspaceDirectoryRead;
+        var Listed = Read is null ? null : await Read;
         this.DeferredLoadQueued = false;
         if (this.DeferredWorkspace is not { } State || this.PageLoaded && this.DeferredSidebarLoad is null || !this.IsLoaded
             || !this.IsTabSelected || this.Visibility != Visibility.Visible || this.WindowClosed) return;
-        await this.LoadDeferredWorkspaceAsync(State);
+        this.WorkspaceDirectoryRead = null;
+        if (this.PreloadedScrollOffsets is { } Offsets)
+        {
+            this.PreloadedScrollOffsets = null;
+            if (this.CanApplyInitialWorkspaceState()) this.ApplyWorkspaceScrollOffsets(Offsets.Vertical, Offsets.Horizontal);
+        }
+        await this.LoadDeferredWorkspaceAsync(State, Listed);
     }
 
-    private async Task LoadDeferredWorkspaceAsync(WorkspaceTabState State, PreloadedDirectory? Preloaded = null)
+    private async Task LoadDeferredWorkspaceAsync(WorkspaceTabState State, PreloadedDirectory? Preloaded = null,
+        CancellationToken PreloadCancellation = default)
     {
         var Sidebar = this.DeferredSidebarLoad;
         this.DeferredSidebarLoad = null;
         try
         {
-            if (Sidebar is null) await this.LoadInitialPageAsync(State, Preloaded);
+            if (Sidebar is null) await this.LoadInitialPageAsync(State, Preloaded, PreloadCancellation);
             else await Sidebar();
             if (this.DeferredSidebarLoad is not null) return;
             if (State.TerminalVisible && this.CanApplyInitialWorkspaceState() && this.TerminalPanel.Visibility != Visibility.Visible)
@@ -82,7 +127,6 @@ public partial class ExplorerTab
                 {
                     this.HostWindow.TabReady(this);
                     if (!this.StartupInteraction) this.RestoreTabFocus();
-                    this.HostWindow.QueueWorkspaceSave();
                 }
                 this.DeferredWorkspaceReady!.TrySetResult();
             }
@@ -90,6 +134,7 @@ public partial class ExplorerTab
     }
 
     internal void ShowRecoveryError() => this.ShowNotice(LanguageService.Text("SettingsSaveError"), true);
+
     internal void ActivateRecoveredPreferences()
     {
         var Language = this.Settings.Language ?? DefaultSettings.Current.Language;
@@ -144,7 +189,8 @@ public partial class ExplorerTab
     private bool CanApplyInitialWorkspaceState() =>
         !this.WindowClosed && !this.StartupInteraction && this.NavigationVersion == this.InitialNavigationVersion;
 
-    private async Task<bool> RestoreInitialFileViewAsync(WorkspaceTabState State, bool PreserveColumnWidths = false)
+    private async Task<bool> RestoreInitialFileViewAsync(WorkspaceTabState State, bool PreserveColumnWidths = false,
+        bool Preloading = false)
     {
         // Early interaction may already have navigated away from the saved view.
         if (!this.CanApplyInitialWorkspaceState()) return false;
@@ -169,15 +215,29 @@ public partial class ExplorerTab
         if (!PreserveColumnWidths && this.Settings.AutoFitColumnsOnNavigation && !this.IsVirtualLocation)
             await this.FitVisibleColumnsAsync(this.InitialNavigationVersion);
         if (!this.CanApplyInitialWorkspaceState()) return false;
-        this.RestoreFileSelection(State.SelectedPaths ?? [], Reveal: true);
-        await Dispatcher.InvokeAsync(() => { }, this.HasDeferredWorkspace ? DispatcherPriority.Loaded : DispatcherPriority.ContextIdle);
-        if (!this.CanApplyInitialWorkspaceState()) return false;
-        if (double.IsFinite(State.ScrollOffset) && State.ScrollOffset >= 0)
-            FindVisualChild<ScrollViewer>(this.ActiveFileControl)?.ScrollToVerticalOffset(State.ScrollOffset);
-        if (double.IsFinite(State.HorizontalScrollOffset) && State.HorizontalScrollOffset >= 0)
-            FindVisualChild<ScrollViewer>(this.ActiveFileControl)?.ScrollToHorizontalOffset(State.HorizontalScrollOffset);
+        var RestoreOffscreen = Preloading && !this.IsTabSelected;
+        this.RestoreFileSelection(State.SelectedPaths ?? [], Reveal: !RestoreOffscreen);
+        if (RestoreOffscreen)
+        {
+            // Keep the prepared listing and selection while the pane stays
+            // collapsed. Apply layout-dependent offsets when it is presented.
+            this.PreloadedScrollOffsets = (State.ScrollOffset, State.HorizontalScrollOffset);
+        }
+        else
+        {
+            await Dispatcher.InvokeAsync(() => { }, this.HasDeferredWorkspace ? DispatcherPriority.Loaded : DispatcherPriority.ContextIdle);
+            if (!this.CanApplyInitialWorkspaceState()) return false;
+            this.ApplyWorkspaceScrollOffsets(State.ScrollOffset, State.HorizontalScrollOffset);
+        }
         this.SavedTerminalHeight = double.IsFinite(State.TerminalHeight) ? Math.Clamp(State.TerminalHeight, 96, 2000) : 240;
         return true;
+    }
+
+    private void ApplyWorkspaceScrollOffsets(double Vertical, double Horizontal)
+    {
+        if (FindVisualChild<ScrollViewer>(this.ActiveFileControl) is not { } Viewer) return;
+        if (double.IsFinite(Vertical) && Vertical >= 0) Viewer.ScrollToVerticalOffset(Vertical);
+        if (double.IsFinite(Horizontal) && Horizontal >= 0) Viewer.ScrollToHorizontalOffset(Horizontal);
     }
 
     // Use a new key so workspaces saved with the old sort gutter use content sizing on their next open.

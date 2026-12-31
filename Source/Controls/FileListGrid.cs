@@ -12,6 +12,7 @@ public sealed class FileListGrid : DataGrid
     private bool TrackingAutomation;
     private int AutomationRevision;
     private const int MaximumDeferredRows = 256;
+    private const int BulkCellNotificationThreshold = 4096;
     private readonly LinkedList<FileListRow> PendingCellDisconnects = [];
     private bool RecyclingViewport;
     private int RecycleRevision;
@@ -19,6 +20,16 @@ public sealed class FileListGrid : DataGrid
     private int ReusedThisPass;
 
     protected override DependencyObject GetContainerForItemOverride() => new FileListRow(this);
+
+    protected override void OnSelectedCellsChanged(SelectedCellsChangedEventArgs E)
+    {
+        // Full-row selection has its own UI Automation notifications. For bulk
+        // updates, the duplicate per-cell events can block the dispatcher even
+        // for cells whose row has never been realized.
+        if (this.SelectionUnit == DataGridSelectionUnit.FullRow
+            && (long)E.AddedCells.Count + E.RemovedCells.Count >= BulkCellNotificationThreshold) return;
+        base.OnSelectedCellsChanged(E);
+    }
 
     internal void BeginThumbRecycle() => this.RecycleRevision++;
 
@@ -59,10 +70,10 @@ public sealed class FileListGrid : DataGrid
         }
     }
 
-    internal void BeginThumbAutomation()
+    internal void BeginThumbAutomation(FileListRowsPresenter Rows)
     {
         this.AutomationRevision++;
-        this.TrackingAutomation = !this.IsGrouping && this.Items.Count > FileListRowsPresenter.WholeFolderCacheLimit;
+        this.TrackingAutomation = !this.IsGrouping && !Rows.IsFolderCacheReady;
     }
 
     internal void EndThumbAutomation(FileListRowsPresenter Rows)

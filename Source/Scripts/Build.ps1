@@ -8,6 +8,7 @@ param(
     [switch]$FatalBugFix,
     [switch]$FeatureRelease,
     [switch]$ResetPatch,
+    [switch]$ReissueMinorVersion,
     [ValidateRange(0, 100)]
     [int]$CpuPercent = 0
 )
@@ -22,7 +23,7 @@ $ProjectFile = Join-Path $SourceRoot 'CDir.csproj'
 $DotnetPath = (Get-Command dotnet -ErrorAction Stop).Source
 $RunnerPath = Initialize-QuietRunner
 $BuildArguments = @('--nologo', '--disable-build-servers', '-nr:false', '-p:UseSharedCompilation=false')
-if (-not ($Publish -or $Package) -and ($null -ne $MajorVersion -or $FatalBugFix -or $FeatureRelease -or $ResetPatch)) {
+if (-not ($Publish -or $Package) -and ($null -ne $MajorVersion -or $FatalBugFix -or $FeatureRelease -or $ResetPatch -or $ReissueMinorVersion)) {
     throw 'Manual version changes require -Publish or -Package.'
 }
 
@@ -32,7 +33,7 @@ if ($Publish -or $Package) {
         $ReleaseLock = [IO.File]::Open((Join-Path $ProjectRoot 'Build\ReleaseVersion.lock'), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
     } catch { throw 'Another release owns the version lock; wait for it to finish.' }
     try {
-    $ReleasePlan = Get-ReleasePlan -SourceRoot $SourceRoot -MajorVersion $MajorVersion -FatalBugFix:$FatalBugFix -FeatureRelease:$FeatureRelease -ResetPatch:$ResetPatch
+    $ReleasePlan = Get-ReleasePlan -SourceRoot $SourceRoot -MajorVersion $MajorVersion -FatalBugFix:$FatalBugFix -FeatureRelease:$FeatureRelease -ResetPatch:$ResetPatch -ReissueMinorVersion:$ReissueMinorVersion
     $VersionArguments = @(('-p:Version=' + $ReleasePlan.Version), '-p:IncludeSourceRevisionInInformationalVersion=false')
     $PublishDirectory = Join-Path $ProjectRoot 'Publish\CDirWinX64'
     $Executable = Join-Path $PublishDirectory 'CDir.exe'
@@ -52,6 +53,9 @@ if ($Publish -or $Package) {
         'publish', $ProjectFile, '-c', $Configuration, '--no-build', '-r', 'win-x64', '--self-contained', 'true',
         '-p:PublishSingleFile=false', '-p:PublishTrimmed=false', '-p:DebugType=None', '-p:DebugSymbols=false', '-o', $PublishDirectory
     ) -AdditionalArguments ($BuildArguments + $VersionArguments)
+    # Both apphosts load CDir.dll. A separate executable name keeps the
+    # recovery monitor out of the normal user-window process discovery.
+    Copy-Item -LiteralPath $Executable -Destination (Join-Path $PublishDirectory 'CDirRecovery.exe') -Force
     # Remove retired integration binaries left behind by publishing over an older release.
     $RemovedIntegrationFiles = @('CDirShellLauncher.exe', 'CDirShellLauncher.dll', 'CDirShellLauncher.deps.json', 'CDirShellLauncher.runtimeconfig.json')
     $RemovedIntegrationArchive = Join-Path $ProjectRoot ('Trash/RetiredIntegration-' + [Guid]::NewGuid().ToString('N') + '/Publish/CDirWinX64')

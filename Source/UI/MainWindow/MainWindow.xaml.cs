@@ -132,6 +132,7 @@ public partial class MainWindow : Window
         // them synchronously on unlock waits for the recovering compositor.
         Activated += (_, _) =>
         {
+            FileViewIdleWork.For(this.Dispatcher).DeferForActivation();
             this.LastActivatedUtc = DateTimeOffset.UtcNow;
             if (this.TrackInstances && !this.TabWindowDragActive) Task.Run(PathMarks.Reload);
         };
@@ -158,6 +159,7 @@ public partial class MainWindow : Window
                 if (this.TrackInstances) Source.AddHook(this.NativeTabPreviewMessage);
             }
             this.WorkAreaBounds = new WindowWorkArea(this);
+            WindowAppearance.UseSquareCorners(this);
             WindowAppearance.UseNeutralShadowFrame(this);
             if (!this.TabWindowDragActive) this.EnsureTrayIcon();
         };
@@ -169,13 +171,10 @@ public partial class MainWindow : Window
             // Closing already saved the live controls. RestoreBounds is empty
             // after WmDestroy for maximized/minimized windows and cannot be serialized.
             this.WorkspaceClosed = true;
-            this.WorkspaceTimer?.Stop();
-            if (!this.SessionIsEnding) this.SessionStore?.Discard();
+            if (!this.SessionIsEnding && !this.PreserveRecoveryOnClose) this.SessionStore?.Discard();
             this.TrayIcon?.Dispose();
             this.WorkAreaBounds?.Dispose();
             foreach (var Page in this.Tabs) Page.DisposePage();
-            if (this.TrackInstances && !this.SessionIsEnding && !this.TabWindowDragActive && UserWindows().FirstOrDefault() is { } Remaining)
-                this.Dispatcher.BeginInvoke(() => Remaining.PersistWorkspaceNow(), System.Windows.Threading.DispatcherPriority.Background);
         };
     }
 
@@ -196,18 +195,10 @@ public partial class MainWindow : Window
         if (Page.HasDeferredWorkspace) Page.Visibility = Visibility.Collapsed;
         var Index = InsertAt ?? this.Tabs.Count;
         this.Tabs.Insert(Index, Page);
-        Page.PropertyChanged += this.TabPropertyChanged;
         (Destination ?? this.ActivePane).MountTab(Page);
         this.Headers.Insert(Index, Header ?? new TabHeader(Page));
         if (UpdateHeaders) this.RefreshTabHeaders();
         if (Activate) this.SelectTab(Page);
-    }
-
-    private void TabPropertyChanged(object? Sender, PropertyChangedEventArgs E)
-    {
-        if (E.PropertyName == nameof(ExplorerTab.IsTabSelected) || Sender is ExplorerTab { HasDeferredWorkspace: true })
-            this.QueueWorkspaceSave();
-        else this.PersistWorkspaceNow();
     }
 
     internal ExplorerTab AddTab(string? InitialPath = null)
@@ -221,7 +212,8 @@ public partial class MainWindow : Window
     internal void SelectTab(ExplorerTab Page)
     {
         if (!this.Tabs.Contains(Page) || ReferenceEquals(Page, this.PendingNativeTab)) return;
-        this.NoteTabPreloadActivity();
+        if (!ReferenceEquals(this.ActiveTab, Page))
+            FileViewIdleWork.For(this.Dispatcher).DeferForTabSwitch();
         this.ActiveTab?.DismissSearchTips();
         this.ActivatePane(this.PaneFor(Page));
         this.ActiveTab = Page;
@@ -242,7 +234,6 @@ public partial class MainWindow : Window
             this.QueueSelectedTabReveal();
             Page.RestoreTabFocus();
         }
-        this.QueueWorkspaceSave();
     }
 
     private bool SelectedTabRevealQueued;
@@ -275,6 +266,7 @@ public partial class MainWindow : Window
     private void PresentTab(ExplorerTab Page)
     {
         var Pane = this.PaneFor(Page);
+        if (ReferenceEquals(Pane.Presented, Page) && Page.IsHitTestVisible) return;
         Page.SetTabSelected(true);
         Page.Visibility = Visibility.Visible;
         var Interactive = !Page.HasDeferredWorkspace || Page.CanPresentTabContent;
@@ -312,7 +304,6 @@ public partial class MainWindow : Window
         var WasSelected = ReferenceEquals(Pane.Selected, Page);
         var WasActive = ReferenceEquals(Page, this.ActiveTab);
         if (Dispose) Page.DisposePage();
-        Page.PropertyChanged -= this.TabPropertyChanged;
         Pane.TabPages.Children.Remove(Page);
         this.Tabs.Remove(Page);
         this.Headers.Remove(this.Headers.Single(Header => ReferenceEquals(Header.Page, Page)));
@@ -331,7 +322,6 @@ public partial class MainWindow : Window
             if (!this.ClosingTabBatch && this.ActiveTab is { } Active) this.SelectTab(Active);
         }
         if (!this.ClosingTabBatch) this.RefreshTabHeaders();
-        this.PersistWorkspaceNow();
     }
 
     internal async Task SynchronizePreferencesAsync(ExplorerTab Source)
@@ -354,7 +344,6 @@ public partial class MainWindow : Window
         foreach (var Page in this.Tabs.ToArray())
             if (!ReferenceEquals(Page, Source)) Page.ApplySharedUIPreferences(this.SharedUIPreferences);
         this.UpdatePinnedTabLayout(Source.PageSettings.SeparatePinnedTabs);
-        this.PersistWorkspaceNow();
     }
 
     internal static void SynchronizeSidebarCategories(ExplorerTab Source)
@@ -436,7 +425,7 @@ public partial class MainWindow : Window
         if (Command == "CloseTab") { this.CloseTab(Header.Page); return; }
         var SelectAnchor = this.ActiveTab is null || Targets.Contains(this.ActiveTab);
         // Close the complete set before rebuilding headers, revealing a survivor,
-        // or serializing it. Per-tab saves otherwise repeatedly scan all remaining trees.
+        // or revealing a partially updated layout.
         this.ClosingTabBatch = true;
         try
         {
@@ -447,7 +436,6 @@ public partial class MainWindow : Window
         finally
         {
             this.ClosingTabBatch = false;
-            this.PersistWorkspaceNow();
         }
     }
     private void SelectTabClick(object Sender, RoutedEventArgs E)
@@ -686,8 +674,10 @@ public partial class MainWindow : Window
             (Busy ?? this.ActiveTab)?.ShowBusyCloseNotice();
             return;
         }
+        if (this.TrackInstances && UserWindows().Any(Window => !ReferenceEquals(Window, this))) return;
         if (this.CheckExitPeers() || !this.ChooseExitPersistence()) { E.Cancel = true; return; }
         this.ActiveTab?.PersistPageSettings();
-        this.PersistWorkspaceNow();
+        if (!this.PersistWorkspaceNow() && this.SaveOnExit != false)
+            this.PreserveRecoveryOnClose = this.PersistInterruptedWorkspace();
     }
 }

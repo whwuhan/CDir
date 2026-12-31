@@ -32,7 +32,6 @@ public partial class ExplorerTab
         if (this.WindowClosed || !this.IsDetailsView) return;
         ++this.ColumnFitVersion;
         this.FitVisibleColumns();
-        this.HostWindow.PersistWorkspaceNow();
     }
 
     private void FitVisibleColumns()
@@ -64,7 +63,6 @@ public partial class ExplorerTab
         if (Version != this.NavigationVersion || Search != this.SearchVersion
             || !this.Settings.AutoFitColumnsOnNavigation || this.WindowClosed) return;
         await this.FitVisibleColumnsAsync(Version);
-        this.HostWindow.PersistWorkspaceNow();
     }
 
     private int ColumnFitVersion;

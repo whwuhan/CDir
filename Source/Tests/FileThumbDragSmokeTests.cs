@@ -23,7 +23,10 @@ public partial class ExplorerTab
         AppMain.RecordSmokeProgress("File thumb: creating 50,000 owned file entries");
         await Task.Run(() =>
         {
-            for (var Index = 0; Index < FileCount; Index++)
+            const int FolderCount = 512;
+            for (var Index = 0; Index < FolderCount; Index++)
+                Directory.CreateDirectory(Path.Combine(Folder, $"Folder {Index:00000}"));
+            for (var Index = FolderCount; Index < FileCount; Index++)
                 File.WriteAllBytes(Path.Combine(Folder, $"Item {Index:00000}.txt"), []);
         });
 
@@ -52,6 +55,8 @@ public partial class ExplorerTab
             var OriginalView = this.View;
             Thumb.RaiseEvent(new DragStartedEventArgs(0, 0) { RoutedEvent = Thumb.DragStartedEvent });
             Check(this.FileThumbScroll is not null, "The scrollbar holds pending file batches while the live list scrolls");
+            Check((bool)Grid.GetValue(ShellIcon.DeferPathRequestsProperty),
+                "A cold viewport defers per-path shell icon requests during fast thumb movement");
 
             void Send(double Offset) => ScrollBar.ScrollToVerticalOffsetCommand.Execute(Offset, Bar);
             var Frames = new List<double>();
@@ -103,7 +108,11 @@ public partial class ExplorerTab
             }
 
             Send(Final);
-            await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
+            var FinalDeadline = Environment.TickCount64 + 2000;
+            while ((Math.Abs(Viewer.VerticalOffset - Final) >= .01
+                || Grid.ItemContainerGenerator.ContainerFromIndex((int)Final) is null)
+                && Environment.TickCount64 < FinalDeadline)
+                await Task.Delay(15);
             var HeldRow = Grid.ItemContainerGenerator.ContainerFromIndex((int)Final) as DataGridRow;
             Check(HeldRow is not null && Math.Abs(Viewer.VerticalOffset - Final) < .01 && this.FileThumbScroll is not null,
                 "The original DataGrid draws the destination row while the thumb is still held");
@@ -134,6 +143,8 @@ public partial class ExplorerTab
             Thumb.RaiseEvent(new DragCompletedEventArgs(0, 0, false) { RoutedEvent = Thumb.DragCompletedEvent });
             await Release.WaitAsync(TimeSpan.FromSeconds(3));
             await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
+            Check(!(bool)Grid.GetValue(ShellIcon.DeferPathRequestsProperty),
+                "Releasing the thumb resumes shell icon requests for settled rows");
             var EndRow = Grid.ItemContainerGenerator.ContainerFromIndex((int)Final) as DataGridRow;
             Check(ReferenceEquals(EndRow, HeldRow) && ReferenceEquals(OriginalView, this.View)
                 && Math.Abs(Viewer.VerticalOffset - Final) < .01

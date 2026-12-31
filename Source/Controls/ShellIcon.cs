@@ -11,6 +11,37 @@ namespace CDir.Controls;
 /// <summary>Loads a Windows Shell icon without blocking navigation or recycled item containers.</summary>
 public sealed class ShellIcon : Image
 {
+    internal static readonly DependencyProperty DeferPathRequestsProperty = DependencyProperty.RegisterAttached(
+        "DeferPathRequests", typeof(bool), typeof(ShellIcon),
+        new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.Inherits, (Target, Args) =>
+        {
+            if (!(bool)Args.NewValue && Target is ShellIcon { NeedsRefresh: true } Icon) Icon.QueueRefresh();
+        }));
+
+    public static readonly DependencyProperty IsInFileViewportProperty = DependencyProperty.RegisterAttached(
+        "IsInFileViewport", typeof(bool), typeof(ShellIcon),
+        new FrameworkPropertyMetadata(true, FrameworkPropertyMetadataOptions.Inherits, (Target, Args) =>
+        {
+            if (Target is not ShellIcon { IsLoaded: true } Icon) return;
+            Icon.NeedsRefresh = true;
+            Icon.RetryCount = 0;
+            if ((bool)Args.NewValue && Icon.IsVisible) Icon.QueueRefresh();
+            else Icon.CancelLoad();
+        }));
+
+    public static bool GetIsInFileViewport(DependencyObject Target) => (bool)Target.GetValue(IsInFileViewportProperty);
+    public static void SetIsInFileViewport(DependencyObject Target, bool Value) => Target.SetValue(IsInFileViewportProperty, Value);
+
+    internal static readonly DependencyProperty ThumbnailLoadModeProperty = DependencyProperty.RegisterAttached(
+        "ThumbnailLoadMode", typeof(ShellIconService.ThumbnailLoadMode), typeof(ShellIcon),
+        new FrameworkPropertyMetadata(default(ShellIconService.ThumbnailLoadMode), FrameworkPropertyMetadataOptions.Inherits,
+            (Target, _) =>
+            {
+                if (Target is ShellIcon { IsLoaded: true, ShowThumbnails: true, IsDirectory: false } Icon
+                    && (Icon.NeedsRefresh || Icon.PendingLoad is not null))
+                    Icon.QueueRefresh();
+            }));
+
     public static readonly DependencyProperty VersionStatusProperty = DependencyProperty.Register(
         nameof(VersionStatus), typeof(VersionStatus), typeof(ShellIcon),
         new FrameworkPropertyMetadata(VersionStatus.None, FrameworkPropertyMetadataOptions.AffectsRender, VersionStatusChanged));
@@ -222,7 +253,7 @@ public sealed class ShellIcon : Image
     private void QueueRefresh()
     {
         this.CancelLoad();
-        if (!this.IsLoaded || !this.IsVisible) return;
+        if (!this.IsLoaded || !this.IsVisible || !GetIsInFileViewport(this)) return;
         if (this.RefreshQueued) return;
         this.RefreshQueued = true;
         this.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () =>
@@ -243,7 +274,7 @@ public sealed class ShellIcon : Image
     private async void RefreshIcon()
     {
         this.CancelLoad();
-        if (!this.IsLoaded || !this.IsVisible) return;
+        if (!this.IsLoaded || !this.IsVisible || !GetIsInFileViewport(this)) return;
         if (this.HideWhenEmpty && string.IsNullOrWhiteSpace(this.Path))
         {
             this.Source = null;
@@ -259,29 +290,40 @@ public sealed class ShellIcon : Image
         var Fallback = this.IsDrive
             ? ShellIconService.GetDriveFallbackIcon(PixelSize)
             : ShellIconService.GetFallbackIcon(this.IsDirectory, PixelSize);
-        var Cancellation = new CancellationTokenSource();
-        this.PendingLoad = Cancellation;
         var Thumbnails = this.ShowThumbnails && !this.IsDirectory && PixelSize > 32 && this.IconSize > 16;
         // Retain the same path's icon across open/closed folder state and cache
         // invalidations so Quick Access and tree folders never flash to stock icons.
         var Identity = new IconIdentity(this.Path, this.IsDirectory, this.IsDrive, Thumbnails);
         var RetainImage = this.Source is not null && this.DisplayedIdentity == Identity;
+        if ((bool)this.GetValue(DeferPathRequestsProperty))
+        {
+            if (!RetainImage) this.Source = Fallback;
+            // The displayed identity still belongs to the old path. Leave it
+            // unset for the fallback so the settled row requests its own icon.
+            if (!RetainImage) this.DisplayedIdentity = null;
+            this.NeedsRefresh = true;
+            return;
+        }
+        var Cancellation = new CancellationTokenSource();
+        this.PendingLoad = Cancellation;
+        var Mode = Thumbnails ? (ShellIconService.ThumbnailLoadMode)this.GetValue(ThumbnailLoadModeProperty) : default;
         this.DisplayedIdentity = Identity;
         try
         {
-            var Pending = ShellIconService.GetIconResultAsync(this.Path, this.IsDirectory, PixelSize, this.OpenFolder, Thumbnails, this.ThumbnailStamp, Cancellation.Token);
+            var Pending = ShellIconService.GetIconResultAsync(this.Path, this.IsDirectory, PixelSize, this.OpenFolder,
+                Thumbnails, this.ThumbnailStamp, Cancellation.Token, Mode);
             // A cache hit paints immediately, without flashing a generic icon.
             if (Pending.IsCompletedSuccessfully)
             {
                 if (this.IsLoaded && this.IsVisible && Version == this.LoadVersion)
-                    this.ApplyLoadResult(Pending.Result, Fallback, RetainImage, Generation, Version);
+                    this.ApplyLoadResult(Pending.Result, Fallback, RetainImage, Generation, Version, Mode.CacheOnly);
                 return;
             }
             // Keep a same-file image while refreshing its timestamp/size. Falling
             // back to a square stock icon can resize a wide preview and shift its
             // neighboring text on every external write. Recycled paths still clear.
             if (!RetainImage) this.Source = Fallback;
-            if (Thumbnails && !RetainImage)
+            if (Thumbnails && !Mode.CacheOnly && !RetainImage)
             {
                 // The fast icon lane provides a sharp associated-type icon while
                 // the independent preview workers wait for a media provider.
@@ -295,7 +337,7 @@ public sealed class ShellIcon : Image
             }
             var Result = await Pending;
             if (this.IsLoaded && this.IsVisible && Version == this.LoadVersion)
-                this.ApplyLoadResult(Result, Fallback, RetainImage, Generation, Version);
+                this.ApplyLoadResult(Result, Fallback, RetainImage, Generation, Version, Mode.CacheOnly);
         }
         catch (OperationCanceledException) { }
         catch (Exception)
@@ -309,8 +351,14 @@ public sealed class ShellIcon : Image
         }
     }
 
-    private void ApplyLoadResult(ShellIconService.ShellIconLoadResult Result, ImageSource? Fallback, bool RetainImage, long Generation, int Version)
+    private void ApplyLoadResult(ShellIconService.ShellIconLoadResult Result, ImageSource? Fallback, bool RetainImage, long Generation, int Version, bool CacheOnly)
     {
+        if (CacheOnly && (Result.Image is null || Result.Retryable))
+        {
+            this.NeedsRefresh = true;
+            if (!RetainImage) this.Source = Fallback;
+            return;
+        }
         if (!Result.Retryable)
         {
             this.Source = Result.Image ?? Fallback;

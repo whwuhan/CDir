@@ -10,7 +10,7 @@ Built with C#, WPF, and .NET 10, CDir supports English, 简体中文, 日本語,
 
 Select files in the main panel and press Space to open them with their Windows default apps. If no app is associated, Windows shows its app picker. Customize, clear, or reset Open With Default App under Preferences > Keyboard Shortcuts. The built-in text editor has been removed. F5 keeps the selected sidebar tree when a folder and its parent are both bookmarked, and scrolls the exact selected folder header into view below pinned category and ancestor headers. Shortcut preferences remain grouped by function and searchable by action, key, or group.
 
-![CDir v3.8.29 interface preview](Docs/Images/CDirPreview.png)
+![CDir v3.11.1 interface preview](Docs/Images/CDirPreview.png)
 
 ### Opening CDir
 
@@ -27,8 +27,8 @@ The target platforms are **Windows 10 / Windows 11, 64-bit**. Builds and automat
 
 1. Save [CDirUpdate.bat](Script/CDirUpdate.bat) and open it in a text editor.
 2. Edit `set "CDIR_INSTALL_DIR=E:\CDir"` near the top of the script. To update, enter the folder that already contains `CDir.exe`. For a first installation, enter the folder where you want `CDir.exe` to be installed. Keep the surrounding quotes and save the script.
-3. Double-click `CDirUpdate.bat`. It downloads the latest stable Windows x64 ZIP from GitHub Releases to your `%USERPROFILE%\Downloads` folder.
-4. When the script displays `Extracted to` and reaches the key prompt without an error, press any key and open `CDir.exe` in the installation folder.
+3. Double-click `CDirUpdate.bat`. It downloads the latest stable Windows x64 ZIP to `%USERPROFILE%\Downloads` and shows the download speed, total size, and percentage.
+4. When the script displays `Update complete`, press any key to close the console. If the update closed CDir, it reopens CDir automatically. Otherwise, open `CDir.exe` from the installation folder when you need it.
 
 Before extracting, the script tries to close running CDir instances whose executable path matches the installation folder. It may force them to exit if they stay open. Finish any file operations in CDir before updating.
 
@@ -38,9 +38,9 @@ The script extracts the release files directly into the installation folder and 
 
 - Sidebar and status-bar drive meters share a one-screen-pixel frame with no inner gap. Usage colors are green `#079C19`, orange `#FFBF00`, and red `#FF3800`.
 
-- The top-right View Options dropdown includes Group By: Name, Date Modified, Type, Size, Ascending, Descending, and (None). Group headers show item counts; (None) restores the flat list. The dropdown and blank-space context menu share the same grouping state. Search and file selection are preserved, and each tab restores its grouping field and direction with the workspace. Large grouped lists and icon views load only visible items.
+- The top-right View Options dropdown includes Group By: Name, Date Modified, Type, Size, Ascending, Descending, and (None). Type groups files by extension, so .mp4 and .mov appear in separate groups. Group headers show item counts; (None) restores the flat list. The dropdown and blank-space context menu share the same grouping state. Search and file selection are preserved, and each tab restores its grouping field and direction with the workspace. Large grouped lists and icon views load only visible items.
 - Blank-space menus match Windows File Explorer: View, Sort By and Group By (listing every column in the column menu, shown or hidden), Refresh, Customize This Folder, Paste, Paste Shortcut and Windows Undo/Redo, with captions taken from Windows in its display language, alongside installed Shell extensions. Medium and larger items use Windows image/video thumbnails. Reset Folder View restores ungrouped Details for the current folder only. Use Apply View To All Subfolders to copy the current view, icon size, and grouping to every descendant, including future folders.
-- Large items use high-resolution system icons. Image and video previews in view load first while file-type icons fill in during loading. CDir then warms offscreen previews one at a time, starting just beyond the visible items. Open folders can temporarily exceed the shared 128 MiB thumbnail cache budget. When you leave a folder, CDir trims any excess from the least recently used previews outside the folders still open in the file panes.
+- Large items use high-resolution system icons. Visible image and video previews load first, while a spare worker preloads up to three screens in the scroll direction and one screen behind before continuing through the folder. Scrollbar dragging uses cached previews. When you release the scrollbar, up to three workers fill in the new viewport. Open folders can temporarily exceed the shared 128 MiB thumbnail cache budget. When you leave a folder, CDir trims any excess from the least recently used previews outside the folders still open in the file panes.
 
 - The dropdown to the right of search offers Extra Large Icons, Large Icons, Medium Icons, Small Icons, List, Details, Tiles, and Content above Show Hidden Items. Each folder remembers its view across navigation and restarts, including when opened in another tab. Alt+E and automatic column fitting act only in Details. My Computer uses fixed ascending drive-letter order with a light-gray, inactive sort arrow; directory-tree drive usage bars are thicker.
 
@@ -198,7 +198,7 @@ The title bar shows `vmajor.minor.patch` next to CDir, starting with a `v0.0.0` 
 
 Major is controlled manually and changes only on explicit user instruction, by editing the first component of `<Version>` or using `-MajorVersion`; it can be raised or lowered and never advances automatically. Changing major resets minor and patch to 0, so that release is exactly major.0.0; this takes precedence over automatic increments and other release flags. Use `-FatalBugFix` for actual fatal crashes, hangs, or interference with other applications; it increases minor after success. Temporary browsing-window unavailability during a file operation alone does not qualify. Use `-FeatureRelease` only when the user explicitly requests a minor increase for a major new feature. Ordinary features, fixes, and UI edits leave minor unchanged.
 
-Patch is fully automatic and increases only after changed source/configuration is successfully released. A minor release normally increments patch. When the user explicitly requests a reset, add `-ResetPatch` to the minor release flags to publish with patch 0. Combining fatal-fix and feature flags increases minor once. For example, an ordinary change after `v0.0.5` releases as `v0.0.6`; a fatal fix or explicitly requested feature release becomes `v0.1.6`. Tests and publication must use the same candidate-version flags.
+An ordinary release of changed source increments patch after successful publication. Every minor increment automatically resets patch to 0. Combining fatal-fix and feature flags increments minor only once. An ordinary change after `v0.0.5` releases as `v0.0.6`. A fatal fix or explicitly requested feature release becomes `v0.1.0`. Use `-ReissueMinorVersion` only when the user explicitly requests a correction of the latest published minor release to patch 0. Tests and publication must use the same candidate-version flags.
 
 ```powershell
 .\Source\Scripts\Test.ps1 -UIGroup language -PublishConfiguration -MajorVersion 1
@@ -280,7 +280,7 @@ CDir 使用 C#、WPF 和 .NET 10 构建，支持 English、简体中文、日本
 
 在主面板选中文件后按空格，使用 Windows 默认程序打开；没有关联程序时显示系统的打开方式选择器。可在“偏好设置 → 快捷键 → 使用默认程序打开”中自定义、清除或恢复快捷键。内置文本编辑器已移除。同一分类同时收藏父目录和子目录时，F5 保持之前点击的目录树，不再展开其他同路径入口，并滚动到具体选中节点，避免被固定的分类和祖先标题遮挡。快捷键页继续按功能分组，支持按动作、组合键或分组名称搜索。
 
-![CDir v3.8.29 界面预览](Docs/Images/CDirPreview.png)
+![CDir v3.11.1 界面预览](Docs/Images/CDirPreview.png)
 
 ### 打开 CDir
 
@@ -297,8 +297,8 @@ CDir 使用 C#、WPF 和 .NET 10 构建，支持 English、简体中文、日本
 
 1. 保存 [CDirUpdate.bat](Script/CDirUpdate.bat)，用文本编辑器打开。
 2. 修改脚本开头的 `set "CDIR_INSTALL_DIR=E:\CDir"`。更新时填写现有 `CDir.exe` 所在的文件夹，首次安装时填写希望安装到的文件夹。保留外层双引号，然后保存脚本。
-3. 双击 `CDirUpdate.bat`。脚本会从 GitHub Releases 下载最新的 Windows x64 正式版 ZIP，存到当前用户的 `%USERPROFILE%\Downloads` 文件夹。
-4. 看到 `Extracted to`，且脚本无报错并提示按键时，按任意键关闭窗口，再打开安装目录中的 `CDir.exe`。
+3. 双击 `CDirUpdate.bat`。脚本会从 GitHub Releases 下载最新的 Windows x64 正式版 ZIP 到 `%USERPROFILE%\Downloads`，并显示下载速度、总大小和完成百分比。
+4. 看到 `Update complete` 后，按任意键关闭命令窗口。如果更新时关闭了 CDir，脚本会自动重新打开。若更新前 CDir 未运行，可在需要时从安装目录打开 `CDir.exe`。
 
 解压前，脚本会尝试关闭可执行文件路径与安装位置匹配的 CDir 实例。如果实例仍在运行，脚本可能强制结束它。更新前请先完成 CDir 中正在进行的文件操作。
 
@@ -308,9 +308,9 @@ CDir 使用 C#、WPF 和 .NET 10 构建，支持 English、简体中文、日本
 
 - 侧栏和状态栏用量条统一使用一个屏幕像素的细边框，填充紧贴边框；绿色为 `#079C19`、橙色为 `#FFBF00`、红色为 `#FF3800`。
 
-- 右上角“视图选项”下拉菜单新增“分组依据”：名称、修改日期、类型、大小、递增、递减和“(无)”。组标题显示项目数量，“(无)”恢复普通列表；与空白处右键菜单共用分组状态。分组切换保留搜索和文件选择，重启随工作区恢复各标签页的分组字段及方向。大目录的分组详细列表和图标视图只加载可见项目。
+- 右上角“视图选项”下拉菜单新增“分组依据”：名称、修改日期、类型、大小、递增、递减和“(无)”。按类型分组时，同一种后缀归为一组，例如 .mp4 和 .mov 分开显示。组标题显示项目数量，“(无)”恢复普通列表；与空白处右键菜单共用分组状态。分组切换保留搜索和文件选择，重启随工作区恢复各标签页的分组字段及方向。大目录的分组详细列表和图标视图只加载可见项目。
 - 空白处右键菜单与 Windows 文件资源管理器一致：查看、排序方式与分组依据（列出列选择菜单中的全部列，无论是否显示）、刷新、自定义文件夹、粘贴、粘贴快捷方式及 Windows 撤消/恢复，文字取自 Windows 当前显示语言，并保留本机 Shell 扩展；中等及更大图标使用 Windows 图片/视频缩略图。“重置文件夹视图”仅将当前目录恢复为不分组的详细信息视图。“将当前视图应用到所有子文件夹”会将当前视图、图标大小和分组应用到所有层级的子目录（含未来新建目录）。
-- 大图标使用高分辨率系统图标。图片和视频优先加载屏幕内的缩略图，加载期间显示文件类型图标。随后从屏幕外紧邻的位置开始，在后台逐张预加载。缩略图共享 128 MiB 缓存。当前文件夹的缩略图可暂时超出上限，离开文件夹后如果仍超限，则优先淘汰其他文件夹中最久未使用的缩略图。
+- 大图标使用高分辨率系统图标。图片和视频优先加载屏幕内的缩略图，空闲线程先预加载滚动方向前方最多三屏和后方一屏，再继续处理目录里的其他项目。拖动滚动条时使用已缓存的缩略图，松手后最多用三个线程并行补齐落点视口。缩略图共享 128 MiB 缓存。当前文件夹的缩略图可暂时超出上限，离开文件夹后如果仍超限，则优先淘汰其他文件夹中最久未使用的缩略图。
 
 - 点击搜索框右侧下拉菜单，在“显示隐藏项目”上方选择超大图标、大图标、中等图标、小图标、列表、详细信息、平铺或内容。每个文件夹独立记住视图，切换目录或重启后均恢复，同一文件夹在不同标签页使用相同视图；Alt+E 和自动调整列宽仅在详细信息视图生效。My Computer 固定按盘符升序，排序箭头为不可点击的浅灰色；目录树磁盘用量条稍加粗。
 
@@ -463,11 +463,11 @@ Publish/CDir_WinX64_v<major>.<minor>.<patch>.zip
 Artifacts/CDir_WinX64_v<major>.<minor>.<patch>.zip
 ```
 
-标题栏在 CDir 右侧显示 `v大版本.中版本.小版本`，首次发布建立 `v0.0.0` 基线。版本由 `Source/Version.props` 统一提供，程序标题、程序集和发布包中的 `Release.json` 保持一致。后续 `Source` 中的源码或配置发生变化时，下一次成功发布的小版本自动加 1；同一份代码重复打包、仅构建、运行测试或发布失败都不消耗版本号。版本状态仅在构建、发布及 ZIP 全部成功后写入，并防止同时发布或发布过程中源码变化造成误计数。
+标题栏在 CDir 右侧显示 `v大版本.中版本.小版本`，首次发布建立 `v0.0.0` 基线。版本由 `Source/Version.props` 统一提供，程序标题、程序集和发布包中的 `Release.json` 保持一致。仅构建、运行测试、普通重复打包和发布失败都不消耗版本号。版本状态在构建、发布及 ZIP 全部成功后写入，并防止并发发布或构建期间源码变化造成误计数。
 
 大版本完全由人工控制，只按用户明确指示修改 `Source/Version.props` 中 `<Version>` 的第一段，或在发布时使用 `-MajorVersion`（支持增大和减小），不会自动递增。主版本变更时，次版本和补丁号同时重置为 0，该次发布严格为 major.0.0；此规则优先于自动递增及其他发布选项。修复实际崩溃、卡死、影响其他程序正常运行等严重致命 Bug 时，使用 `-FatalBugFix`，成功后中版本自动加 1；文件操作期间暂时无法操作浏览窗口本身不作为致命 Bug 的判断依据。新增大功能时，只有用户明确要求提升中版本，才使用 `-FeatureRelease` 手动加 1；普通功能、修复和界面修改保持中版本不变。
 
-小版本完全自动管理：只有源码或配置发生变化，下一次成功发布才加 1；同一份源码重复发布或打包、仅构建、运行测试和发布失败都不递增。中版本增加时，小版本默认加 1。用户明确要求清零时，在中版本发布选项中加上 `-ResetPatch`。一次发布同时包含大功能和致命修复时，中版本只加一次。例如 `v0.0.5` 的普通源码更新发布为 `v0.0.6`，致命修复或用户要求升级中版本的大功能发布为 `v0.1.6`。测试和发布须使用相同的候选版本选项。
+普通源码或配置更新成功发布后，小版本自动加 1。中版本每次递增时，小版本自动清零。一次发布同时包含大功能和致命修复时，中版本只加一次。`v0.0.5` 的普通更新发布为 `v0.0.6`，致命修复或用户明确要求提升中版本的功能发布为 `v0.1.0`。只有用户明确要求把最近发布的中版本重新发布为小版本 0 时，才使用 `-ReissueMinorVersion`。测试和发布须使用相同的候选版本选项。
 
 ```powershell
 .\Source\Scripts\Test.ps1 -UIGroup language -PublishConfiguration -MajorVersion 1

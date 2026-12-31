@@ -76,6 +76,7 @@ public partial class ExplorerTab
             A = new MainWindow(SettingsFile, RestoreWorkspace: true) { Owner = this.HostWindow, ShowActivated = false, ShowInTaskbar = false };
             A.Show(); await A.ActiveTab!.WaitUntilReadyAsync(); await A.WorkspaceRestored;
             var Page = A.ActiveTab!;
+            Check(A.PersistWorkspaceNow(), "The instance scenario starts from a saved owned workspace");
             Page.TryAddSidebarCategory("Clone Category");
             Page.AddFoldersToCategory(Page.CustomCategories[0], [new FileEntry { FullPath = Path.Combine(Root, "Tree"), IsDirectory = true }]);
             var CategoryRoot = Page.CustomCategories[0].Folders[0].Node;
@@ -91,10 +92,10 @@ public partial class ExplorerTab
             Extra.SetTabAlias("Second live tab"); A.SelectTab(Page);
             A.MultiInstanceDetected = true;
             var Baseline = File.ReadAllText(SettingsFile);
-            var BaselineWorkspace = File.ReadAllText(SettingsFile + ".workspace.json");
+            var BaselineWorkspace = WorkspaceDeltaStore.ReadText(SettingsFile + ".workspace.json");
             Page.ChangeGridLines(false);
             Check(!A.PersistWorkspaceNow() && File.ReadAllText(SettingsFile) == Baseline
-                && File.ReadAllText(SettingsFile + ".workspace.json") == BaselineWorkspace,
+                && WorkspaceDeltaStore.ReadText(SettingsFile + ".workspace.json") == BaselineWorkspace,
                 "Overlapping instances keep settings and recovery snapshots private until exit approval");
             using (var Server = new InstanceWorkspaceService(() => A.Dispatcher.InvokeAsync(() => A.CaptureWorkspace()).Task))
             {
@@ -129,7 +130,7 @@ public partial class ExplorerTab
             B.ActiveTab!.ChangeGridLines(true);
             await B.ConfirmExitWithPeersAsync([1], _ => Task.FromResult(A.CaptureWorkspace()));
             Check(B.IsVisible && LiveQuestions == 1 && File.ReadAllText(SettingsFile) == Baseline
-                && File.ReadAllText(SettingsFile + ".workspace.json") == BaselineWorkspace,
+                && WorkspaceDeltaStore.ReadText(SettingsFile + ".workspace.json") == BaselineWorkspace,
                 "Different live layouts prompt even if neither instance has changed the shared files");
             // A peer has now saved a genuinely different configuration while both windows were open.
             var External = ReadSettings(SettingsFile);
@@ -144,12 +145,12 @@ public partial class ExplorerTab
             B.ConfirmWorkspaceSave = () => { Questions++; return MessageBoxResult.No; };
             B.RequestExit(); B = null;
             Check(Questions == 2 && File.ReadAllText(SettingsFile) == Baseline
-                && File.ReadAllText(SettingsFile + ".workspace.json") == BaselineWorkspace,
+                && WorkspaceDeltaStore.ReadText(SettingsFile + ".workspace.json") == BaselineWorkspace,
                 "Exit without saving leaves shared settings and workspace unchanged, including the Closed handler");
             A.ConfirmWorkspaceSave = () => MessageBoxResult.Yes;
             A.RequestExit(); A = null;
             Check(!ReadSettings(SettingsFile).ShowGridLines
-                && DurableJsonStore.Read<WorkspaceState>(SettingsFile + ".workspace.json") is { Tabs.Count: 2, ActiveTab: 0 } Saved
+                && WorkspaceDeltaStore.Read(SettingsFile + ".workspace.json") is { Tabs.Count: 2, ActiveTab: 0 } Saved
                 && Saved.Tabs[0].Alias == "Live unsaved tab",
                 "Explicit save on exit publishes both the chosen instance configuration and complete workspace");
         }

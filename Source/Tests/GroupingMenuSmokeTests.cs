@@ -193,11 +193,37 @@ public partial class ExplorerTab
                     .SequenceEqual([Gamma, Beta, Alpha]),
                 "Reopening loads hidden Shell values and restores both group order and sorting within groups without refreshing");
 
+            var Media = Directory.CreateDirectory(Path.Combine(AppMain.SmokeRoot!, "Extension Groups")).FullName;
+            foreach (var Name in new[] { "First.mp4", "Second.MP4", "Third.mov", "Readme" })
+                File.WriteAllText(Path.Combine(Media, Name), "Owned grouping fixture");
+            Directory.CreateDirectory(Path.Combine(Media, "Folder.mp4"));
+            Check(await Page.NavigateAsync(Media), "Open the file extension grouping fixture");
+            await Page.ExecuteBackgroundCommandAsync("CDir.Group.TypeName");
+            await Settle();
+            var Groups = Page.View!.Groups!.Cast<System.Windows.Data.CollectionViewGroup>()
+                .ToDictionary(Group => (string)Group.Name!, Group => Group.Items.Cast<FileEntry>().ToArray());
+            Check(Groups.TryGetValue(".mp4", out var Mp4) && Mp4.Select(Entry => Entry.Name).ToHashSet().SetEquals(["First.mp4", "Second.MP4"])
+                && Groups.TryGetValue(".mov", out var Mov) && Mov.Single().Name == "Third.mov"
+                && Mp4[0].TypeName == Mov[0].TypeName,
+                "Details groups MP4 and MOV separately even when their displayed type is the same");
+            Check(Groups[CDir.Localization.LanguageService.Text("GroupNoExtension")].Single().Name == "Readme"
+                && Groups.Values.Single(Group => Group.Any(Entry => Entry.IsDirectory)).Single().Name == "Folder.mp4",
+                "Extensionless files have a separate group and dotted folder names remain in the folder group");
+            Page.ChangeFileView(FileViewMode.LargeIcons);
+            await Settle();
+            Check(FindVisualChild<FileTilePanel>(Page.FileTiles) is { Grouped: true }
+                && Page.FileTiles.Items.Cast<FileEntry>().Where(Entry => !Entry.IsDirectory && Entry.Extension == ".mp4")
+                    .Select(Entry => Entry.ViewGroup).SequenceEqual([".mp4", ".mp4"])
+                && Page.FileTiles.Items.Cast<FileEntry>().Single(Entry => Entry.Extension == ".mov").ViewGroup == ".mov",
+                "Icon view uses the same case-insensitive extension groups as Details");
+            await Page.NavigateAsync(Root);
+
             Page.FileGroupProperty = ""; Page.FileGroupDescending = false;
             Page.SortProperty = nameof(FileEntry.Size); Page.SortDirection = System.ComponentModel.ListSortDirection.Descending;
             var Entries = Enumerable.Range(0, 10000).Select(Index => new FileEntry
             {
-                Name = $"{(char)('A' + Index % 26)} File {Index:00000}.txt", FullPath = Path.Combine(Root, $"Synthetic {Index:00000}.txt"),
+                Name = $"{(char)('A' + Index % 26)} File {Index:00000}.t{Index % 20:00}", FullPath = Path.Combine(Root, $"Synthetic {Index:00000}.t{Index % 20:00}"),
+                Extension = $".t{Index % 20:00}",
                 TypeName = $"Type {Index % 20:00}", Size = new long[] { 0, 1024, 20000, 2000000, 20000000 }[Index % 5],
                 Modified = DateTime.Today.AddDays(-Index % 400)
             }).ToArray();

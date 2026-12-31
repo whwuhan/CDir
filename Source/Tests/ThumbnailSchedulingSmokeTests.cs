@@ -49,6 +49,7 @@ public partial class ExplorerTab
         await this.WaitForShellIconIdleAsync();
         using var Started = new CountdownEvent(ShellIconService.ThumbnailWorkerCount);
         using var Release = new ManualResetEventSlim();
+        var FirstStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var Seen = new ConcurrentDictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var Held = Enumerable.Range(0, ShellIconService.ThumbnailWorkerCount).Select(Index => Path.Combine(Root, $"Blocked-{Guid.NewGuid():N}-{Index}.png")).ToArray();
         foreach (var FilePath in Held) File.Copy(ImagePath, FilePath);
@@ -64,11 +65,30 @@ public partial class ExplorerTab
                 Seen.AddOrUpdate(FilePath, 1, (_, Value) => Value + 1);
                 if (!Held.Contains(FilePath, StringComparer.OrdinalIgnoreCase)) return;
                 Started.Signal();
+                FirstStarted.TrySetResult();
                 if (!Release.Wait(TimeSpan.FromSeconds(15))) throw new TimeoutException("Owned thumbnail scheduling hold expired.");
             };
-            foreach (var FilePath in Held) Jobs.Add(ShellIconService.GetIconAsync(FilePath, false, ProbePixels, ShowThumbnails: true));
+            Jobs.Add(ShellIconService.GetIconAsync(Held[0], false, ProbePixels, ShowThumbnails: true));
+            await FirstStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var SparePath = Path.Combine(Root, $"Spare worker {Guid.NewGuid():N}.png");
+            File.Copy(ImagePath, SparePath);
+            var Spare = await ShellIconService.PrefetchThumbnailAsync(SparePath, ProbePixels, 0, CancellationToken.None)
+                .WaitAsync(TimeSpan.FromSeconds(5));
+            Check(Spare.Image is BitmapSource && Seen.ContainsKey(SparePath) && !Release.IsSet,
+                "An idle thumbnail worker prefetches while a visible codec call is still running");
+            foreach (var FilePath in Held.Skip(1)) Jobs.Add(ShellIconService.GetIconAsync(FilePath, false, ProbePixels, ShowThumbnails: true));
             Check(await Task.Run(() => Started.Wait(TimeSpan.FromSeconds(5))),
                 "Two bounded STA extraction workers can process independent previews concurrently");
+            var LandingPath = Path.Combine(Root, $"Landing worker {Guid.NewGuid():N}.png");
+            File.Copy(ImagePath, LandingPath);
+            var DuringDrag = await ShellIconService.GetIconResultAsync(LandingPath, false, ProbePixels, ShowThumbnails: true,
+                ThumbnailMode: new(CacheOnly: true)).WaitAsync(TimeSpan.FromSeconds(3));
+            Check(DuringDrag.Image is null && !Seen.ContainsKey(LandingPath),
+                "A cold cache probe during a drag does not extract or store a failed preview");
+            var Landing = await ShellIconService.GetIconResultAsync(LandingPath, false, ProbePixels, ShowThumbnails: true,
+                ThumbnailMode: new(CacheOnly: false, LandingUntil: Environment.TickCount64 + 4000)).WaitAsync(TimeSpan.FromSeconds(3));
+            Check(Landing.Image is BitmapSource && Seen.ContainsKey(LandingPath) && !Release.IsSet,
+                "A settled viewport can use the third extraction worker while the two normal workers are occupied");
             var Timer = Stopwatch.StartNew();
             var TextPath = Path.Combine(Root, "Responsive icon.txt"); File.WriteAllText(TextPath, "Owned icon lane fixture");
             var Icon = await ShellIconService.GetIconAsync(TextPath, false, 96).WaitAsync(TimeSpan.FromSeconds(3));

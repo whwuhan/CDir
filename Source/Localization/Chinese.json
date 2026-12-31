@@ -444,6 +444,7 @@
   "GroupNone": "(无)",
   "GroupMoreColumns": "更多(&M)...",
   "GroupUnspecified": "未指定",
+  "GroupNoExtension": "无后缀",
   "CustomizeFolder": "自定义文件夹(&F)...",
   "OpenInTerminal": "在终端中打开(&T)",
   "GroupToday": "今天",
