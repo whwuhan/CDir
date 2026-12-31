@@ -211,10 +211,9 @@
         </ControlTemplate>
       </Setter.Value></Setter>
     </Style>
-    <SolidColorBrush x:Key="StickyFolderBackground" Color="#DDECFB" />
+    <SolidColorBrush x:Key="StickyFolderBackground" Color="#EFEFEF" />
     <Style x:Key="StickyFolderExpander" TargetType="ToggleButton" BasedOn="{StaticResource DirectoryTreeExpander}">
       <Setter Property="Background" Value="{StaticResource StickyFolderBackground}" />
-      <Setter Property="Foreground" Value="#365A7D" />
       <Style.Triggers>
         <DataTrigger Binding="{Binding Children.Count}" Value="0"><Setter Property="Visibility" Value="Hidden" /></DataTrigger>
       </Style.Triggers>
@@ -795,7 +794,7 @@
                   </ItemsControl>
                 </ScrollViewer>
                 </StackPanel>
-                <Border BorderBrush="#6598C5" BorderThickness="1,1,1,2" IsHitTestVisible="False"
+                <Border BorderBrush="#A6A6A6" BorderThickness="1" SnapsToDevicePixels="True" IsHitTestVisible="False"
                         Visibility="{Binding Visibility, ElementName=StickyRootRow}" />
               </Grid>
             </StackPanel>
