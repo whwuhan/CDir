@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Threading;
+using CDir.Controls;
 using CDir.Models;
 
 namespace CDir.UI;
@@ -20,7 +21,8 @@ public partial class ExplorerTab
         var Root = Directory.CreateDirectory(Path.Combine(AppMain.SmokeRoot!, "Scroll tail")).FullName;
         var Folder = Directory.CreateDirectory(Path.Combine(Root, "Files")).FullName;
         var Empty = Directory.CreateDirectory(Path.Combine(Root, "Empty")).FullName;
-        for (var Index = 0; Index < 80; Index++) File.WriteAllText(Path.Combine(Folder, $"Item {Index:000}.txt"), "Owned scroll fixture");
+        const int FileCount = 152;
+        for (var Index = 0; Index < FileCount; Index++) File.WriteAllText(Path.Combine(Folder, $"Item {Index:000}.txt"), "Owned scroll fixture");
         var SettingsFile = Path.Combine(Root, "Settings.json");
         File.WriteAllText(SettingsFile, JsonSerializer.Serialize(new AppSettings { LastPath = Folder, ExitOnClose = true }));
         var Probe = new MainWindow(SettingsFile) { Owner = this.HostWindow, ShowActivated = false, ShowInTaskbar = false,
@@ -38,6 +40,41 @@ public partial class ExplorerTab
             await Page.WaitUntilReadyAsync(); await Settle();
             var Viewer = FindVisualChild<ScrollViewer>(Page.FileGrid)!;
             var Viewport = FindVisualChild<ScrollContentPresenter>(Viewer)!;
+            async Task WaitForCache()
+            {
+                var Deadline = Environment.TickCount64 + 8000;
+                bool CacheReady() => FindVisualChild<FileListRowsPresenter>(Page.FileGrid)?.IsFolderCacheReady == true;
+                while (!CacheReady() && Environment.TickCount64 < Deadline)
+                    await Task.Delay(30);
+                var Realized = Enumerable.Range(0, Page.FileGrid.Items.Count)
+                    .Where(Index => Page.FileGrid.ItemContainerGenerator.ContainerFromIndex(Index) is DataGridRow).ToArray();
+                var Cache = VirtualizingPanel.GetCacheLength(Page.FileGrid);
+                var CacheUnit = VirtualizingPanel.GetCacheLengthUnit(Page.FileGrid);
+                Check(CacheReady() && Realized.Length == FileCount,
+                    $"Idle passes cache the entire 152-item folder (realized {Realized.Length}, "
+                    + $"first {Realized.FirstOrDefault()}, last {Realized.LastOrDefault()}, cache {Cache} {CacheUnit}, viewport {Viewer.ViewportHeight:0.##})");
+            }
+            await WaitForCache();
+            var FirstRow = Page.FileGrid.ItemContainerGenerator.ContainerFromIndex(0);
+            var VerticalBar = (ScrollBar)Viewer.Template.FindName("PART_VerticalScrollBar", Viewer);
+            var DragThumb = FindVisualChild<Track>(VerticalBar)!.Thumb;
+            DragThumb.RaiseEvent(new DragStartedEventArgs(0, 0) { RoutedEvent = Thumb.DragStartedEvent });
+            try
+            {
+                DragThumb.RaiseEvent(new DragDeltaEventArgs(-1000, 36) { RoutedEvent = Thumb.DragDeltaEvent });
+                await Settle();
+                var DownOffset = Viewer.VerticalOffset;
+                Check(DownOffset > 0, "Dragging far left still scrolls the file list down");
+                DragThumb.RaiseEvent(new DragDeltaEventArgs(1000, -18) { RoutedEvent = Thumb.DragDeltaEvent });
+                await Settle();
+                Check(Viewer.VerticalOffset > 0 && Viewer.VerticalOffset < DownOffset,
+                    "Dragging far right still scrolls the file list up without resetting the drag");
+            }
+            finally
+            {
+                DragThumb.RaiseEvent(new DragCompletedEventArgs(1000, 18, false) { RoutedEvent = Thumb.DragCompletedEvent });
+                await Settle();
+            }
             async Task EndAtTop(string Case)
             {
                 Viewer.ScrollToTop(); await Settle();
@@ -64,7 +101,9 @@ public partial class ExplorerTab
                 var Presenter = FindVisualChild<CDir.Controls.FileListRowsPresenter>(Page.FileGrid)!;
                 var PreviousOffset = Viewer.VerticalOffset;
                 var Monotonic = true;
-                for (var Tick = 0; Tick < 50; Tick++)
+                var WheelSteps = Math.Max(50, (int)Math.Ceiling(
+                    (Page.FileGrid.Items.Count - 1) / (double)Math.Max(1, SystemParameters.WheelScrollLines)));
+                for (var Tick = 0; Tick < WheelSteps; Tick++)
                 {
                     Presenter.MouseWheelDown();
                     await Settle();
@@ -77,7 +116,7 @@ public partial class ExplorerTab
                 Check(Row is not null && Math.Abs(Row.TranslatePoint(new Point(), Viewport).Y) <= 1.5,
                     Case + ": wheel scrolling aligns the final real row with the top of the file viewport");
                 Check(Monotonic && StableScrollbar,
-                    Case + ": fifty downward wheel steps never bounce or change scrollbar range or thumb size");
+                    Case + ": repeated downward wheel steps never bounce or change scrollbar range or thumb size");
                 var Offset = Viewer.VerticalOffset;
                 Viewer.LineDown(); Viewer.PageDown(); await Settle();
                 Check(Math.Abs(Viewer.VerticalOffset - Offset) < .01 && Page.FileGrid.Items.OfType<FileEntry>().Count() == Page.FileGrid.Items.Count,
@@ -92,8 +131,8 @@ public partial class ExplorerTab
                     Case + ": the normal scrollbar end command also places the last row at the top");
             }
             await EndAtTop("Long list");
-            Check(Page.FileGrid.ItemContainerGenerator.ContainerFromIndex(0) is null,
-                "Scrolling to the final row keeps distant rows virtualized");
+            Check(FirstRow is not null && ReferenceEquals(FirstRow, Page.FileGrid.ItemContainerGenerator.ContainerFromIndex(0)),
+                "Scrolling to the final row keeps the original first row cached");
             // Restore a saved fractional offset close to the native end while
             // the viewport is changing, then leave the dispatcher idle.
             Viewer.ScrollToVerticalOffset(Page.FileGrid.Items.Count - 3.5);
@@ -123,6 +162,25 @@ public partial class ExplorerTab
             await Settle();
             Check(Page.FileGrid.Items.Count == 0 && Viewer.VerticalOffset == 0 && Viewer.ScrollableHeight == 0,
                 "An empty folder has no trailing scroll range");
+            var VisibleBeforeOffscreen = false;
+            var SawPartialCache = false;
+            void RecordCacheGrowth(object? Sender, EventArgs Args)
+            {
+                if (Page.FileGrid.Items.Count != FileCount
+                    || Page.FileGrid.ItemContainerGenerator.ContainerFromIndex(0) is not DataGridRow
+                    || Page.FileGrid.ItemContainerGenerator.ContainerFromIndex(FileCount - 1) is not null) return;
+                VisibleBeforeOffscreen = true;
+                SawPartialCache |= Page.FileGrid.ItemContainerGenerator.ContainerFromIndex(64) is DataGridRow;
+            }
+            Page.FileGrid.LayoutUpdated += RecordCacheGrowth;
+            try
+            {
+                Check(await Page.NavigateAsync(Folder, SyncNavigationTree: false), "Reopen the folder after navigating away");
+                await WaitForCache();
+                Check(VisibleBeforeOffscreen && SawPartialCache,
+                    "Reopening a folder draws the visible rows first and grows its offscreen cache in separate passes");
+            }
+            finally { Page.FileGrid.LayoutUpdated -= RecordCacheGrowth; }
         }
         finally { Probe.RequestExit(); }
     }

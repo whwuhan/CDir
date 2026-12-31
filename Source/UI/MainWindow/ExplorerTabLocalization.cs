@@ -273,7 +273,6 @@ public partial class ExplorerTab
             var Json = JsonSerializer.Serialize(this.Settings);
             DurableJsonStore.Write(Destination, Json);
             this.HostWindow.RecordSharedWrite(Destination, Json);
-            this.HostWindow.PersistWorkspaceNow();
             return true;
         }
         catch (Exception Ex) when (Ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) { return false; }

@@ -22,7 +22,8 @@ function Get-ReleasePlan {
         [Nullable[int]]$MajorVersion,
         [switch]$FatalBugFix,
         [switch]$FeatureRelease,
-        [switch]$ResetPatch
+        [switch]$ResetPatch,
+        [switch]$ReissueMinorVersion
     )
     $VersionFile = Join-Path $SourceRoot 'Version.props'
     $Original = [IO.File]::ReadAllText($VersionFile)
@@ -57,15 +58,28 @@ function Get-ReleasePlan {
     $Hash = Get-ReleaseSourceHash -SourceRoot $SourceRoot
     $PreviousHash = [string]$Document.Project.PropertyGroup.LastPublishedSourceHash
     if ($PreviousHash -and $PreviousHash -cnotmatch '^[A-F0-9]{64}$') { throw 'The last published source hash is invalid.' }
-    if (-not $MajorChanged -and $PreviousHash -and $PreviousHash -ne $Hash) {
-        if (-not $ResetPatch -and $Parts[2] -ge 65534) { throw 'The patch version reached its limit; update Version.props before releasing.' }
+    if ($ReissueMinorVersion) {
+        if ($null -ne $MajorVersion -or $FatalBugFix -or $FeatureRelease -or $ResetPatch -or
+            -not $PreviousHash -or $VersionText -ne $PreviousVersion -or $Parts[1] -eq 0) {
+            throw '-ReissueMinorVersion requires the latest published minor version and cannot be combined with other version flags.'
+        }
+        if ($Parts[2] -eq 0 -and $PreviousHash -ne $Hash) {
+            throw 'The latest minor release already has patch zero. Publish new source as a regular release.'
+        }
+        $Parts[2] = 0
+    }
+    elseif (-not $MajorChanged -and $PreviousHash -and $PreviousHash -ne $Hash) {
         # FeatureRelease requires an explicit user request for a major feature.
         # Combining it with a fatal fix still increments minor only once.
         if ($FatalBugFix -or $FeatureRelease) {
             if ($Parts[1] -ge 65534) { throw 'The minor version reached its limit; only the user may change the major version.' }
             $Parts[1]++
+            $Parts[2] = 0
         }
-        if ($ResetPatch) { $Parts[2] = 0 } else { $Parts[2]++ }
+        else {
+            if ($Parts[2] -ge 65534) { throw 'The patch version reached its limit; choose a major or minor release.' }
+            $Parts[2]++
+        }
     }
     [pscustomobject]@{
         Version = $Parts -join '.'

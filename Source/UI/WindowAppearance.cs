@@ -1,6 +1,8 @@
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Windows;
 using System.Windows.Interop;
+using System.Windows.Threading;
 
 namespace CDir.UI;
 
@@ -8,20 +10,20 @@ internal static class WindowAppearance
 {
     private const int WindowCornerPreference = 33;
     private const int DoNotRound = 1;
+    private const int CbtCreateWindow = 3;
+    private const int CbtDestroyWindow = 4;
+    private static readonly Dictionary<IntPtr, DispatcherOperation> PendingDialogCorners = new();
     private static IntPtr DialogHook;
     private static HookProc? DialogHookCallback;
     internal static int ShadowFrameApplicationCount { get; private set; }
+    internal static int CornerApplicationCount { get; private set; }
 
     internal static void Initialize()
     {
         if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)) return;
-        // This thread-local hook also covers native message boxes created by CDir.
-        // It observes activation without changing input, focus, or other applications.
-        DialogHookCallback = (Code, Window, Data) =>
-        {
-            if (Code == 5) UseSquareCorners(Window); // HCBT_ACTIVATE: the native window is fully created.
-            return CallNextHookEx(DialogHook, Code, Window, Data);
-        };
+        // Managed windows apply appearance during source initialization. Native
+        // message boxes do not have that event, so schedule their style on creation.
+        DialogHookCallback = OnDialogWindow;
         DialogHook = SetWindowsHookEx(5, DialogHookCallback, IntPtr.Zero, GetCurrentThreadId()); // WH_CBT
         Application.Current.Exit += (_, _) =>
         {
@@ -29,6 +31,25 @@ internal static class WindowAppearance
             DialogHook = IntPtr.Zero;
             DialogHookCallback = null;
         };
+    }
+
+    private static IntPtr OnDialogWindow(int Code, IntPtr Window, IntPtr Data)
+    {
+        if (Code == CbtCreateWindow)
+        {
+            var ClassName = new StringBuilder(32);
+            if (GetClassName(Window, ClassName, ClassName.Capacity) != 0 && ClassName.ToString() == "#32770")
+            {
+                PendingDialogCorners[Window] = Application.Current.Dispatcher.InvokeAsync(() =>
+                {
+                    PendingDialogCorners.Remove(Window);
+                    UseSquareCorners(Window);
+                }, DispatcherPriority.Background);
+            }
+        }
+        else if (Code == CbtDestroyWindow && PendingDialogCorners.Remove(Window, out var Pending))
+            Pending.Abort();
+        return CallNextHookEx(DialogHook, Code, Window, Data);
     }
 
     internal static void UseSquareCorners(Window Window) => UseSquareCorners(new WindowInteropHelper(Window).Handle);
@@ -54,6 +75,7 @@ internal static class WindowAppearance
     private static void UseSquareCorners(IntPtr Window)
     {
         if (Window == IntPtr.Zero || !OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)) return;
+        CornerApplicationCount++;
         var Preference = DoNotRound;
         _ = DwmSetWindowAttribute(Window, WindowCornerPreference, ref Preference, sizeof(int));
     }
@@ -65,6 +87,8 @@ internal static class WindowAppearance
     private static extern IntPtr SetWindowsHookEx(int Id, HookProc Callback, IntPtr Module, uint Thread);
     [DllImport("user32.dll")]
     private static extern IntPtr CallNextHookEx(IntPtr Hook, int Code, IntPtr Window, IntPtr Data);
+    [DllImport("user32.dll", EntryPoint = "GetClassNameW", CharSet = CharSet.Unicode)]
+    private static extern int GetClassName(IntPtr Window, StringBuilder Buffer, int Capacity);
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool UnhookWindowsHookEx(IntPtr Hook);

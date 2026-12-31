@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Threading;
 using CDir.Models;
 using CDir.Services;
@@ -96,6 +97,56 @@ public partial class ExplorerTab
                 typeof(Window).GetMethod(Method, BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(Probe, [EventArgs.Empty]);
             Check(WindowAppearance.ShadowFrameApplicationCount == FrameCalls && Page.IsHitTestVisible && !Page.Loading,
                 "Repeated activation recovery makes no synchronous DWM frame calls and keeps the file panel usable");
+            await Task.Run(PathMarks.Reload);
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            var MarkRefreshes = 0;
+            void CountMarkRefresh() => MarkRefreshes++;
+            PathMarks.Changed += CountMarkRefresh;
+            try
+            {
+                await Task.Run(PathMarks.Reload);
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                Check(MarkRefreshes == 0, "Activation reload of unchanged path marks does not refresh every cached row");
+            }
+            finally { PathMarks.Changed -= CountMarkRefresh; }
+            if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
+            {
+                CheckSquareWindowCorners(Probe);
+                var Hook = (Delegate)typeof(WindowAppearance).GetField("DialogHookCallback", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
+                var Handle = new WindowInteropHelper(Probe).Handle;
+                var CornerCalls = WindowAppearance.CornerApplicationCount;
+                var NativeActivation = Enumerable.Range(0, 8).Select(_ =>
+                {
+                    var Timer = System.Diagnostics.Stopwatch.StartNew();
+                    Hook.DynamicInvoke(5, Handle, IntPtr.Zero); // HCBT_ACTIVATE on the owned window, without activating it.
+                    return Timer.Elapsed.TotalMilliseconds;
+                }).ToArray();
+                Check(WindowAppearance.CornerApplicationCount == CornerCalls,
+                    "The native activation callback does not make a DWM corner call, and the main window already has square corners");
+                if (AppMain.ScreenshotPath is { } Capture)
+                    File.WriteAllText(Path.Combine(Path.GetDirectoryName(Capture)!, "DwmActivation.json"),
+                        JsonSerializer.Serialize(new { callback_ms = NativeActivation,
+                            corner_writes = WindowAppearance.CornerApplicationCount - CornerCalls }));
+            }
+
+            var IdleWork = FileViewIdleWork.For(Dispatcher);
+            var Turns = new List<(string Work, double Milliseconds)>();
+            var Activation = System.Diagnostics.Stopwatch.StartNew();
+            typeof(Window).GetMethod("OnActivated", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(Probe, [EventArgs.Empty]);
+            var Finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            IdleWork.Enqueue(() => Turns.Add(("Rows", Activation.Elapsed.TotalMilliseconds)));
+            var Obsolete = IdleWork.Enqueue(() => Turns.Add(("Old directory", Activation.Elapsed.TotalMilliseconds)));
+            IdleWork.Cancel(Obsolete);
+            IdleWork.Enqueue(() =>
+            {
+                Turns.Add(("Tab", Activation.Elapsed.TotalMilliseconds));
+                Finished.TrySetResult();
+            });
+            await Dispatcher.InvokeAsync(() => Turns.Add(("Input", Activation.Elapsed.TotalMilliseconds)), DispatcherPriority.Input);
+            await Finished.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Check(Turns.Select(Turn => Turn.Work).SequenceEqual(["Input", "Rows", "Tab"])
+                && Turns[1].Milliseconds >= 220 && Turns[2].Milliseconds - Turns[1].Milliseconds >= 55,
+                "Activation services input before dispatching separate row and tab batches and drops work canceled by directory changes");
 
             WatcherStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
             ReleaseWatcher = new(TaskCreationOptions.RunContinuationsAsynchronously);

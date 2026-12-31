@@ -18,17 +18,17 @@ public static class ShellIconService
     internal const long CacheByteBudget = 96 * 1024 * 1024;
     internal const long ThumbnailCacheByteBudget = 128 * 1024 * 1024;
     internal const int ThumbnailWorkerCount = 2;
-    internal const int PendingCapacity = 128 + 1 + ThumbnailWorkerCount + 1;
     private const int QueueCapacity = 128;
+    private const int PrefetchCapacity = 8;
+    internal const int PendingCapacity = QueueCapacity + PrefetchCapacity + 2 + ThumbnailWorkerCount;
     private const int RequestTimeoutMilliseconds = 2000;
     private const long CacheLifetimeMilliseconds = 300000;
     private const long FailureLifetimeMilliseconds = 10000;
     private static readonly object Sync = new();
     private static readonly AutoResetEvent WorkAvailable = new(false);
-    private static readonly SemaphoreSlim ThumbnailWorkAvailable = new(0);
     private static readonly Queue<IconRequest> Queue = new();
-    private static readonly Queue<IconRequest> ThumbnailQueue = new();
-    private static IconRequest? QueuedPrefetch;
+    private static readonly LinkedList<IconRequest> ThumbnailQueue = new();
+    private static readonly LinkedList<IconRequest> PrefetchQueue = new();
     private static bool PrefetchRunning;
     private static readonly Dictionary<IconKey, IconRequest> Pending = new();
     private static readonly Dictionary<IconKey, LinkedListNode<CacheEntry>> Cache = new();
@@ -50,17 +50,21 @@ public static class ShellIconService
     {
         StartWorker(false, 0);
         for (var Index = 0; Index < ThumbnailWorkerCount; Index++) StartWorker(true, Index);
+        StartWorker(true, ThumbnailWorkerCount, LandingOnly: true);
         AppDomain.CurrentDomain.ProcessExit += (_, _) =>
         {
-            lock (Sync) Stopping = true;
+            lock (Sync)
+            {
+                Stopping = true;
+                Monitor.PulseAll(Sync);
+            }
             WorkAvailable.Set();
-            ThumbnailWorkAvailable.Release(ThumbnailWorkerCount);
         };
     }
 
-    private static void StartWorker(bool Thumbnails, int Index)
+    private static void StartWorker(bool Thumbnails, int Index, bool LandingOnly = false)
     {
-        var Worker = new Thread(() => WorkerMain(Thumbnails)) { IsBackground = true, Name = Thumbnails ? "CDir.Thumbnails." + Index : "CDir.ShellIcons" };
+        var Worker = new Thread(() => WorkerMain(Thumbnails, LandingOnly)) { IsBackground = true, Name = Thumbnails ? "CDir.Thumbnails." + Index : "CDir.ShellIcons" };
         Worker.SetApartmentState(ApartmentState.STA);
         Worker.Start();
     }
@@ -73,7 +77,8 @@ public static class ShellIconService
         static async Task<ImageSource?> UnwrapAsync(Task<ShellIconLoadResult> Task) => (await Task.ConfigureAwait(false)).Image;
     }
 
-    internal static Task<ShellIconLoadResult> GetIconResultAsync(string? Path, bool IsDirectory, int Size = 16, bool OpenFolder = false, bool ShowThumbnails = false, long ThumbnailStamp = 0, CancellationToken CancellationToken = default)
+    internal static Task<ShellIconLoadResult> GetIconResultAsync(string? Path, bool IsDirectory, int Size = 16, bool OpenFolder = false,
+        bool ShowThumbnails = false, long ThumbnailStamp = 0, CancellationToken CancellationToken = default, ThumbnailLoadMode ThumbnailMode = default)
     {
         if (CancellationToken.IsCancellationRequested) return Task.FromCanceled<ShellIconLoadResult>(CancellationToken);
         var Pixels = NormalizeSize(Size);
@@ -88,12 +93,8 @@ public static class ShellIconService
                 return Task.FromResult(new ShellIconLoadResult(Stock, Retryable: false));
             if (Pending.TryGetValue(Key, out var Existing) && !Existing.Abandoned)
             {
-                if (ReferenceEquals(QueuedPrefetch, Existing))
-                {
-                    QueuedPrefetch = null;
-                    Enqueue(Existing, false);
-                }
-                return Subscribe(Existing, CancellationToken);
+                if (RemoveQueuedPrefetch(Existing)) Enqueue(Existing, false);
+                return Subscribe(Existing, CancellationToken, ThumbnailMode);
             }
             if (Stopping) return Task.FromResult(new ShellIconLoadResult(GetCachedStock(Kind, Pixels), Retryable: false));
 
@@ -103,13 +104,11 @@ public static class ShellIconService
             // Cached thumbnails are cheap to probe on the icon lane; only a cache
             // miss is handed to the extraction lanes that can wait on codecs.
             Enqueue(Request, false);
-            return Subscribe(Request, CancellationToken);
+            return Subscribe(Request, CancellationToken, ThumbnailMode);
         }
     }
 
-    // A null task means foreground work is still pending. The caller can retry
-    // later without filling either work queue or occupying a second thumbnail worker.
-    internal static Task<ShellIconLoadResult>? TryPrefetchThumbnail(string Path, int Size, long Stamp, CancellationToken Token)
+    internal static Task<ShellIconLoadResult> PrefetchThumbnailAsync(string Path, int Size, long Stamp, CancellationToken Token)
     {
         Token.ThrowIfCancellationRequested();
         var Normalized = NormalizePath(Path);
@@ -119,47 +118,69 @@ public static class ShellIconService
         {
             if (Stopping || TryGetCached(Key, out _, Promote: false))
                 return Task.FromResult(default(ShellIconLoadResult));
-            if (Pending.Count > 0 || QueuedPrefetch is not null || PrefetchRunning) return null;
+            if (Pending.TryGetValue(Key, out var Existing) && !Existing.Abandoned) return Subscribe(Existing, Token);
+            if (PrefetchQueue.Count >= PrefetchCapacity) return Task.FromResult(new ShellIconLoadResult(null, Retryable: true));
             var Request = new IconRequest(Key, StockIconId.Document, Generation);
             Request.Result = Request.Completion.Task;
-            Pending[Key] = QueuedPrefetch = Request;
-            ThumbnailWorkAvailable.Release();
+            Request.PrefetchNode = PrefetchQueue.AddLast(Request);
+            Pending[Key] = Request;
+            Monitor.PulseAll(Sync);
             return Subscribe(Request, Token);
         }
+    }
+
+    private static bool RemoveQueuedPrefetch(IconRequest Request)
+    {
+        if (Request.PrefetchNode is not { List: not null } Node) return false;
+        PrefetchQueue.Remove(Node);
+        Request.PrefetchNode = null;
+        return true;
     }
 
     private static void Enqueue(IconRequest Request, bool ExtractThumbnail)
     {
         // Called under Sync. Discard canceled entries before evicting an active item.
-        static void DropAbandoned(Queue<IconRequest> Source)
+        while (Queue.TryPeek(out var Probe) && Probe.Abandoned) CompleteDropped(Queue.Dequeue());
+        while (ThumbnailQueue.First is { Value.Abandoned: true } Stale)
         {
-            while (Source.Count > 0 && Source.Peek().Abandoned)
-            {
-                var Stale = Source.Dequeue();
-                if (Pending.TryGetValue(Stale.Key, out var Current) && ReferenceEquals(Current, Stale)) Pending.Remove(Stale.Key);
-                Stale.Completion.TrySetResult(new ShellIconLoadResult(GetCachedStock(Stale.Kind, Stale.Key.Size), Retryable: true));
-            }
+            ThumbnailQueue.RemoveFirst();
+            CompleteDropped(Stale.Value);
         }
-        DropAbandoned(Queue);
-        DropAbandoned(ThumbnailQueue);
         // Prefer newly-visible rows during virtualized scrolling, and mark evicted
         // items retryable so visible controls keep their icon and reload after the burst.
         if (Queue.Count + ThumbnailQueue.Count >= QueueCapacity)
         {
-            var OldQueue = ThumbnailQueue.Count > 0 && (Queue.Count == 0 || ThumbnailQueue.Peek().CreatedAt <= Queue.Peek().CreatedAt) ? ThumbnailQueue : Queue;
-            var Dropped = OldQueue.Dequeue();
-            if (Pending.TryGetValue(Dropped.Key, out var Current) && ReferenceEquals(Current, Dropped)) Pending.Remove(Dropped.Key);
-            Dropped.Completion.TrySetResult(new ShellIconLoadResult(GetCachedStock(Dropped.Kind, Dropped.Key.Size), Retryable: true));
+            if (ThumbnailQueue.First is { } Oldest && (Queue.Count == 0 || Oldest.Value.CreatedAt <= Queue.Peek().CreatedAt))
+            {
+                ThumbnailQueue.RemoveFirst();
+                CompleteDropped(Oldest.Value);
+            }
+            else CompleteDropped(Queue.Dequeue());
         }
-        if (ExtractThumbnail) { ThumbnailQueue.Enqueue(Request); ThumbnailWorkAvailable.Release(); }
+        Request.ProbingThumbnailCache = !ExtractThumbnail && Request.Key.Thumbnail;
+        if (ExtractThumbnail) { ThumbnailQueue.AddLast(Request); Monitor.PulseAll(Sync); }
         else { Queue.Enqueue(Request); WorkAvailable.Set(); }
+    }
+
+    private static void CompleteDropped(IconRequest Request)
+    {
+        if (Pending.TryGetValue(Request.Key, out var Current) && ReferenceEquals(Current, Request)) Pending.Remove(Request.Key);
+        Request.Completion.TrySetResult(new ShellIconLoadResult(GetCachedStock(Request.Kind, Request.Key.Size), Retryable: true));
     }
 
     // Cancellation belongs to a caller, not a shared native request. Recycled rows
     // abandon queued work only after its last subscriber has left.
-    private static Task<ShellIconLoadResult> Subscribe(IconRequest Request, CancellationToken Cancellation)
+    private static Task<ShellIconLoadResult> Subscribe(IconRequest Request, CancellationToken Cancellation, ThumbnailLoadMode Mode = default)
     {
         Request.Consumers++;
+        if (!Mode.CacheOnly) Request.ExtractionConsumers++;
+        var UsesLandingWorker = Mode.LandingUntil > Environment.TickCount64;
+        if (UsesLandingWorker)
+        {
+            Request.LandingConsumers++;
+            Request.LandingUntil = Math.Max(Request.LandingUntil, Mode.LandingUntil);
+            Monitor.PulseAll(Sync);
+        }
         return Wait();
         async Task<ShellIconLoadResult> Wait()
         {
@@ -167,7 +188,21 @@ public static class ShellIconService
             finally
             {
                 lock (Sync)
-                    if (--Request.Consumers == 0 && !Request.Started) Request.Abandoned = true;
+                {
+                    if (!Mode.CacheOnly) Request.ExtractionConsumers--;
+                    if (UsesLandingWorker) Request.LandingConsumers--;
+                    if (--Request.Consumers == 0 && !Request.Started)
+                    {
+                        Request.Abandoned = true;
+                        if (RemoveQueuedPrefetch(Request))
+                        {
+                            if (Pending.TryGetValue(Request.Key, out var Current) && ReferenceEquals(Current, Request))
+                                Pending.Remove(Request.Key);
+                            Request.Completion.TrySetResult(new ShellIconLoadResult(null, Retryable: true));
+                        }
+                        if (Request.Key.Thumbnail) Monitor.PulseAll(Sync);
+                    }
+                }
             }
         }
     }
@@ -208,7 +243,8 @@ public static class ShellIconService
             Pending.Clear();
             Queue.Clear();
             ThumbnailQueue.Clear();
-            QueuedPrefetch = null;
+            PrefetchQueue.Clear();
+            Monitor.PulseAll(Sync);
         }
         // Subscribers may immediately enqueue fresh requests; never invoke them under the cache lock.
         CacheInvalidated?.Invoke(null, EventArgs.Empty);
@@ -232,8 +268,10 @@ public static class ShellIconService
             {
                 if (!Pending.Remove(Key, out var Request)) continue;
                 Request.Abandoned = true;
+                RemoveQueuedPrefetch(Request);
                 Request.Completion.TrySetResult(new ShellIconLoadResult(GetCachedStock(Request.Kind, Request.Key.Size), Retryable: true));
             }
+            Monitor.PulseAll(Sync);
         }
         PathInvalidated?.Invoke(null, Normalized);
     }
@@ -248,7 +286,7 @@ public static class ShellIconService
 
     internal static ShellIconDiagnostics GetDiagnostics()
     {
-        lock (Sync) return new(Cache.Count, Pending.Count, Queue.Count + ThumbnailQueue.Count + (QueuedPrefetch is null ? 0 : 1), Interlocked.Read(ref NativeRequestCount), StockCache.Count, CacheBytes);
+        lock (Sync) return new(Cache.Count, Pending.Count, Queue.Count + ThumbnailQueue.Count + PrefetchQueue.Count, Interlocked.Read(ref NativeRequestCount), StockCache.Count, CacheBytes);
     }
 
     internal static bool SetThumbnailFolder(object Owner, string? Path, bool IncludeSubfolders)
@@ -278,9 +316,35 @@ public static class ShellIconService
         }
     }
 
-    private static void WorkerMain(bool Thumbnails)
+    private static IconRequest? TakeThumbnailRequest(bool LandingOnly, out bool RunningPrefetch)
+    {
+        RunningPrefetch = false;
+        var Node = ThumbnailQueue.First;
+        if (LandingOnly)
+        {
+            var Now = Environment.TickCount64;
+            while (Node is not null && (Node.Value.Abandoned || Node.Value.LandingConsumers == 0 || Node.Value.LandingUntil <= Now))
+                Node = Node.Next;
+        }
+        if (Node is not null)
+        {
+            ThumbnailQueue.Remove(Node);
+            return Node.Value;
+        }
+        // Reserve a normal worker for newly visible items. The extra worker
+        // handles only the landing viewport, never speculative extraction.
+        if (LandingOnly || PrefetchRunning || PrefetchQueue.First is not { } Prefetch
+            || Pending.Values.Any(Item => Item.ProbingThumbnailCache && Item.ExtractionConsumers > 0 && !Item.Abandoned)) return null;
+        var Request = Prefetch.Value;
+        RemoveQueuedPrefetch(Request);
+        PrefetchRunning = RunningPrefetch = true;
+        return Request;
+    }
+
+    private static void WorkerMain(bool Thumbnails, bool LandingOnly)
     {
         var ComResult = CoInitializeEx(IntPtr.Zero, 0x2); // COINIT_APARTMENTTHREADED
+        if (ComResult < 0 && LandingOnly) return;
         try
         {
             if (ComResult < 0) return;
@@ -290,19 +354,25 @@ public static class ShellIconService
 
             while (true)
             {
-                if (Thumbnails) ThumbnailWorkAvailable.Wait();
-                IconRequest? Request;
+                IconRequest? Request = null;
                 var RunningPrefetch = false;
                 lock (Sync)
                 {
+                    if (Thumbnails)
+                        while (!Stopping && (Request = TakeThumbnailRequest(LandingOnly, out RunningPrefetch)) is null)
+                            Monitor.Wait(Sync);
+                    else Queue.TryDequeue(out Request);
                     if (Stopping) break;
-                    var Requests = Thumbnails ? ThumbnailQueue : Queue;
-                    Request = Requests.Count > 0 ? Requests.Dequeue() : null;
-                    if (Request is null && Thumbnails && QueuedPrefetch is { } Prefetch)
+                    if (Thumbnails && Request is { ExtractionConsumers: 0 })
                     {
-                        Request = Prefetch;
-                        QueuedPrefetch = null;
-                        PrefetchRunning = RunningPrefetch = true;
+                        // Disconnect a cache-only waiter before releasing the lock.
+                        // A viewport that settles now must be able to start a new request.
+                        if (Pending.TryGetValue(Request.Key, out var Current) && ReferenceEquals(Current, Request))
+                            Pending.Remove(Request.Key);
+                        if (RunningPrefetch) PrefetchRunning = false;
+                        Request.Completion.TrySetResult(new ShellIconLoadResult(null, Retryable: false));
+                        Monitor.PulseAll(Sync);
+                        continue;
                     }
                     if (Request is not null) Request.Started = true;
                 }
@@ -340,7 +410,7 @@ public static class ShellIconService
                 {
                     if (RunningPrefetch) PrefetchRunning = false;
                     if (NeedsExtraction && Request.Consumers == 0) Request.Abandoned = true;
-                    if (NeedsExtraction && !Request.Abandoned && Request.Consumers > 0 && Request.Generation == Generation && !Stopping)
+                    if (NeedsExtraction && !Request.Abandoned && Request.ExtractionConsumers > 0 && Request.Generation == Generation && !Stopping)
                     {
                         Request.Started = false;
                         Enqueue(Request, true);
@@ -348,12 +418,14 @@ public static class ShellIconService
                     }
                     if (Pending.TryGetValue(Request.Key, out var Current) && ReferenceEquals(Current, Request))
                         Pending.Remove(Request.Key);
-                    if (!Request.Abandoned && !ExpiredInQueue && Request.Key.Path.Length > 0 && Request.Generation == Generation)
+                    if (!NeedsExtraction && !Request.Abandoned && !ExpiredInQueue
+                        && Request.Key.Path.Length > 0 && Request.Generation == Generation)
                     {
                         if (Request.Key.Thumbnail && Succeeded && Icon is not null)
                             ThumbnailCache.Add(Request.Key, Icon);
                         else AddCached(Request.Key, Icon, Succeeded ? CacheLifetimeMilliseconds : FailureLifetimeMilliseconds);
                     }
+                    if (RunningPrefetch || Request.ProbingThumbnailCache) Monitor.PulseAll(Sync);
                 }
                 Request.Completion.TrySetResult(new ShellIconLoadResult(Icon, Retryable: ExpiredInQueue));
             }
@@ -371,10 +443,10 @@ public static class ShellIconService
                 Stopping = true;
                 foreach (var Request in Pending.Values)
                     Request.Completion.TrySetResult(new ShellIconLoadResult(GetCachedStock(Request.Kind, Request.Key.Size), Retryable: false));
-                Pending.Clear(); Queue.Clear(); ThumbnailQueue.Clear(); QueuedPrefetch = null;
+                Pending.Clear(); Queue.Clear(); ThumbnailQueue.Clear(); PrefetchQueue.Clear();
+                Monitor.PulseAll(Sync);
             }
             WorkAvailable.Set();
-            ThumbnailWorkAvailable.Release(ThumbnailWorkerCount);
             if (ComResult >= 0) CoUninitialize();
         }
     }
@@ -717,13 +789,19 @@ public static class ShellIconService
         public long Generation { get; } = Generation;
         public long CreatedAt { get; } = Environment.TickCount64;
         public int Consumers;
+        public int ExtractionConsumers;
+        public int LandingConsumers;
+        public long LandingUntil;
         public bool Started;
         public bool Abandoned;
+        public bool ProbingThumbnailCache;
+        public LinkedListNode<IconRequest>? PrefetchNode;
         public TaskCompletionSource<ShellIconLoadResult> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Task<ShellIconLoadResult> Result { get; set; } = Task.FromResult(new ShellIconLoadResult(null, Retryable: false));
     }
 
     internal readonly record struct ShellIconLoadResult(ImageSource? Image, bool Retryable);
+    internal readonly record struct ThumbnailLoadMode(bool CacheOnly, long LandingUntil = 0);
     internal sealed record ShellIconDiagnostics(int CacheCount, int PendingCount, int QueuedCount, long NativeRequestCount, int StockCacheCount, long CacheBytes = 0);
 
     [Flags]

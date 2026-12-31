@@ -59,7 +59,7 @@ function Export-PublicationWorkspaces {
             LastActivatedUtc=([DateTimeOffset]$State.LastActivatedUtc).ToUniversalTime().ToString('O')
             CapturedAtUtc=[DateTimeOffset]::UtcNow.ToString('O'); Sha256=(Get-FileHash -LiteralPath $SnapshotFile).Hash }
     }
-    foreach ($Name in @('Settings.json','Settings.json.bak','Settings.json.workspace.json','Settings.json.workspace.json.bak')) {
+    foreach ($Name in @('Settings.json','Settings.json.bak','Settings.json.workspace.json','Settings.json.workspace.json.bak','Settings.json.workspace.json.changes')) {
         $File = Join-Path $ProfileDirectory $Name
         if (Test-Path -LiteralPath $File) {
             Copy-Item -LiteralPath $File -Destination (Join-Path $BackupDirectory $Name)
@@ -92,6 +92,8 @@ function Restore-PublicationWorkspace {
     if (($Verified | ConvertTo-Json -Depth 100 -Compress) -cne ($State | ConvertTo-Json -Depth 100 -Compress)) {
         throw 'The preserved publication workspace could not be verified.'
     }
+    $Journal = Join-Path $Capture.ProfileDirectory 'Settings.json.workspace.json.changes'
+    if (Test-Path -LiteralPath $Journal -PathType Leaf) { Remove-Item -LiteralPath $Journal -ErrorAction Stop }
     return $Chosen
 }
 
@@ -101,8 +103,9 @@ function Suspend-PublicationInstances {
     $Instances = @(Get-CimInstance Win32_Process -Filter "Name = 'CDir.exe'" | Where-Object {
         $_.ExecutablePath -and [string]::Equals([IO.Path]::GetFullPath($_.ExecutablePath), $Executable, [StringComparison]::OrdinalIgnoreCase)
     })
-    if ($Instances.Count -eq 0) { return $null }
-    $Capture = Export-PublicationWorkspaces -Executable $Executable -Instances $Instances -BackupDirectory $BackupDirectory
+    $Capture = if ($Instances.Count -gt 0) {
+        Export-PublicationWorkspaces -Executable $Executable -Instances $Instances -BackupDirectory $BackupDirectory
+    }
     foreach ($Instance in $Instances) {
         $Verified = Get-CimInstance Win32_Process -Filter "ProcessId = $($Instance.ProcessId)"
         if (-not $Verified) { continue }
@@ -113,6 +116,13 @@ function Suspend-PublicationInstances {
         Wait-Process -Id $Verified.ProcessId -Timeout 20 -ErrorAction SilentlyContinue
         if (Get-Process -Id $Verified.ProcessId -ErrorAction SilentlyContinue) { throw 'The published instance did not exit.' }
     }
+    $RecoveryExe = Join-Path (Split-Path -Parent $Executable) 'CDirRecovery.exe'
+    foreach ($Monitor in @(Get-CimInstance Win32_Process -Filter "Name = 'CDirRecovery.exe'")) {
+        if ($Monitor.ExecutablePath -ne $RecoveryExe) { continue }
+        Wait-Process -Id $Monitor.ProcessId -Timeout 15 -ErrorAction SilentlyContinue
+        if (Get-Process -Id $Monitor.ProcessId -ErrorAction SilentlyContinue) { throw 'The workspace recovery helper did not exit.' }
+    }
+    if ($null -eq $Capture) { return $null }
     $Saved = Restore-PublicationWorkspace -Capture $Capture
     return [pscustomobject]@{ Executable=$Executable; WasRunning=$true; ProcessIds=@($Instances.ProcessId)
         WorkspaceBackup=$BackupDirectory; PreservedWorkspaceProcessId=$Saved.ProcessId }

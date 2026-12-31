@@ -444,6 +444,7 @@
   "GroupNone": "(None)",
   "GroupMoreColumns": "More...",
   "GroupUnspecified": "Unspecified",
+  "GroupNoExtension": "No Extension",
   "CustomizeFolder": "Customize This Folder...",
   "OpenInTerminal": "Open In Terminal",
   "GroupToday": "Today",

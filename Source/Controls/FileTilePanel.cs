@@ -10,6 +10,8 @@ namespace CDir.Controls;
 // the same geometry, including cells that have not been realized yet.
 public sealed class FileTilePanel : VirtualizingPanel, IScrollInfo
 {
+    internal static readonly RoutedEvent ThumbnailViewportChangedEvent = EventManager.RegisterRoutedEvent(
+        "ThumbnailViewportChanged", RoutingStrategy.Bubble, typeof(RoutedEventHandler), typeof(FileTilePanel));
     public static readonly DependencyProperty GroupedProperty = DependencyProperty.Register(nameof(Grouped), typeof(bool), typeof(FileTilePanel), new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.AffectsMeasure));
     public bool Grouped { get => (bool)GetValue(GroupedProperty); set => SetValue(GroupedProperty, value); }
     private sealed record ItemGroup(string Label, int Start, int Count)
@@ -37,6 +39,9 @@ public sealed class FileTilePanel : VirtualizingPanel, IScrollInfo
     private int Down = 1;
     private int Count;
     private (int First, int Last) RealizedRange;
+    private (int First, int End) ReportedViewport;
+    private int ReportedDirection = 1;
+    internal int ScrollDirection { get; private set; } = 1;
     private int ResizeAnchor = -1;
     public void RevealAfterResize(int Index) { this.ResizeAnchor = Index; InvalidateMeasure(); }
     public Rect ItemBounds(int Index)
@@ -60,7 +65,40 @@ public sealed class FileTilePanel : VirtualizingPanel, IScrollInfo
     }
     private double ActualCellWidth => FullWidth ? Math.Max(1, ViewportWidth) : CellWidth;
     internal int FirstVisibleIndex => this.TileRange(0).First;
-    internal int LastRealizedIndex => this.RealizedRange.Last;
+    private bool ScrollsHorizontally => this.FillDown && !this.Grouped;
+
+    // Item bounds increase monotonically along the scrolling axis, including
+    // across group headers. This keeps viewport lookups independent of folder size.
+    internal (int First, int End) ViewportItems(int ScreensBefore = 0, int ScreensAfter = 0)
+    {
+        var Horizontal = this.ScrollsHorizontally;
+        var Offset = Horizontal ? this.HorizontalOffset : this.VerticalOffset;
+        var Extent = Horizontal ? this.ViewportWidth : this.ViewportHeight;
+        return Extent <= 0 ? (0, 0) : (Boundary(Offset - Extent * ScreensBefore, false), Boundary(Offset + Extent * (ScreensAfter + 1), true));
+
+        int Boundary(double Position, bool End)
+        {
+            var Low = 0;
+            var High = this.Count;
+            while (Low < High)
+            {
+                var Middle = Low + (High - Low) / 2;
+                var Bounds = this.ItemBounds(Middle);
+                var Edge = Horizontal ? End ? Bounds.Left : Bounds.Right : End ? Bounds.Top : Bounds.Bottom;
+                if (End ? Edge < Position : Edge <= Position) Low = Middle + 1;
+                else High = Middle;
+            }
+            return Low;
+        }
+    }
+
+    private void ReportThumbnailViewport((int First, int End) Range)
+    {
+        if (this.ReportedViewport == Range && this.ReportedDirection == this.ScrollDirection) return;
+        this.ReportedViewport = Range;
+        this.ReportedDirection = this.ScrollDirection;
+        this.RaiseEvent(new RoutedEventArgs(ThumbnailViewportChangedEvent));
+    }
 
     protected override Size MeasureOverride(Size Available)
     {
@@ -154,6 +192,7 @@ public sealed class FileTilePanel : VirtualizingPanel, IScrollInfo
                     var Child = (UIElement)Generator.GenerateNext(out var New);
                     if (New)
                     {
+                        ShellIcon.SetIsInFileViewport(Child, false);
                         InsertInternalChild(ChildIndex, Child);
                         Generator.PrepareItemContainer(Child);
                     }
@@ -165,13 +204,17 @@ public sealed class FileTilePanel : VirtualizingPanel, IScrollInfo
 
     protected override Size ArrangeOverride(Size FinalSize)
     {
+        var Range = this.ViewportItems();
         for (var Index = 0; Index < InternalChildren.Count; Index++)
         {
             var Item = ItemContainerGenerator.IndexFromGeneratorPosition(new GeneratorPosition(Index, 0));
             var Bounds = ItemBounds(Item);
             Bounds.Offset(-HorizontalOffset, -VerticalOffset);
-            InternalChildren[Index].Arrange(Bounds);
+            var Child = InternalChildren[Index];
+            ShellIcon.SetIsInFileViewport(Child, Item >= Range.First && Item < Range.End);
+            Child.Arrange(Bounds);
         }
+        this.ReportThumbnailViewport(Range);
         return FinalSize;
     }
     protected override void OnRender(DrawingContext Context)
@@ -263,12 +306,14 @@ public sealed class FileTilePanel : VirtualizingPanel, IScrollInfo
         if (!this.Grouped && Visible.First >= this.RealizedRange.First && Visible.Last <= this.RealizedRange.Last)
             InvalidateArrange();
         else InvalidateMeasure();
+        this.ReportThumbnailViewport(this.ViewportItems());
         ScrollOwner?.InvalidateScrollInfo();
     }
     public void SetHorizontalOffset(double Offset)
     {
         var Next = Math.Clamp(Offset, 0, Math.Max(0, ExtentWidth - ViewportWidth));
         if (HorizontalOffset == Next) return;
+        if (this.ScrollsHorizontally) this.ScrollDirection = Next > this.HorizontalOffset ? 1 : -1;
         HorizontalOffset = Next;
         this.OffsetChanged();
     }
@@ -276,6 +321,7 @@ public sealed class FileTilePanel : VirtualizingPanel, IScrollInfo
     {
         var Next = Math.Clamp(Offset, 0, Math.Max(0, ExtentHeight - ViewportHeight));
         if (VerticalOffset == Next) return;
+        if (!this.ScrollsHorizontally) this.ScrollDirection = Next > this.VerticalOffset ? 1 : -1;
         VerticalOffset = Next;
         this.OffsetChanged();
     }

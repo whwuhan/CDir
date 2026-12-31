@@ -46,23 +46,23 @@ Check ((Get-ReleasePlan -SourceRoot $Fixture).Version -eq '5.0.0') 'Editing the 
 [IO.File]::WriteAllText($VersionFile, '<Project><PropertyGroup><Version>1.0.1</Version><LastPublishedVersion>1.0.1</LastPublishedVersion><LastPublishedSourceHash>' + $Reduced.SourceHash + '</LastPublishedSourceHash></PropertyGroup></Project>')
 [IO.File]::WriteAllText($CodeFile, 'fix a fatal crash or freeze')
 $Fatal = Get-ReleasePlan -SourceRoot $Fixture -FatalBugFix
-Check ($Fatal.Version -eq '1.1.2') 'A fatal bug fix increments minor and patch once without resetting patch or changing major.'
+Check ($Fatal.Version -eq '1.1.0') 'A fatal bug fix increments minor once and resets patch to zero.'
 Check (([xml][IO.File]::ReadAllText($VersionFile)).Project.PropertyGroup.Version -eq '1.0.1') 'Planning a fatal fix consumes neither minor nor patch.'
 $ResetFatal = Get-ReleasePlan -SourceRoot $Fixture -FatalBugFix -ResetPatch
-Check ($ResetFatal.Version -eq '1.1.0') 'An explicit reset bumps minor and starts patch at zero.'
+Check ($ResetFatal.Version -eq $Fatal.Version) 'The legacy patch reset flag still works for a minor release.'
 Check (Rejects { Get-ReleasePlan -SourceRoot $Fixture -ResetPatch }) 'Clearing patch requires an explicit minor release.'
 Complete-ReleaseVersion -Plan $Fatal
-Check ((Get-ReleasePlan -SourceRoot $Fixture -FatalBugFix -ResetPatch).Version -eq '1.1.2') 'A retry with unchanged source does not reset the published patch.'
-Check ((Get-ReleasePlan -SourceRoot $Fixture -FatalBugFix).Version -eq '1.1.2') 'Repackaging the same fatal fix cannot increment minor twice.'
+Check ((Get-ReleasePlan -SourceRoot $Fixture -FatalBugFix -ResetPatch).Version -eq '1.1.0') 'A retry with unchanged source keeps the published version.'
+Check ((Get-ReleasePlan -SourceRoot $Fixture -FatalBugFix).Version -eq '1.1.0') 'Repackaging the same fatal fix cannot increment minor twice.'
 [IO.File]::WriteAllText($CodeFile, 'a later source change')
 $Later = Get-ReleasePlan -SourceRoot $Fixture
-Check ($Later.Version -eq '1.1.3') 'Ordinary changes retain major and minor while incrementing patch.'
+Check ($Later.Version -eq '1.1.1') 'The first ordinary change after a minor release increments patch from zero.'
 $BeforeFailure = [IO.File]::ReadAllText($VersionFile)
 [IO.File]::WriteAllText($CodeFile, 'changed during publication')
 Check (Rejects { Complete-ReleaseVersion -Plan $Later }) 'Source changes during publication prevent committing an incorrect release.'
 Check ([IO.File]::ReadAllText($VersionFile) -ceq $BeforeFailure) 'An unsuccessful completion leaves version state untouched.'
 $Fresh = Get-ReleasePlan -SourceRoot $Fixture
-[IO.File]::WriteAllText($VersionFile, $BeforeFailure.Replace('1.1.2', '2.1.2'))
+[IO.File]::WriteAllText($VersionFile, $BeforeFailure.Replace('1.1.0', '2.1.0'))
 $ManualEdit = [IO.File]::ReadAllText($VersionFile)
 Check (Rejects { Complete-ReleaseVersion -Plan $Fresh }) 'A manual version edit during publication is never overwritten.'
 Check ([IO.File]::ReadAllText($VersionFile) -ceq $ManualEdit) 'Rejected completion preserves the manual edit.'
@@ -71,13 +71,13 @@ Check (Rejects { Get-ReleasePlan -SourceRoot $Fixture -MajorVersion -1 }) 'Negat
 Check (Rejects { Get-ReleasePlan -SourceRoot $Fixture }) 'Malformed versions are rejected before publication.'
 [IO.File]::WriteAllText($VersionFile, '<Project><PropertyGroup><Version>1.2.65534</Version><LastPublishedSourceHash>' + $Initial.SourceHash + '</LastPublishedSourceHash></PropertyGroup></Project>')
 Check (Rejects { Get-ReleasePlan -SourceRoot $Fixture }) 'Patch overflow fails without advancing major or minor versions.'
+Check ((Get-ReleasePlan -SourceRoot $Fixture -FatalBugFix).Version -eq '1.3.0') 'A minor release can reset a patch at its limit.'
 [IO.File]::WriteAllText($VersionFile, '<Project><PropertyGroup><Version>1.65534.2</Version><LastPublishedSourceHash>' + $Initial.SourceHash + '</LastPublishedSourceHash></PropertyGroup></Project>')
 Check (Rejects { Get-ReleasePlan -SourceRoot $Fixture -FatalBugFix }) 'Minor overflow cannot automatically advance the user-controlled major version.'
 Check (Rejects { Get-ReleasePlan -SourceRoot $Fixture -FeatureRelease }) 'A requested feature release cannot overflow minor or advance major automatically.'
 Check ((Get-ReleasePlan -SourceRoot $Fixture).Version -eq '1.65534.3') 'The minor limit does not prevent ordinary patch releases.'
 
-# A feature release is opt-in, shares transactional commit behavior with fatal
-# fixes, and must never reset patch or consume a second minor for the same code.
+# A feature release is opt-in and shares the minor reset rules with fatal fixes.
 $FeatureBaseHash = Get-ReleaseSourceHash -SourceRoot $Fixture
 [IO.File]::WriteAllText($VersionFile, '<Project><PropertyGroup><Version>1.2.3</Version><LastPublishedSourceHash>' + $FeatureBaseHash + '</LastPublishedSourceHash></PropertyGroup></Project>')
 Check ((Get-ReleasePlan -SourceRoot $Fixture -FeatureRelease).Version -eq '1.2.3') 'Repackaging unchanged source does not consume minor or patch for a feature release.'
@@ -85,15 +85,28 @@ Check ((Get-ReleasePlan -SourceRoot $Fixture -FeatureRelease).Version -eq '1.2.3
 $FeatureOriginal = [IO.File]::ReadAllText($VersionFile)
 Check ((Get-ReleasePlan -SourceRoot $Fixture).Version -eq '1.2.4') 'A feature does not automatically change minor without an explicit request.'
 $Feature = Get-ReleasePlan -SourceRoot $Fixture -FeatureRelease
-Check ($Feature.Version -eq '1.3.4') 'An explicitly requested major feature increments minor and patch once without resetting patch.'
-Check ((Get-ReleasePlan -SourceRoot $Fixture -FeatureRelease).Version -eq '1.3.4' -and [IO.File]::ReadAllText($VersionFile) -ceq $FeatureOriginal) 'Feature release testing and retries do not consume version numbers.'
-Check ((Get-ReleasePlan -SourceRoot $Fixture -FeatureRelease -FatalBugFix).Version -eq '1.3.4') 'A release with a major feature and fatal fix increments minor only once.'
+Check ($Feature.Version -eq '1.3.0') 'An explicitly requested major feature increments minor once and resets patch to zero.'
+Check ((Get-ReleasePlan -SourceRoot $Fixture -FeatureRelease).Version -eq '1.3.0' -and [IO.File]::ReadAllText($VersionFile) -ceq $FeatureOriginal) 'Feature release testing and retries do not consume version numbers.'
+Check ((Get-ReleasePlan -SourceRoot $Fixture -FeatureRelease -FatalBugFix).Version -eq '1.3.0') 'A release with a major feature and fatal fix increments minor only once and resets patch.'
 $FeatureMajor = Get-ReleasePlan -SourceRoot $Fixture -FeatureRelease -MajorVersion 5
 Check ($FeatureMajor.Version -eq '5.0.0') 'An explicit major change overrides feature increments and resets minor and patch.'
 Complete-ReleaseVersion -Plan $Feature
-Check ((Get-ReleasePlan -SourceRoot $Fixture -FeatureRelease -FatalBugFix).Version -eq '1.3.4') 'A completed feature release cannot increment minor or patch again for unchanged source.'
+Check ((Get-ReleasePlan -SourceRoot $Fixture -FeatureRelease -FatalBugFix).Version -eq '1.3.0') 'A completed feature release cannot increment minor or patch again for unchanged source.'
 [IO.File]::WriteAllText($CodeFile, 'a later ordinary change')
-Check ((Get-ReleasePlan -SourceRoot $Fixture).Version -eq '1.3.5') 'A later ordinary source change increments patch and retains the feature minor.'
+Check ((Get-ReleasePlan -SourceRoot $Fixture).Version -eq '1.3.1') 'A later ordinary source change increments patch and retains the feature minor.'
+
+# An explicit reissue corrects the latest minor release without consuming another minor.
+[IO.File]::WriteAllText($VersionFile, '<Project><PropertyGroup><Version>3.10.38</Version><LastPublishedVersion>3.10.38</LastPublishedVersion><LastPublishedSourceHash>' + $Feature.SourceHash + '</LastPublishedSourceHash></PropertyGroup></Project>')
+$BeforeReissue = [IO.File]::ReadAllText($VersionFile)
+$Reissue = Get-ReleasePlan -SourceRoot $Fixture -ReissueMinorVersion
+Check ($Reissue.Version -eq '3.10.0' -and [IO.File]::ReadAllText($VersionFile) -ceq $BeforeReissue) 'Planning a reissue resets patch and retains the latest published major and minor without changing saved state.'
+Check (Rejects { Get-ReleasePlan -SourceRoot $Fixture -ReissueMinorVersion -FatalBugFix }) 'A reissue cannot also increment minor.'
+Check (Rejects { Get-ReleasePlan -SourceRoot $Fixture -ReissueMinorVersion -MajorVersion 4 }) 'A reissue cannot also change major.'
+Complete-ReleaseVersion -Plan $Reissue
+Check ((Get-ReleasePlan -SourceRoot $Fixture -ReissueMinorVersion).Version -eq '3.10.0') 'A retry of an unchanged reissue keeps its exact version.'
+[IO.File]::WriteAllText($CodeFile, 'source changed after the reissue')
+Check (Rejects { Get-ReleasePlan -SourceRoot $Fixture -ReissueMinorVersion }) 'A reissue cannot replace the corrected version with different source.'
+Check ((Get-ReleasePlan -SourceRoot $Fixture).Version -eq '3.10.1') 'An ordinary release after the correction advances patch to one.'
 # Exercise the real packaging worker inside an owned, isolated project layout.
 $PackageRoot = Join-Path $Fixture 'Packaging'
 $PackageScripts = Join-Path $PackageRoot 'Source\Scripts'
@@ -149,6 +162,8 @@ $NewState = @{ Version=1; LastActivatedUtc='2026-11-06T02:00:00Z'; ActiveTab=1
             Folders=@(@{FullPath='C:\Unsaved Folder 中文'})}) } }) } | ConvertTo-Json -Depth 20 -Compress
 [IO.File]::WriteAllText((Join-Path $Profile 'Settings.json'), $OldSettings)
 [IO.File]::WriteAllText((Join-Path $Profile 'Settings.json.workspace.json'), $OldState)
+$OldJournal = Join-Path $Profile 'Settings.json.workspace.json.changes'
+[IO.File]::WriteAllText($OldJournal, 'Owned fixture for the preceding workspace checkpoint.')
 $Records = @()
 foreach ($Item in @(@{Id=1;Json=$OldState;Activated='2026-11-06T01:00:00Z'}, @{Id=2;Json=$NewState;Activated='2026-11-06T02:00:00Z'})) {
     $SnapshotFile = Join-Path $Snapshots ($Item.Id.ToString() + '.workspace.json')
@@ -166,6 +181,7 @@ Check ($SavedSettings.CustomCategories[0].Folders[0].FullPath -ceq 'C:\Unsaved F
     $SavedState.Tabs[0].Settings.CustomCategories[0].Folders[0].FullPath -ceq 'C:\Saved') 'Publication keeps unsaved folder entries and other tabs while saving active-tab preferences.'
 Check ([IO.File]::ReadAllText((Join-Path $Profile 'Settings.json.bak')) -ceq $OldSettings -and
     [IO.File]::ReadAllText((Join-Path $Profile 'Settings.json.workspace.json.bak')) -ceq $OldState) 'Publication retains the prior complete settings and workspace as verified backups.'
+Check (!(Test-Path -LiteralPath $OldJournal)) 'Publication clears the obsolete delta journal after verifying the new checkpoint.'
 Check (@($Records | Where-Object { (Get-FileHash -LiteralPath $_.SnapshotFile).Hash -ne $_.Sha256 }).Count -eq 0) 'Every instance snapshot remains intact for recovery after selecting the active window.'
 $PreservedHash = (Get-FileHash (Join-Path $Profile 'Settings.json.workspace.json')).Hash
 foreach ($Invalid in @('null', '{"Version":1,"ActiveTab":0,"Tabs":[]}', '{"Version":1,"ActiveTab":2,"Tabs":[{"Settings":{}}]}', '{"Version":1,"ActiveTab":0,"Tabs":[{}]}')) {

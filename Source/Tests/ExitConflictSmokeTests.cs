@@ -64,8 +64,9 @@ public partial class ExplorerTab
             ExitWithoutQuestion("A peer save matching the pending configuration needs no confirmation despite activation metadata or formatting");
 
             await Open("MetadataOnly");
+            Check(Window!.PersistWorkspaceNow(), "The metadata-only scenario starts from a saved owned workspace");
             Window!.MultiInstanceDetected = true;
-            var MetadataOnly = DurableJsonStore.Read<WorkspaceState>(WorkspaceFile)!;
+            var MetadataOnly = WorkspaceDeltaStore.Read(WorkspaceFile)!;
             MetadataOnly.LastActivatedUtc = MetadataOnly.LastActivatedUtc.AddHours(1);
             DurableJsonStore.Write(WorkspaceFile, JsonSerializer.Serialize(MetadataOnly, new JsonSerializerOptions { WriteIndented = true }));
             using (var Document = JsonDocument.Parse(File.ReadAllText(SettingsFile)))
@@ -101,16 +102,16 @@ public partial class ExplorerTab
             Window!.ActiveTab!.SetTabAlias("My saved layout");
             Window.PersistWorkspaceNow();
             Window.MultiInstanceDetected = true;
-            var Other = DurableJsonStore.Read<WorkspaceState>(WorkspaceFile)!;
+            var Other = WorkspaceDeltaStore.Read(WorkspaceFile)!;
             Other.Tabs[Other.ActiveTab].Alias = "Different peer layout";
             DurableJsonStore.Write(WorkspaceFile, JsonSerializer.Serialize(Other));
-            Disk = File.ReadAllText(WorkspaceFile);
+            Disk = WorkspaceDeltaStore.ReadText(WorkspaceFile);
             Window.RequestExit();
-            Check(Window.IsVisible && Questions == 1 && File.ReadAllText(WorkspaceFile) == Disk,
+            Check(Window.IsVisible && Questions == 1 && WorkspaceDeltaStore.ReadText(WorkspaceFile) == Disk,
                 "A workspace-only peer change is detected even when the current layout has not changed since its own save");
             Window.ConfirmWorkspaceSave = () => { Questions++; return MessageBoxResult.Yes; };
             Window.RequestExit(); Window = null;
-            Check(Questions == 2 && DurableJsonStore.Read<WorkspaceState>(WorkspaceFile)!.Tabs[0].Alias == "My saved layout",
+            Check(Questions == 2 && WorkspaceDeltaStore.Read(WorkspaceFile)!.Tabs[0].Alias == "My saved layout",
                 "Approving a real conflict overwrites the peer workspace even when the local serialization cache is unchanged");
 
             await Open("PriorCloser");
@@ -124,7 +125,7 @@ public partial class ExplorerTab
             Peer.ConfirmWorkspaceSave = () => { PeerQuestions++; return MessageBoxResult.Cancel; };
             Peer.RequestExit();
             Check(!Peer.IsVisible && PeerQuestions == 0
-                && DurableJsonStore.Read<WorkspaceState>(WorkspaceFile)!.Tabs[0].Alias == "Saved by the earlier closer",
+                && WorkspaceDeltaStore.Read(WorkspaceFile)!.Tabs[0].Alias == "Saved by the earlier closer",
                 "The first overlapping window closes and saves without asking when no preceding peer has saved");
             Peer = null;
             Window.RequestExit();

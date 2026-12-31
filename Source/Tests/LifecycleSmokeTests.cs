@@ -20,6 +20,8 @@ public partial class ExplorerTab
         await this.RunStartupResponsivenessSmokeAsync(Passed);
         await this.RunExitGeometrySmokeChecksAsync(Passed);
         await this.RunWorkspaceRecoverySmokeChecksAsync(Passed);
+        await this.RunWorkspaceScrollSaveSmokeChecksAsync(Passed);
+        await this.RunWorkspaceMonitorSmokeChecksAsync(Passed);
         await this.RunWorkspaceStartupSmokeChecksAsync(Passed);
         await this.RunInstanceWorkspaceSmokeChecksAsync(Passed);
         await this.RunExitConflictSmokeChecksAsync(Passed);

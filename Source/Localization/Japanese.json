@@ -444,6 +444,7 @@
   "GroupNone": "(なし)",
   "GroupMoreColumns": "その他(&M)...",
   "GroupUnspecified": "指定なし",
+  "GroupNoExtension": "拡張子なし",
   "CustomizeFolder": "このフォルダーのカスタマイズ...",
   "OpenInTerminal": "ターミナルで開く",
   "GroupToday": "今日",

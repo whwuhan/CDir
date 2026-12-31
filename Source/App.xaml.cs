@@ -22,9 +22,13 @@ public partial class AppMain : Application
     internal static readonly SvnRecursiveQueries SharedSvnQueries = new();
 
     private InstanceWorkspaceService? InstanceService;
+    private WorkspaceRecoveryMonitor? WorkspaceRecovery;
+    private System.Windows.Threading.DispatcherTimer? RecoveryTimer;
 
     protected override void OnExit(ExitEventArgs E)
     {
+        this.RecoveryTimer?.Stop();
+        this.WorkspaceRecovery?.Dispose();
         this.InstanceService?.Dispose();
         SharedSvnQueries.Stop();
         base.OnExit(E);
@@ -32,6 +36,37 @@ public partial class AppMain : Application
 
     protected override async void OnStartup(StartupEventArgs E)
     {
+        if (string.Equals(Path.GetFileName(Environment.ProcessPath), "CDirRecovery.exe", StringComparison.OrdinalIgnoreCase)
+            && E.Args.FirstOrDefault() != WorkspaceRecoveryMonitor.WatchArgument)
+        {
+            Shutdown(2);
+            return;
+        }
+        if (E.Args.FirstOrDefault() is WorkspaceRecoveryMonitor.WatchArgument or WorkspaceRecoveryMonitor.TestParentArgument)
+        {
+            try
+            {
+                if (E.Args is [WorkspaceRecoveryMonitor.WatchArgument, var Name, var Parent, var Started, var TestRoot]
+                    && int.TryParse(Parent, out var ParentId) && long.TryParse(Started, out var StartedTicks))
+                {
+                    var Root = TestRoot.Length == 0
+                        ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CDir")
+                        : VerifyRecoveryTestRoot(TestRoot);
+                    await WorkspaceRecoveryMonitor.WatchAsync(Name, ParentId, StartedTicks, Path.Combine(Root, "Settings.json.workspace.json"));
+                }
+                else if (E.Args is [WorkspaceRecoveryMonitor.TestParentArgument, var Root, var Ready, var ExitMode])
+                    await WorkspaceRecoveryMonitor.RunTestParentAsync(VerifyRecoveryTestRoot(Root), Ready, ExitMode == "normal");
+                else throw new ArgumentException("Invalid workspace recovery arguments.");
+                Shutdown(0);
+            }
+            catch (Exception Error) when (Error is ArgumentException or IOException or UnauthorizedAccessException
+                or InvalidOperationException or TimeoutException or OperationCanceledException)
+            {
+                Console.Error.WriteLine(Error.Message);
+                Shutdown(1);
+            }
+            return;
+        }
         TabExchange.Receipt? Incoming = null;
         try
         {
@@ -132,15 +167,30 @@ public partial class AppMain : Application
             }
             else
             {
-                foreach (var Window in this.Windows.OfType<MainWindow>().ToArray()) Window.PersistWorkspaceNow();
+                if (ScreenshotPath is null) CDir.UI.MainWindow.UserWindows().FirstOrDefault()?.PersistInterruptedWorkspace();
                 MessageBox.Show(Args.Exception.Message, LanguageService.Text("AppErrorTitle"), MessageBoxButton.OK, MessageBoxImage.Warning);
             }
             Args.Handled = true;
         };
+        if (!SmokeTest && ScreenshotPath is null)
+        {
+            AppDomain.CurrentDomain.UnhandledException += (_, Args) =>
+            {
+                if (!Args.IsTerminating || this.Dispatcher.HasShutdownStarted) return;
+                try
+                {
+                    this.Dispatcher.Invoke(() => { CDir.UI.MainWindow.UserWindows().FirstOrDefault()?.PersistInterruptedWorkspace(); },
+                        System.Windows.Threading.DispatcherPriority.Send, CancellationToken.None, TimeSpan.FromSeconds(1));
+                }
+                catch (Exception Error) when (Error is TimeoutException or OperationCanceledException or InvalidOperationException) { }
+            };
+        }
         RecordSmokeProgress("Constructing main window");
         SessionEnding += (_, _) =>
         {
-            foreach (var Window in this.Windows.OfType<MainWindow>().ToArray()) Window.PersistSessionEndingWorkspace();
+            var Primary = CDir.UI.MainWindow.UserWindows().FirstOrDefault();
+            foreach (var Window in this.Windows.OfType<MainWindow>().ToArray())
+                Window.PersistSessionEndingWorkspace(Capture: ReferenceEquals(Primary, Window));
         };
         WindowAppearance.Initialize();
         ScrollInteraction.Initialize();
@@ -172,10 +222,40 @@ public partial class AppMain : Application
                 () => this.Dispatcher.InvokeAsync(() => CDir.UI.MainWindow.CaptureUserWindows(PeerRequest: true)).Task,
                 (Handle, X, Y, State) => this.Dispatcher.InvokeAsync(() => CDir.UI.MainWindow.ReceiveNativeTabAsync(Handle, X, Y, State)).Task.Unwrap());
             this.InstanceService.Start(RegisterUserInstance: true);
+            this.WorkspaceRecovery = WorkspaceRecoveryMonitor.Start();
+            if (this.WorkspaceRecovery is { } Monitor)
+            {
+                this.RecoveryTimer = new(System.Windows.Threading.DispatcherPriority.ApplicationIdle, this.Dispatcher)
+                    { Interval = TimeSpan.FromSeconds(5) };
+                this.RecoveryTimer.Tick += (_, _) =>
+                {
+                    if (System.Windows.Input.Mouse.LeftButton == System.Windows.Input.MouseButtonState.Released
+                        && CDir.UI.MainWindow.CaptureUserWindows() is { } State) Monitor.Offer(State);
+                };
+                this.RecoveryTimer.Start();
+            }
         }
         InitialWindow.Show();
         foreach (var Saved in InitialWindow.RestoredOtherWindows)
             new MainWindow(null, RestoreWorkspace: true, InitialWorkspace: Saved) { ShowActivated = false }.Show();
+    }
+
+    private static string VerifyRecoveryTestRoot(string Root)
+    {
+        var FullPath = Path.GetFullPath(Root);
+        var Scope = Environment.GetEnvironmentVariable("CDIR_WORKSPACE_RECOVERY_TEST_SCOPE");
+        if (string.IsNullOrEmpty(Scope)) throw new InvalidOperationException("The recovery test scope was not inherited.");
+        var Owned = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Scope));
+        var Owner = Path.GetFileName(Owned);
+        if (Environment.GetEnvironmentVariable("CDIR_QUIET_RUNNER") != "1" || !Owner.StartsWith("CDirSmoke", StringComparison.Ordinal)
+            || !Guid.TryParseExact(Owner[9..], "N", out _)
+            || !FullPath.StartsWith(Owned + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+            || File.ReadAllText(Path.Combine(Owned, ".CDirSmokeOwner")) != Owner[9..])
+            throw new InvalidOperationException("Workspace recovery checks require an owned test directory.");
+        SmokeTest = true;
+        SmokeRoot = Owned;
+        DurableJsonStore.CheckTestPath(FullPath);
+        return FullPath;
     }
 
     private static async void ConfirmTab(MainWindow Window, TabExchange.Receipt Receipt)

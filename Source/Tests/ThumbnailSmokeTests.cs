@@ -62,7 +62,11 @@ public partial class ExplorerTab
         Check(Control.ShowThumbnails && Control.IconSize == 96 && Control.ThumbnailStamp == 3,
             "Main-panel thumbnail controls carry the requested preview size and modification timestamp");
         await this.RunThumbnailSchedulingSmokeAsync(Passed, ImagePath);
-        if (ThumbnailsEnabled) await this.RunThumbnailPrefetchSmokeAsync(Passed, Root, ImagePath, VideoPath);
+        if (ThumbnailsEnabled)
+        {
+            await this.RunThumbnailPrefetchSmokeAsync(Passed, Root, ImagePath, VideoPath);
+            await this.RunVideoThumbnailScrollingSmokeAsync(Passed, Root, VideoPath);
+        }
     }
 
     private static void CheckThumbnailMemoryCache(BitmapSource Image, Action<bool, string> Check)

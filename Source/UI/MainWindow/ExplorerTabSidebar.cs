@@ -20,7 +20,6 @@ public partial class ExplorerTab
     {
         this.HostWindow.SetPaneSidebarVisibility(this, !this.SidebarShown);
         if (!this.SaveSettings()) this.ShowNotice(LanguageService.Text("SettingsSaveError"), true);
-        this.HostWindow.QueueWorkspaceSave();
     }
 
     internal void SetSidebarVisibility(bool Visible)

@@ -19,6 +19,10 @@ public partial class ExplorerTab
         var SettingsFile = Path.Combine(Root, "Settings.json");
         var WorkspaceFile = SettingsFile + ".workspace.json";
         DurableJsonStore.Write(SettingsFile, JsonSerializer.Serialize(new AppSettings { LastPath = Root }));
+        DurableJsonStore.Write(WorkspaceFile, JsonSerializer.Serialize(new WorkspaceState
+        {
+            Tabs = [new WorkspaceTabState { Settings = new AppSettings { LastPath = Root } }]
+        }));
         MainWindow? Older = null, Recent = null, Restored = null;
         async Task<MainWindow> Open(WorkspaceState? Initial = null)
         {
@@ -40,10 +44,10 @@ public partial class ExplorerTab
             var Extra = Recent.AddTab(); await Extra.WaitUntilReadyAsync();
             Extra.SetTabAlias("Unsaved second tab");
             Recent.SelectTab(Recent.Tabs[0]);
-            var Disk = File.ReadAllText(WorkspaceFile);
+            var Disk = WorkspaceDeltaStore.ReadText(WorkspaceFile);
             var SettingsDisk = File.ReadAllText(SettingsFile);
-            Check(!Recent.PersistWorkspaceNow() && new SessionWorkspaceStore(WorkspaceFile).ReadLatest() is { Tabs.Count: 2 },
-                "Overlapping windows save private recovery checkpoints while shared autosaving remains suspended");
+            Check(!Recent.PersistWorkspaceNow() && new SessionWorkspaceStore(WorkspaceFile).ReadLatest() is null,
+                "Overlapping windows leave both shared and private workspace files untouched while running");
             var Questions = 0;
             foreach (var Window in new[] { Older, Recent })
             {
@@ -57,7 +61,7 @@ public partial class ExplorerTab
             Check(Latest is { Tabs.Count: 2, ActiveTab: 0 } && Latest.Tabs[0].Alias == "Most recent window before restart"
                 && Latest.Tabs[0].Settings.ShowGridLines == ExpectedGrid && Latest.Tabs[1].Alias == "Unsaved second tab",
                 "Recovery chooses the most recently active workspace rather than the last shutdown writer, including live preferences and all tabs");
-            Check(File.ReadAllText(SettingsFile) == SettingsDisk && File.ReadAllText(WorkspaceFile) == Disk,
+            Check(File.ReadAllText(SettingsFile) == SettingsDisk && WorkspaceDeltaStore.ReadText(WorkspaceFile) == Disk,
                 "Simultaneous session snapshots do not overwrite shared settings or recovery files");
             // Exercise the same Closing and Closed handlers used by WPF session shutdown.
             Recent.Close(); Older.Close();

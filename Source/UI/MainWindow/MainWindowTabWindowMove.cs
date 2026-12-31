@@ -328,11 +328,7 @@ public partial class MainWindow
                 }
             }
             this.OriginVisibility?.Dispose();
-            if (this.SentToAnotherProcess)
-            {
-                if (!this.Origin.WorkspaceClosed) this.Origin.PersistWorkspaceNow();
-                return;
-            }
+            if (this.SentToAnotherProcess) return;
             var Final = this.Page.HostWindow;
             if (Commit && !ReferenceEquals(Final, this.Origin) && !Final.WorkspaceClosed)
                 Final.RememberTransferredFolderGrouping(this.Page);
@@ -341,8 +337,6 @@ public partial class MainWindow
             if (!Final.IsVisible) Final.Show();
             if (!AppMain.SmokeTest) Final.Activate();
             Final.ActiveTab?.RestoreTabFocus();
-            // Let Windows paint the final surface before taking a workspace snapshot.
-            Final.Dispatcher.BeginInvoke(() => Final.PersistWorkspaceNow(), System.Windows.Threading.DispatcherPriority.Background);
         }
     }
 

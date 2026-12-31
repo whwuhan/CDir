@@ -44,7 +44,6 @@ public partial class ExplorerTab
         if (this.WindowClosed) return;
         this.HostWindow.SetSidebarVisibilitySharing(Share);
         if (!this.SaveSettings()) this.ShowNotice(LanguageService.Text("SettingsSaveError"), true);
-        this.HostWindow.QueueWorkspaceSave();
     }
 
     private async Task ChangeAutoFitColumnsOnNavigationAsync(bool Fit)
@@ -60,7 +59,6 @@ public partial class ExplorerTab
             if (!Page.Settings.AutoFitColumnsOnNavigation) break;
             await Page.FitVisibleColumnsAsync(Page.NavigationVersion);
         }
-        this.HostWindow.PersistWorkspaceNow();
     }
 
     private void ChangeSeparatePinnedTabs(bool Separate)

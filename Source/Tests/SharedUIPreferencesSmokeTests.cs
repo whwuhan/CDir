@@ -116,7 +116,7 @@ public partial class ExplorerTab
                     && NewTab.FileGrid.FontSize == 16
                     && NewTab.FileGrid.Columns.Single(Column => Column.SortMemberPath == nameof(FileEntry.Size)).Visibility == Visibility.Collapsed,
                     "A new tab immediately inherits the current shared UI preferences");
-                Check(Probe.PersistWorkspaceNow() && DurableJsonStore.Read<WorkspaceState>(SettingsFile + ".workspace.json") is { Tabs.Count: 4 } Saved
+                Check(Probe.PersistWorkspaceNow() && WorkspaceDeltaStore.Read(SettingsFile + ".workspace.json") is { Tabs.Count: 4 } Saved
                     && Saved.Tabs.All(Tab => Tab.Settings.BoldAllFonts && Tab.Settings.ShowGridLines && Tab.Settings.ShowBookmarkPaths
                         && !Tab.Settings.ShareSidebarVisibilityInPane
                         && Tab.Settings.FontSizes!["FileList"] == 16 && Tab.Settings.HiddenColumns!.Contains(nameof(FileEntry.Size))),

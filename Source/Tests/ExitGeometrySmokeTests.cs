@@ -53,7 +53,7 @@ public partial class ExplorerTab
                     Scenario + ": exit completes cleanup without a serialization exception or retained tray icon");
                 Check(Probe.WorkspaceCaptureCount == CapturesAtClosing && Probe.CaptureWorkspace() is null && !Probe.PersistWorkspaceNow(),
                     Scenario + ": closed windows never recapture destroyed WPF geometry or restart workspace saving");
-                var Saved = DurableJsonStore.Read<WorkspaceState>(SettingsFile + ".workspace.json")!;
+                var Saved = WorkspaceDeltaStore.Read(SettingsFile + ".workspace.json")!;
                 var Settings = DurableJsonStore.Read<AppSettings>(SettingsFile)!;
                 Check(Saved is { Tabs.Count: 2, ActiveTab: 0 } && Saved.Tabs[0].Alias == "Exit geometry first"
                     && Saved.Tabs[1].Alias == "Exit geometry second" && Saved.Tabs[0].Settings.FileView == FileViewMode.LargeIcons,

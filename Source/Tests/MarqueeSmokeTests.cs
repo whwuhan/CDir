@@ -145,11 +145,12 @@ public partial class ExplorerTab
             this.PrepareMarqueeSelection(Cell, Start, ModifierKeys.None, 1);
             this.UpdateMarqueeSelection(new Point(Start.X - 50, Viewport.Bounds.Bottom + 50));
             var BeforeScroll = this.FileGrid.SelectedItems.Count;
+            var InitiallyVisibleEnd = Math.Ceiling(Viewport.Viewer.VerticalOffset + Viewport.Viewer.ViewportHeight);
             for (var Tick = 0; Tick < 40; Tick++) { this.ScrollMarqueeSelection(); await Settle(); }
             Check(Viewport.Viewer.VerticalOffset > 0 && this.FileGrid.SelectedItems.Count > BeforeScroll
-                && this.SelectedEntries().Any(Entry => this.FileGrid.ItemContainerGenerator.ContainerFromItem(Entry) is null),
-                "Edge scrolling extends selection across virtualized rows beyond the viewport"
-                + $" (offset={Viewport.Viewer.VerticalOffset}, before={BeforeScroll}, selected={this.FileGrid.SelectedItems.Count}, active={this.MarqueeActive}, origin={this.MarqueeOrigin}, unrealized={this.SelectedEntries().Count(Entry => this.FileGrid.ItemContainerGenerator.ContainerFromItem(Entry) is null)})");
+                && this.SelectedEntries().Any(Entry => this.FileGrid.Items.IndexOf(Entry) >= InitiallyVisibleEnd),
+                "Edge scrolling extends selection beyond the initial viewport"
+                + $" (offset={Viewport.Viewer.VerticalOffset}, before={BeforeScroll}, selected={this.FileGrid.SelectedItems.Count}, active={this.MarqueeActive}, origin={this.MarqueeOrigin})");
             this.EndMarqueeSelection();
             Check(this.MarqueeScrollTimer?.IsEnabled != true, "Completing marquee selection stops edge scrolling");
             Viewport.Viewer.ScrollToTop();
@@ -197,12 +198,19 @@ public partial class ExplorerTab
         }
         await this.ExecuteBackgroundCommandAsync("CDir.Group." + nameof(FileEntry.TypeName));
         await Settle();
+        // Keep the short folder group first so both sides of the group
+        // boundary fit on screen, regardless of the localized group labels.
+        if (this.MarqueeRowGroups() is [{ Count: > 2 }, { Count: 2 }])
+        {
+            await this.ExecuteBackgroundCommandAsync(this.FileGroupDescending ? "CDir.Group.Ascending" : "CDir.Group.Descending");
+            await Settle();
+        }
         var Viewer = this.MarqueeViewport()!.Value.Viewer;
         Viewer.ScrollToTop();
         await Settle();
         var Groups = this.MarqueeRowGroups();
         var Ordered = this.FileGrid.Items.Cast<FileEntry>().ToArray();
-        Check(Groups is { Length: 2 } && Groups.Select(Group => Group.Count).Order().SequenceEqual([2, 90]),
+        Check(Groups is [{ Count: 2 }, { Count: 90 }],
             "The grouped fixture separates folders and text files into two Details groups");
         Point WhitespacePoint(DataGridRow Row, double Fraction)
         {

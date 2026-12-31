@@ -59,6 +59,5 @@ public partial class MainWindow
         Measure(this.LayoutRoot);
         Balance(this.LayoutRoot, this.LayoutRoot.View.RenderSize);
         this.UpdateLayout();
-        this.PersistWorkspaceNow();
     }
 }

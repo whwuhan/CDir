@@ -5,6 +5,8 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Threading;
+using CDir.Services;
+using CDir.UI;
 
 namespace CDir.Controls;
 
@@ -13,18 +15,21 @@ namespace CDir.Controls;
 public sealed class FileListRowsPresenter : DataGridRowsPresenter, IScrollInfo
 {
     private const int PrefetchIdleMilliseconds = 64;
-    internal const int WholeFolderCacheLimit = 64;
+    private const int PrefetchRowsPerSide = 8;
     private readonly TranslateTransform Shift = new();
     private readonly DispatcherTimer Prefetch;
+    private MainWindow? CacheWindow;
+    private LinkedListNode<Action>? PendingCacheBatch;
     private (int First, int Last, double Anchor)? ArrangedRows;
     private double Top;
     private double AvailableHeight;
     private int UpdatingBase;
+    private int FullyCachedCount;
     private (ScrollViewer Owner, double Offset)? BaseRequest;
     private bool TrackingThumb;
-    private (DataGrid Grid, VirtualizationCacheLength Original)? CacheOverride;
+    private (DataGrid Grid, VirtualizationCacheLength Length, VirtualizationCacheLengthUnit Unit)? CacheOverride;
     private readonly List<(DataGridColumn Column, DataGridLength Original, DataGridLength Fixed)> FixedWidths = [];
-    private DispatcherOperation? PendingThumbLayout;
+    private bool ThumbFrameQueued;
     private double PendingThumbOffset;
     internal Action<string, long>? LayoutSample;
     internal Action<int, int>? RecycleSample;
@@ -65,20 +70,46 @@ public sealed class FileListRowsPresenter : DataGridRowsPresenter, IScrollInfo
         this.Prefetch.Tick += (_, _) =>
         {
             this.Prefetch.Stop();
-            // Recenter the native WPF cache once input pauses. The current
-            // visual position is preserved while the cache fills on either side.
-            if (!this.IsVisible || this.TrackingThumb || this.Grouped) return;
-            this.RestoreColumnWidths();
-            this.WarmRowCache();
-            this.RequestBaseOffset(Math.Floor(this.Top));
+            if (!this.CanPrefetch) return;
+            this.PendingCacheBatch = FileViewIdleWork.For(this.Dispatcher).Enqueue(this.RunCacheBatch);
         };
-        this.Unloaded += (_, _) => this.ResetPrefetch();
-        this.IsVisibleChanged += (_, _) => { if (!this.IsVisible) this.ResetPrefetch(); };
+        this.Loaded += (_, _) =>
+        {
+            if (Window.GetWindow(this) is MainWindow Host && !ReferenceEquals(this.CacheWindow, Host))
+            {
+                this.CacheWindow = Host;
+                Host.Activated += this.CacheWindowActivated;
+                Host.Deactivated += this.CacheWindowDeactivated;
+            }
+            this.SchedulePrefetch();
+        };
+        this.Unloaded += (_, _) =>
+        {
+            if (this.CacheWindow is { } Host)
+            {
+                Host.Activated -= this.CacheWindowActivated;
+                Host.Deactivated -= this.CacheWindowDeactivated;
+                this.CacheWindow = null;
+            }
+            this.ResetPrefetch();
+        };
+        this.IsVisibleChanged += (_, _) =>
+        {
+            if (this.IsVisible) this.SchedulePrefetch();
+            else this.ResetPrefetch();
+        };
     }
+
+    internal bool IsFolderCacheReady => this.FullyCachedCount > 0 && this.FullyCachedCount == this.Count;
+    private bool CanPrefetch => this.IsLoaded && this.IsVisible && !this.TrackingThumb && !this.Grouped
+        && (this.CacheWindow?.CanWarmFileRows ?? true);
+
+    private void CacheWindowActivated(object? Sender, EventArgs E) => this.SchedulePrefetch();
+    private void CacheWindowDeactivated(object? Sender, EventArgs E) => this.CancelCacheBatch();
 
     internal void BeginThumbTracking()
     {
-        this.Prefetch.Stop();
+        this.CancelCacheBatch();
         this.TrackingThumb = true;
         if (this.Grid is FileListGrid Grid) Grid.BeginThumbRecycle();
     }
@@ -94,45 +125,82 @@ public sealed class FileListRowsPresenter : DataGridRowsPresenter, IScrollInfo
 
     private void ResetPrefetch()
     {
-        this.Prefetch.Stop();
-        this.PendingThumbLayout?.Abort();
-        this.PendingThumbLayout = null;
+        this.CancelCacheBatch();
+        this.CancelThumbFrame();
+        this.FullyCachedCount = 0;
         this.RestoreColumnWidths();
         this.RestoreCache();
     }
 
     private void SchedulePrefetch()
     {
-        if (!this.IsVisible || this.TrackingThumb || this.Grouped) return;
-        this.Prefetch.Stop();
+        if (!this.CanPrefetch) return;
+        this.CancelCacheBatch();
         this.Prefetch.Start();
     }
 
-    private void SetCache(VirtualizationCacheLength Length)
+    private void CancelCacheBatch()
     {
-        if (this.Grid is not { } Grid || VirtualizingPanel.GetCacheLength(Grid) == Length) return;
-        this.CacheOverride ??= (Grid, VirtualizingPanel.GetCacheLength(Grid));
+        this.Prefetch.Stop();
+        if (this.PendingCacheBatch is not { } Entry) return;
+        this.PendingCacheBatch = null;
+        FileViewIdleWork.For(this.Dispatcher).Cancel(Entry);
+    }
+
+    private void RunCacheBatch()
+    {
+        this.PendingCacheBatch = null;
+        if (!this.CanPrefetch) return;
+        this.RestoreColumnWidths();
+        // Collection notifications and native offset changes can invalidate
+        // the snapshot after Arrange. Read the settled rows before growing it.
+        this.ReadArrangedRows();
+        this.WarmRowCache();
+    }
+
+    private bool SetCache(VirtualizationCacheLength Length, VirtualizationCacheLengthUnit Unit = VirtualizationCacheLengthUnit.Item)
+    {
+        if (this.Grid is not { } Grid) return false;
+        var CurrentLength = VirtualizingPanel.GetCacheLength(Grid);
+        var CurrentUnit = VirtualizingPanel.GetCacheLengthUnit(Grid);
+        if (CurrentLength == Length && CurrentUnit == Unit) return false;
+        this.CacheOverride ??= (Grid, CurrentLength, CurrentUnit);
         Grid.SetCurrentValue(VirtualizingPanel.CacheLengthProperty, Length);
+        Grid.SetCurrentValue(VirtualizingPanel.CacheLengthUnitProperty, Unit);
+        return true;
     }
 
     private void RestoreCache()
     {
-        if (this.CacheOverride is not { } Override) return;
+        if (this.CacheOverride is not { } Cache) return;
         this.CacheOverride = null;
-        Override.Grid.SetCurrentValue(VirtualizingPanel.CacheLengthProperty, Override.Original);
+        Cache.Grid.SetCurrentValue(VirtualizingPanel.CacheLengthProperty, Cache.Length);
+        Cache.Grid.SetCurrentValue(VirtualizingPanel.CacheLengthUnitProperty, Cache.Unit);
     }
 
     private void WarmRowCache()
     {
-        if (this.Count is > 0 and <= WholeFolderCacheLimit
-            && this.Grid is { } Grid && VirtualizingPanel.GetCacheLengthUnit(Grid) == VirtualizationCacheLengthUnit.Page)
+        if (this.IsFolderCacheReady || this.Grid is not { } Grid || this.Count == 0) return;
+        if (this.InternalChildren.Count >= this.Count
+            && Grid.ItemContainerGenerator.ContainerFromIndex(0) is DataGridRow
+            && Grid.ItemContainerGenerator.ContainerFromIndex(this.Count - 1) is DataGridRow
+            && this.InternalChildren.OfType<DataGridRow>().Count(Row => Row.Item is Models.FileEntry) == this.Count)
         {
-            // WPF creates real recycled rows in its idle cache pass. A small
-            // listing fits entirely; large listings keep the normal page cache.
-            var Pages = Math.Ceiling(this.Count / this.RowsPerPage);
-            this.SetCache(new VirtualizationCacheLength(Pages));
+            // A native re-anchor after resizing or revealing a row must still
+            // keep the entire prepared range, whichever end is now visible.
+            this.FullyCachedCount = this.Count;
+            this.SetCache(new VirtualizationCacheLength(this.Count));
+            return;
         }
-        else this.RestoreCache();
+        if (this.ArrangedRows is not { } Rows) return;
+        // DataGrid rows belong to the dispatcher. Let WPF realize one batch
+        // beyond the arranged range, then give rendering and input another turn.
+        var Anchor = (int)Rows.Anchor;
+        var LastVisible = Math.Min(this.Count - 1, Anchor + (int)Math.Floor(this.RowsPerPage) - 1);
+        var First = Math.Max(0, Rows.First - PrefetchRowsPerSide);
+        var Last = Rows.Last + Math.Min(PrefetchRowsPerSide, this.Count - 1 - Rows.Last);
+        if (this.SetCache(new VirtualizationCacheLength(Anchor - First, Math.Max(0, Last - LastVisible))))
+            this.SchedulePrefetch();
     }
 
     private void HoldColumnWidths()
@@ -160,16 +228,26 @@ public sealed class FileListRowsPresenter : DataGridRowsPresenter, IScrollInfo
     private void QueueThumbOffset(double Offset)
     {
         this.PendingThumbOffset = Offset;
-        // Native thumb commands may arrive in a burst. Draw the latest target
-        // through the same DataGrid, without building intermediate viewports.
-        this.PendingThumbLayout ??= this.Dispatcher.InvokeAsync(this.FlushThumbOffset, DispatcherPriority.Background);
+        if (this.ThumbFrameQueued) return;
+        // Fast input can arrive between frames. Only the latest position is
+        // worth recycling rows for, since the others will never be shown.
+        this.ThumbFrameQueued = true;
+        CompositionTarget.Rendering += this.DrawThumbFrame;
+    }
+
+    private void DrawThumbFrame(object? Sender, EventArgs E) => this.FlushThumbOffset();
+
+    private void CancelThumbFrame()
+    {
+        if (!this.ThumbFrameQueued) return;
+        this.ThumbFrameQueued = false;
+        CompositionTarget.Rendering -= this.DrawThumbFrame;
     }
 
     private void FlushThumbOffset()
     {
-        if (this.PendingThumbLayout is not { } Operation) return;
-        this.PendingThumbLayout = null;
-        if (Operation.Status == DispatcherOperationStatus.Pending) Operation.Abort();
+        if (!this.ThumbFrameQueued) return;
+        this.CancelThumbFrame();
         var Sample = this.LayoutSample;
         var Start = Sample is null ? 0 : Stopwatch.GetTimestamp();
         this.SetTop(this.PendingThumbOffset);
@@ -213,11 +291,7 @@ public sealed class FileListRowsPresenter : DataGridRowsPresenter, IScrollInfo
         var Previous = this.Top;
         this.Top = Math.Clamp(Value, 0, this.Maximum);
         this.SynchronizeTop();
-        if (Previous != this.Top && !this.TrackingThumb && !this.Grouped && this.IsVisible)
-        {
-            this.Prefetch.Stop();
-            this.Prefetch.Start();
-        }
+        if (Previous != this.Top && !this.IsFolderCacheReady) this.SchedulePrefetch();
     }
 
     private void SynchronizeTop()
@@ -231,10 +305,10 @@ public sealed class FileListRowsPresenter : DataGridRowsPresenter, IScrollInfo
         }
         else
         {
-            if (this.TrackingThumb && !this.Grouped)
+            if (this.TrackingThumb && !this.Grouped && !this.IsFolderCacheReady)
             {
-                // The existing cache handles nearby moves. A jump that misses
-                // it only needs the destination rows on the critical path.
+                // A cold jump only needs the destination rows on the critical
+                // path. Start filling the cache again around that viewport.
                 this.SetCache(new VirtualizationCacheLength(0));
                 this.HoldColumnWidths();
             }
@@ -287,10 +361,8 @@ public sealed class FileListRowsPresenter : DataGridRowsPresenter, IScrollInfo
         if (Sample is not null) Start = Stopwatch.GetTimestamp();
         this.ReadArrangedRows();
         this.UpdateTailOffset();
-        if (!this.Prefetch.IsEnabled && !this.TrackingThumb && !this.Grouped
-            && this.CacheOverride is null && this.Count is > 0 and <= WholeFolderCacheLimit
-            && this.Count > this.RowsPerPage && this.ArrangedRows is { } Rows
-            && (Rows.First > 0 || Rows.Last < this.Count - 1)) this.SchedulePrefetch();
+        if (!this.Prefetch.IsEnabled && this.PendingCacheBatch is null && !this.IsFolderCacheReady && this.ArrangedRows is not null)
+            this.SchedulePrefetch();
         Sample?.Invoke("file arrange bookkeeping", Start);
         return Result;
     }
@@ -301,6 +373,15 @@ public sealed class FileListRowsPresenter : DataGridRowsPresenter, IScrollInfo
         if (this.Grid is not { IsGrouping: false } Grid) return;
         var Anchor = (int)base.VerticalOffset;
         var Height = this.RowHeight;
+        var Count = Grid.Items.Count;
+        // The full cache keeps the whole contiguous list arranged. Validate
+        // both ends before reusing that range after a native re-anchor.
+        if (this.IsFolderCacheReady && this.InternalChildren.Count >= Count
+            && this.RowIsAt(Grid, 0, Anchor, Height) && this.RowIsAt(Grid, Count - 1, Anchor, Height))
+        {
+            this.ArrangedRows = (0, Count - 1, base.VerticalOffset);
+            return;
+        }
         var First = -1;
         var Last = -1;
         foreach (var Child in this.InternalChildren)
@@ -310,13 +391,18 @@ public sealed class FileListRowsPresenter : DataGridRowsPresenter, IScrollInfo
             // contiguous run laid out at its expected position.
             var Y = VisualTreeHelper.GetOffset(Row).Y;
             var Index = Anchor + (int)Math.Round(Y / Height);
-            if ((uint)Index >= (uint)Grid.Items.Count || !ReferenceEquals(Row.Item, Grid.Items[Index])
+            if ((uint)Index >= (uint)Count || !ReferenceEquals(Row.Item, Grid.Items[Index])
                 || Math.Abs(Y - (Index - Anchor) * Height) > 1) continue;
             if (Index != Last + 1 || First < 0) First = Index;
             Last = Index;
             if (First <= Anchor && Anchor <= Last) this.ArrangedRows = (First, Last, base.VerticalOffset);
         }
     }
+
+    private bool RowIsAt(DataGrid Grid, int Index, int Anchor, double Height) =>
+        Grid.ItemContainerGenerator.ContainerFromIndex(Index) is DataGridRow Row
+        && VisualTreeHelper.GetParent(Row) == this && ReferenceEquals(Row.Item, Grid.Items[Index])
+        && Math.Abs(VisualTreeHelper.GetOffset(Row).Y - (Index - Anchor) * Height) <= 1;
     protected override void OnViewportOffsetChanged(Vector Old, Vector Current)
     {
         base.OnViewportOffsetChanged(Old, Current);
@@ -327,11 +413,13 @@ public sealed class FileListRowsPresenter : DataGridRowsPresenter, IScrollInfo
         this.Top = Math.Clamp(Current.Y, 0, this.Maximum);
         this.Shift.Y = 0;
         base.ScrollOwner?.InvalidateScrollInfo();
+        this.SchedulePrefetch();
     }
     protected override void OnItemsChanged(object Sender, ItemsChangedEventArgs E)
     {
         this.ArrangedRows = null;
-        this.Prefetch.Stop();
+        this.FullyCachedCount = 0;
+        this.CancelCacheBatch();
         this.UpdatingBase++;
         try { base.OnItemsChanged(Sender, E); }
         finally { this.UpdatingBase--; }
@@ -340,8 +428,8 @@ public sealed class FileListRowsPresenter : DataGridRowsPresenter, IScrollInfo
             this.ResetPrefetch();
             this.Top = 0;
         }
-        else if (this.Count > WholeFolderCacheLimit && !this.TrackingThumb) this.RestoreCache();
         this.SetTop(this.Top);
+        this.SchedulePrefetch();
     }
     private double TopFor(int Index)
     {

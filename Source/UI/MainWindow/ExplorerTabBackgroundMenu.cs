@@ -36,7 +36,7 @@ public partial class ExplorerTab
         this.FileGroupDescending = Descending;
         if (Refresh && this.View is not null)
         {
-            this.RefreshBackgroundLayout(Reveal: UserAction, Persist: UserAction);
+            this.RefreshBackgroundLayout(Reveal: UserAction);
             this.LoadHiddenColumnValues(Property);
         }
         else
@@ -143,11 +143,18 @@ public partial class ExplorerTab
         };
     }
 
+    private static string TypeGroupLabel(FileEntry Entry)
+    {
+        if (Entry.IsDirectory) return Entry.TypeName;
+        var Extension = Entry.Extension.Length > 0 ? Entry.Extension : System.IO.Path.GetExtension(Entry.Name);
+        return Extension.Length == 0 ? LanguageService.Text("GroupNoExtension") : Extension.ToLowerInvariant();
+    }
+
     private string GroupLabel(FileEntry Entry, DateTime Today) => this.FileGroupProperty switch
     {
         "" => "",
         nameof(FileEntry.Name) => Entry.Name.Length == 0 ? "#" : char.IsLetterOrDigit(Entry.Name[0]) ? Entry.Name[..1].ToUpper(LanguageService.Culture) : "#",
-        nameof(FileEntry.TypeName) => Entry.TypeName,
+        nameof(FileEntry.TypeName) => TypeGroupLabel(Entry),
         nameof(FileEntry.Modified) => DateGroupLabel(Entry.Modified, Today),
         nameof(FileEntry.Size) => LanguageService.Text(Entry.IsDirectory ? "FolderType" : Entry.Size is null or 0 ? "GroupEmpty"
             : Entry.Size < 16 * 1024 ? "GroupTiny" : Entry.Size < 1024 * 1024 ? "GroupSmall" : Entry.Size < 16 * 1024 * 1024 ? "GroupMedium" : "GroupLarge"),
@@ -204,6 +211,7 @@ public partial class ExplorerTab
             {
                 var Group = A.ViewGroupOrder.CompareTo(B.ViewGroupOrder);
                 if (Group == 0) Group = this.Comparison.Compare(A.ViewGroup, B.ViewGroup, System.Globalization.CompareOptions.StringSort);
+                if (Group == 0) Group = string.CompareOrdinal(A.ViewGroup, B.ViewGroup);
                 if (Group != 0) return this.GroupDescending ? -Group : Group;
             }
             if (this.DirectoriesFirst && A.IsDirectory != B.IsDirectory) return A.IsDirectory ? -1 : 1;
@@ -258,7 +266,7 @@ public partial class ExplorerTab
             _ => this.ColumnGroup(Entry, Today).Order
         };
     }
-    private void RefreshBackgroundLayout(bool Reveal = true, bool Persist = true)
+    private void RefreshBackgroundLayout(bool Reveal = true)
     {
         this.CancelInlineRename();
         this.EndMarqueeSelection();
@@ -296,7 +304,6 @@ public partial class ExplorerTab
             else FindVisualChild<ScrollViewer>(this.FileGrid)?.ScrollToTop();
         }
         this.FileLayoutStage?.Invoke("Reveal");
-        if (Persist) this.HostWindow.PersistWorkspaceNow();
         this.FileLayoutStage?.Invoke("Persist");
     }
     private async Task PasteShortcutAsync()

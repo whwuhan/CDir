@@ -89,9 +89,9 @@ public partial class ExplorerTab
                 Dock + " divider renders successive live content sizes throughout the drag");
             Capture("PaneResize" + Dock + "Live");
             Finish(false); await Settle();
-            var Saved = JsonSerializer.Deserialize<WorkspaceState>(File.ReadAllText(SettingsFile + ".workspace.json"))!;
+            var Saved = Probe!.CaptureWorkspace()!;
             Check(Math.Abs(Saved.Layout!.Ratio - First() / (First() + Second())) < .001,
-                Dock + " divider saves its live ratio when released");
+                Dock + " divider retains its live ratio in memory when released");
             var Committed = First();
             Start(); Delta(-20); await Settle();
             Splitter.RaiseEvent(new System.Windows.Input.KeyEventArgs(this.UnmodifiedSmokeKeyboard, PresentationSource.FromVisual(Splitter), Environment.TickCount, System.Windows.Input.Key.Escape)

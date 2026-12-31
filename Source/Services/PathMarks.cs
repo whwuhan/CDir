@@ -88,7 +88,11 @@ internal static class PathMarks
             {
                 var Rows = Read();
                 if (Rows.Keys.Any(Name => !Name.Contains('|'))) { Update(_ => { }); return; }
-                Marks = Index(Rows);
+                var Current = Index(Rows);
+                if (Marks is { } Previous && Previous.Count == Current.Count
+                    && Current.All(Pair => Previous.TryGetValue(Pair.Key, out var Color) && Color == Pair.Value))
+                    return;
+                Marks = Current;
             }
             ApplicationChanged();
         }

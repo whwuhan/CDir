@@ -8,6 +8,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using CDir.Localization;
 using CDir.Models;
+using CDir.Services;
 
 namespace CDir.UI;
 
@@ -150,7 +151,7 @@ public partial class ExplorerTab
             Capture("PinnedTabsSeparate");
             Probe.SelectTab(A);
             Check(Probe.PersistWorkspaceNow(), "Pinned tabs can be saved while the window stays open");
-            var Saved = JsonSerializer.Deserialize<WorkspaceState>(File.ReadAllText(SettingsFile + ".workspace.json"))!;
+            var Saved = WorkspaceDeltaStore.Read(SettingsFile + ".workspace.json")!;
             Check(Saved.Tabs.Select(Tab => Tab.IsPinned).SequenceEqual(new[] { true, true, false })
                 && Saved.ActiveTab == 2 && Saved.Tabs.All(Tab => Tab.Settings.SeparatePinnedTabs),
                 "Workspace snapshots retain pin order, active tab and the row preference");

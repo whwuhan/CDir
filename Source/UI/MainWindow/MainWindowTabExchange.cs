@@ -210,7 +210,6 @@ public partial class MainWindow
             if (Accepted && !StageNativeDrop)
             {
                 this.RememberTransferredFolderGrouping(Page);
-                this.PersistWorkspaceNow();
             }
             return Accepted;
         }
