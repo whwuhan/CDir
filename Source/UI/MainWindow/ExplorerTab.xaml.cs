@@ -93,6 +93,7 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
         InitializeComponent();
         this.InitializeFileThumbScroll();
         this.InitializeRowNumbers();
+        this.InitializeThumbnailPrefetch();
         this.PreviewMouseDown += (_, _) => { this.StartupInteraction |= this.PageLoaded; this.CancelWheelScrolling(); };
         this.PreviewMouseWheel += (_, _) => this.StartupInteraction |= this.PageLoaded;
         this.PreviewKeyDown += (_, _) => { this.StartupInteraction |= this.PageLoaded; this.CancelWheelScrolling(); };
@@ -345,6 +346,7 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
         TaskCompletionSource? ListingCompletion = null;
         var ShowHidden = this.Settings.ShowHidden;
         this.Loading = true;
+        this.CancelThumbnailPrefetch();
         this.UpdateActions();
         try
         {
@@ -378,6 +380,7 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
             if (StreamingRows is not null)
                 this.FolderListingCompletion = ListingCompletion = new(TaskCreationOptions.RunContinuationsAsynchronously);
             this.CurrentPath = Result.Path;
+            this.UpdateThumbnailCacheFolder();
             this.RestoreFolderGrouping();
             this.ApplyRememberedFolderView(this.HostWindow.FolderViewFor(this.CurrentPath));
             this.CloseRecycleBinView();
@@ -423,6 +426,7 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
             // The directory is committed. Optional sizing/tree recovery must not
             // keep Open, navigation and Preferences disabled behind a drawn frame.
             this.Loading = false;
+            this.QueueThumbnailPrefetch();
             this.UpdateActions();
             if (!this.IsInitialContentReady)
             {
@@ -481,7 +485,19 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
                 ListingCompletion.TrySetResult();
             }
             if (ReferenceEquals(this.NavigationReadCancellation, ReadCancellation)) this.NavigationReadCancellation = null;
-            if (Version == this.NavigationVersion) { this.NavigatingPath = null; this.NavigatingTreeKey = null; this.SyncingTree = false; this.Loading = false; this.UpdateActions(); this.UpdateStickySidebar(); }
+            if (Version == this.NavigationVersion)
+            {
+                this.NavigatingPath = null;
+                this.NavigatingTreeKey = null;
+                this.SyncingTree = false;
+                if (this.Loading)
+                {
+                    this.Loading = false;
+                    this.QueueThumbnailPrefetch();
+                }
+                this.UpdateActions();
+                this.UpdateStickySidebar();
+            }
         }
     }
 
@@ -1254,6 +1270,8 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
         if (this.WindowClosed) return;
         this.EndMarqueeSelection();
         this.WindowClosed = true;
+        this.UpdateThumbnailCacheFolder();
+        this.CancelThumbnailPrefetch();
         this.ShellColumnsCancellation?.Cancel();
         this.ShellColumnsCancellation?.Dispose();
         this.ShellColumnsCancellation = null;

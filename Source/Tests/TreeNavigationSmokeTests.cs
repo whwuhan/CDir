@@ -106,40 +106,48 @@ public partial class ExplorerTab
             var ClickItem = Container(ClickTarget);
             var SelectionStates = new List<bool>();
             ClickTarget.PropertyChanged += (_, E) => { if (E.PropertyName == nameof(FolderNode.IsSelected)) SelectionStates.Add(ClickTarget.IsSelected); };
-            var TreeScroll = FindVisualChild<ScrollViewer>(this.FolderTree)!;
+            var TreeScroll = CategoryHorizontalScroller(this.DirectoryTreeSection)!;
             this.SidebarColumn.Width = new GridLength(260);
             Services.PathMarks.Toggle([Target], 0);
             var Mark = FindVisualChild<CDir.Controls.PathMark>(ClickItem)!;
             var Viewport = (ScrollContentPresenter)this.SidebarScroll.Template.FindName("PART_ScrollContentPresenter", this.SidebarScroll)!;
             var MarkDeadline = DateTime.UtcNow.AddSeconds(5);
-            while (Mark.RenderTransform is not TranslateTransform && DateTime.UtcNow < MarkDeadline)
+            while (Mark.MarkColor < 0 && DateTime.UtcNow < MarkDeadline)
             {
                 await Task.Delay(20);
                 await Settle();
             }
-            bool MarkAtVisibleEdge() =>
-                Math.Abs(Mark.TranslatePoint(new Point(Mark.ActualWidth, 0), Viewport).X - (Viewport.ActualWidth - 2)) < .5;
-            Check(TreeScroll.ExtentWidth > TreeScroll.ViewportWidth + 24 && MarkAtVisibleEdge()
-                && Mark.RenderTransform is TranslateTransform { X: < -10 },
-                "A marked My Computer folder stays visible at the edge of a narrow sidebar with overflowing names");
-            TreeScroll.ScrollToHorizontalOffset(24);
-            await Settle();
-            Check(MarkAtVisibleEdge(), "A sidebar mark stays fixed when the tree scrolls horizontally");
+            RenderTargetBitmap CaptureGutter(CDir.Controls.PathMark RowMark, string Name)
+            {
+                var Y = RowMark.TranslatePoint(new Point(0, RowMark.ActualHeight / 2), Viewport).Y;
+                var Center = Viewport.TranslatePoint(new Point(Viewport.ActualWidth - 8, Y), this.SidebarPanel);
+                var Bitmap = new RenderTargetBitmap((int)Math.Ceiling(this.SidebarPanel.ActualWidth),
+                    (int)Math.Ceiling(this.SidebarPanel.ActualHeight), 96, 96, PixelFormats.Pbgra32);
+                Bitmap.Render(this.SidebarPanel);
+                var Pixel = new byte[4];
+                Check(new Rect(this.SidebarPanel.RenderSize).Contains(Center), $"The marked row is inside the sidebar ({Center})");
+                Bitmap.CopyPixels(new Int32Rect((int)Center.X, (int)Center.Y, 1, 1), Pixel, 4, 0);
+                var Color = Services.PathMarks.Palette[0].Color;
+                Check(Pixel.SequenceEqual(new[] { Color.B, Color.G, Color.R, Color.A }),
+                    $"{Name} (pixel {string.Join(",", Pixel)}, mark {RowMark.MarkColor})");
+                return Bitmap;
+            }
             var OriginalVerticalOffset = this.SidebarScroll.VerticalOffset;
             var RowY = Mark.TranslatePoint(new Point(0, Mark.ActualHeight / 2), Viewport).Y;
             this.SidebarScroll.ScrollToVerticalOffset(OriginalVerticalOffset + RowY - Viewport.ActualHeight / 2);
             await Settle();
-            var MarkCenter = Mark.TranslatePoint(new Point(Mark.ActualWidth / 2, Mark.ActualHeight / 2), Viewport);
-            var ViewportBitmap = new RenderTargetBitmap((int)Math.Ceiling(Viewport.ActualWidth),
-                (int)Math.Ceiling(Viewport.ActualHeight), 96, 96, PixelFormats.Pbgra32);
-            ViewportBitmap.Render(Viewport);
-            var MarkPixel = new byte[4];
-            Check(new Rect(Viewport.RenderSize).Contains(MarkCenter),
-                $"The marked folder row is inside the narrow viewport ({MarkCenter}, {Viewport.RenderSize})");
-            ViewportBitmap.CopyPixels(new Int32Rect((int)MarkCenter.X, (int)MarkCenter.Y, 1, 1), MarkPixel, 4, 0);
-            var MarkColor = Services.PathMarks.Palette[0].Color;
-            Check(MarkPixel.SequenceEqual(new[] { MarkColor.B, MarkColor.G, MarkColor.R, MarkColor.A }),
-                "The narrow sidebar renders the mark color in the visible right-hand gutter");
+            var InnerScroll = FindVisualChild<ScrollViewer>(this.FolderTree)!;
+            Check(TreeScroll.ExtentWidth > TreeScroll.ViewportWidth + 24
+                && InnerScroll.HorizontalScrollBarVisibility == ScrollBarVisibility.Disabled,
+                "My Computer uses the section viewport for overflowing names, like custom categories");
+            CaptureGutter(Mark, "The marked My Computer row draws in the visible sidebar gutter");
+            TreeScroll.ScrollToHorizontalOffset(24);
+            await Settle();
+            Check(TreeScroll.HorizontalOffset >= 24 && InnerScroll.HorizontalOffset == 0,
+                "Horizontal scrolling moves the category content");
+            this.SidebarColumn.Width = new GridLength(238);
+            await Settle();
+            var ViewportBitmap = CaptureGutter(Mark, "The row mark stays visible after horizontal scrolling and narrowing the sidebar");
             if (AppMain.ScreenshotPath is { } Output)
             {
                 var Encoder = new PngBitmapEncoder();
@@ -185,6 +193,17 @@ public partial class ExplorerTab
             await Settle();
             Check(ClickTarget.IsExpanded && SamePath(this.CurrentPath, Target) && this.NavigationVersion == ArrowVersion,
                 "The expansion arrow opens the current directory without refreshing or navigating the main panel");
+            var ExpandedOffset = this.SidebarScroll.VerticalOffset;
+            this.SidebarColumn.Width = new GridLength(238);
+            await Settle();
+            var ExpandedY = Mark.TranslatePoint(new Point(0, Mark.ActualHeight / 2), Viewport).Y;
+            this.SidebarScroll.ScrollToVerticalOffset(ExpandedOffset + ExpandedY - Viewport.ActualHeight / 2);
+            await Settle();
+            Check(ClickTarget.IsSelected && ClickTarget.IsExpanded, "The marked fixture is selected and expanded in My Computer");
+            CaptureGutter(Mark, "A selected and expanded folder displays its saved mark in the narrow category viewport");
+            this.SidebarColumn.Width = InitialSidebarWidth;
+            this.SidebarScroll.ScrollToVerticalOffset(ExpandedOffset);
+            await Settle();
             Toggle.Toggle();
             await Settle();
             Check(!ClickTarget.IsExpanded && this.NavigationVersion == ArrowVersion,

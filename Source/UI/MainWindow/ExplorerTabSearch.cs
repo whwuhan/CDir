@@ -168,6 +168,7 @@ public partial class ExplorerTab
         var Selected = (Selection ?? this.SelectedEntries().Select(Entry => Entry.FullPath)).ToArray();
         this.CancelSearch();
         this.CurrentSearch = SearchQuery.Parse(this.SearchBox.Text);
+        this.UpdateThumbnailCacheFolder();
         if (this.RefreshTimer.IsEnabled) this.FolderRefreshPending = true;
         this.RefreshTimer.Stop();
         this.ApplyColumnVisibility();

@@ -17,7 +17,7 @@ public partial class ExplorerTab
         if (this.CategoryOverlayScrollBar is null || this.WindowClosed) return;
         var Target = this.SidebarSections.Select(this.SidebarSectionElement).OfType<Expander>()
             .Where(Section => Section.IsExpanded && Section.IsVisible)
-            .Select(this.CategoryHorizontalScroller).OfType<ScrollViewer>()
+            .Select(CategoryHorizontalScroller).OfType<ScrollViewer>()
             .FirstOrDefault(this.CategoryBarBelowViewport);
         var Bar = this.CategoryOverlayScrollBar;
         this.CategoryOverlayTarget = Target;
@@ -42,13 +42,9 @@ public partial class ExplorerTab
         finally { this.SyncingCategoryOverlay = false; }
     }
 
-    private ScrollViewer? CategoryHorizontalScroller(Expander Section)
-    {
-        if (Section.Template?.FindName("CategoryScroll", Section) is ScrollViewer Category
-            && Category.HorizontalScrollBarVisibility != ScrollBarVisibility.Disabled) return Category;
-        // My Computer scrolls inside its TreeView rather than the category host.
-        return ReferenceEquals(Section, this.DirectoryTreeSection) ? FindVisualChild<ScrollViewer>(this.FolderTree) : null;
-    }
+    private static ScrollViewer? CategoryHorizontalScroller(Expander Section) =>
+        Section.Template?.FindName("CategoryScroll", Section) is ScrollViewer Category
+            && Category.HorizontalScrollBarVisibility != ScrollBarVisibility.Disabled ? Category : null;
 
     private bool CategoryBarBelowViewport(ScrollViewer Viewer)
     {

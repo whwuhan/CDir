@@ -199,6 +199,44 @@ public partial class ExplorerTab
             Check(Dot.ActualWidth == 12 && Math.Abs(Right - ChildRight) < 1
                 && Dot.TranslatePoint(new Point(Dot.ActualWidth, 0), Button).X > Button.ActualWidth - 5,
                 $"The category and child markers share a right-hand gutter across indentation levels (root {Right:F1}, child {ChildRight:F1}, root width {Button.ActualWidth:F1})");
+            var OriginalWidth = this.SidebarColumn.Width;
+            var OriginalOffset = this.SidebarScroll.VerticalOffset;
+            Services.PathMarks.Toggle([Alpha, ChildPath], 0);
+            try
+            {
+                this.SidebarColumn.Width = new GridLength(260);
+                await Settle();
+                var Viewport = (ScrollContentPresenter)this.SidebarScroll.Template.FindName("PART_ScrollContentPresenter", this.SidebarScroll)!;
+                var RootY = Dot.TranslatePoint(new Point(), Viewport).Y;
+                this.SidebarScroll.ScrollToVerticalOffset(OriginalOffset + RootY - Viewport.ActualHeight / 2);
+                var Deadline = DateTime.UtcNow.AddSeconds(5);
+                do
+                {
+                    await Settle();
+                    if (Dot.MarkColor >= 0 && ChildDot.MarkColor >= 0) break;
+                    await Task.Delay(20);
+                } while (DateTime.UtcNow < Deadline);
+                var Bitmap = new RenderTargetBitmap((int)Math.Ceiling(Viewport.ActualWidth),
+                    (int)Math.Ceiling(Viewport.ActualHeight), 96, 96, PixelFormats.Pbgra32);
+                Bitmap.Render(Viewport);
+                var Color = Services.PathMarks.Palette[0].Color;
+                var Expected = new[] { Color.B, Color.G, Color.R, Color.A };
+                foreach (var Mark in new[] { Dot, ChildDot })
+                {
+                    var Center = Mark.TranslatePoint(new Point(Mark.ActualWidth / 2, Mark.ActualHeight / 2), Viewport);
+                    Check(new Rect(Viewport.RenderSize).Contains(Center), "The custom category mark is inside the narrow sidebar");
+                    var Pixel = new byte[4];
+                    Bitmap.CopyPixels(new Int32Rect((int)Center.X, (int)Center.Y, 1, 1), Pixel, 4, 0);
+                    Check(Pixel.SequenceEqual(Expected), "The narrow sidebar renders the custom category mark color");
+                }
+            }
+            finally
+            {
+                Services.PathMarks.Toggle([Alpha, ChildPath], 0);
+                this.SidebarColumn.Width = OriginalWidth;
+                this.SidebarScroll.ScrollToVerticalOffset(OriginalOffset);
+                await Settle();
+            }
             var LastRootLines = FindVisualChild<CDir.Controls.TreeBranchLines>(List.ItemContainerGenerator.ContainerFromIndex(1))!;
             var CachedGuideOwner = typeof(CDir.Controls.TreeBranchLines).GetField("Owner", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(RootLines) as ItemsControl;
             AppMain.RecordSmokeProgress($"Root guide owner: loaded={RootLines.IsLoaded}, template={RootLines.TemplatedParent?.GetType().Name}, owner={ItemsControl.ItemsControlFromItemContainer(RootLines.TemplatedParent)?.GetType().Name}, cached={CachedGuideOwner?.GetType().Name}, index={CachedGuideOwner?.ItemContainerGenerator.IndexFromContainer(RootLines.TemplatedParent)}");

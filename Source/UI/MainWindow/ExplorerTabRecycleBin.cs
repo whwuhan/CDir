@@ -62,6 +62,7 @@ public partial class ExplorerTab
         this.CancelSearch();
         this.EndMarqueeSelection();
         this.Loading = true;
+        this.CancelThumbnailPrefetch();
         this.UpdateActions();
         string? FailureNotice = null;
         try
@@ -70,6 +71,7 @@ public partial class ExplorerTab
             this.RefreshTimer.Stop();
             this.VersionCancellation?.Cancel();
             this.CurrentPath = ShellLocations.RecycleBin;
+            this.UpdateThumbnailCacheFolder();
             this.RestoreFolderGrouping();
             this.ApplyRememberedFolderView(this.HostWindow.FolderViewFor(this.CurrentPath));
             this.RecycleBinLoaded = false;
