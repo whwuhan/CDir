@@ -94,7 +94,7 @@ public partial class ExplorerTab
                 OffUi = !Dispatcher.CheckAccess(); Started.TrySetResult(Token);
                 return await Release.Task;
             };
-            await this.RefreshAsync(true, RebuildRows: true);
+            await this.RefreshAsync(true);
             var Stale = this.Entries.First(Entry => Entry.IsDirectory);
             var Pending = this.FolderSizeTask;
             AppMain.RecordSmokeProgress($"Folder sizes: waiting for blocked reader (entries={this.Entries.Count}, active={this.IsTabSelected}, hidden={string.Join(',', this.Settings.HiddenColumns ?? [])}, task={Pending.Status})");

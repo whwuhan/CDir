@@ -66,6 +66,7 @@ public partial class ExplorerTab
     private void QueueShellColumnValues()
     {
         this.ShellColumnsCancellation?.Cancel();
+        if (this.FolderListingCompletion is not null) return;
         var Keys = new HashSet<string>(StringComparer.Ordinal);
         foreach (var Column in this.FileGrid.Columns)
         {

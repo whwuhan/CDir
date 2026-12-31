@@ -55,7 +55,7 @@ public partial class ExplorerTab
         this.InvalidateVersionStatuses();
         CDir.Services.ShellIconService.InvalidateCache();
         if (this.NavigationTreeKey == "folder-tree") await this.RefreshRootsAsync();
-        await this.RefreshAsync(true, RebuildRows: true);
+        await this.RefreshAsync(true);
         if (!this.Settings.AutoFitColumnsOnNavigation || this.WindowClosed) return;
         var Version = this.NavigationVersion;
         var Search = this.SearchVersion;

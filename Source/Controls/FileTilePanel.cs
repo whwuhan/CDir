@@ -36,6 +36,7 @@ public sealed class FileTilePanel : VirtualizingPanel, IScrollInfo
     private int Across = 1;
     private int Down = 1;
     private int Count;
+    private (int First, int Last) RealizedRange;
     private int ResizeAnchor = -1;
     public void RevealAfterResize(int Index) { this.ResizeAnchor = Index; InvalidateMeasure(); }
     public Rect ItemBounds(int Index)
@@ -58,6 +59,7 @@ public sealed class FileTilePanel : VirtualizingPanel, IScrollInfo
             (FillDown ? Index % Down : Index / Across) * CellHeight, this.ActualCellWidth, CellHeight);
     }
     private double ActualCellWidth => FullWidth ? Math.Max(1, ViewportWidth) : CellWidth;
+    internal int FirstVisibleIndex => this.TileRange(0).First;
 
     protected override Size MeasureOverride(Size Available)
     {
@@ -115,10 +117,7 @@ public sealed class FileTilePanel : VirtualizingPanel, IScrollInfo
         HorizontalOffset = Math.Clamp(HorizontalOffset, 0, Math.Max(0, ExtentWidth - ViewportWidth));
         VerticalOffset = Math.Clamp(VerticalOffset, 0, Math.Max(0, ExtentHeight - ViewportHeight));
         ScrollOwner?.InvalidateScrollInfo();
-        var First = FillDown ? (int)(HorizontalOffset / CellWidth) * Down : (int)(VerticalOffset / CellHeight) * Across;
-        var Last = Math.Min(Count - 1, FillDown
-            ? ((int)Math.Ceiling((HorizontalOffset + ViewportWidth) / CellWidth) + 1) * Down - 1
-            : ((int)Math.Ceiling((VerticalOffset + ViewportHeight) / CellHeight) + 1) * Across - 1);
+        var (First, Last) = this.TileRange(1);
         if (this.Grouped)
         {
             First = Count;
@@ -133,6 +132,7 @@ public sealed class FileTilePanel : VirtualizingPanel, IScrollInfo
                 Last = Math.Min(Group.Start + Group.Count - 1, Group.Start + (LastRow + 1) * Across - 1);
             }
         }
+        this.RealizedRange = (First, Last);
         // Accessing InternalChildren connects the panel to its items generator.
         _ = this.InternalChildren;
         var Generator = this.ItemContainerGenerator;
@@ -244,8 +244,40 @@ public sealed class FileTilePanel : VirtualizingPanel, IScrollInfo
     public double HorizontalOffset { get; private set; }
     public double VerticalOffset { get; private set; }
     public ScrollViewer? ScrollOwner { get; set; }
-    public void SetHorizontalOffset(double Offset) { HorizontalOffset = Math.Clamp(Offset, 0, Math.Max(0, ExtentWidth - ViewportWidth)); InvalidateMeasure(); ScrollOwner?.InvalidateScrollInfo(); }
-    public void SetVerticalOffset(double Offset) { VerticalOffset = Math.Clamp(Offset, 0, Math.Max(0, ExtentHeight - ViewportHeight)); InvalidateMeasure(); ScrollOwner?.InvalidateScrollInfo(); }
+    private (int First, int Last) TileRange(int Overscan)
+    {
+        var Offset = FillDown ? HorizontalOffset : VerticalOffset;
+        var Viewport = FillDown ? ViewportWidth : ViewportHeight;
+        var Step = FillDown ? CellWidth : CellHeight;
+        var Stride = FillDown ? Down : Across;
+        var First = Math.Max(0, (int)(Offset / Step) - Overscan) * Stride;
+        var Last = Math.Min(Count - 1, ((int)Math.Ceiling((Offset + Viewport) / Step) + Overscan) * Stride - 1);
+        return (First, Last);
+    }
+    private void OffsetChanged()
+    {
+        var Visible = this.TileRange(0);
+        // Keep scrolling within the realized buffer on the arrange path.
+        // Grouped views still need to reposition their drawn group headers.
+        if (!this.Grouped && Visible.First >= this.RealizedRange.First && Visible.Last <= this.RealizedRange.Last)
+            InvalidateArrange();
+        else InvalidateMeasure();
+        ScrollOwner?.InvalidateScrollInfo();
+    }
+    public void SetHorizontalOffset(double Offset)
+    {
+        var Next = Math.Clamp(Offset, 0, Math.Max(0, ExtentWidth - ViewportWidth));
+        if (HorizontalOffset == Next) return;
+        HorizontalOffset = Next;
+        this.OffsetChanged();
+    }
+    public void SetVerticalOffset(double Offset)
+    {
+        var Next = Math.Clamp(Offset, 0, Math.Max(0, ExtentHeight - ViewportHeight));
+        if (VerticalOffset == Next) return;
+        VerticalOffset = Next;
+        this.OffsetChanged();
+    }
     public void LineUp() => SetVerticalOffset(VerticalOffset - CellHeight);
     public void LineDown() => SetVerticalOffset(VerticalOffset + CellHeight);
     public void LineLeft() => SetHorizontalOffset(HorizontalOffset - CellWidth);

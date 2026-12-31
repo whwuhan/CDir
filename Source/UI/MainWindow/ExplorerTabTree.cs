@@ -183,9 +183,9 @@ public partial class ExplorerTab
                 if (Relative != ".")
                     foreach (var Part in Relative.Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
                     {
+                        Node.IsExpanded = true;
                         await this.EnsureChildrenAsync(Node);
                         if (Version != this.NavigationVersion || this.WindowClosed) return;
-                        Node.IsExpanded = true;
                         var Next = Node.Children.FirstOrDefault(Child => string.Equals(Child.Name, Part, StringComparison.OrdinalIgnoreCase));
                         if (Next is null)
                         {
@@ -197,9 +197,9 @@ public partial class ExplorerTab
                     }
                 if (Reveal)
                 {
+                    Node.IsExpanded = true;
                     await this.EnsureChildrenAsync(Node);
                     if (Version != this.NavigationVersion || this.WindowClosed) return;
-                    Node.IsExpanded = true;
                 }
                 Selected = Node;
             }
@@ -325,14 +325,18 @@ public partial class ExplorerTab
         {
             try
             {
-                var Results = await Task.Run(() => Pending.Select(Node =>
+                foreach (var Batch in Pending.Chunk(32))
                 {
-                    Token.ThrowIfCancellationRequested();
-                    return (Node, HasChildren: this.Files.HasSubdirectories(Node.FullPath, ShowHidden));
-                }).ToArray(), Token);
-                if (this.WindowClosed || Token.IsCancellationRequested || ShowHidden != this.Settings.ShowHidden) return;
-                foreach (var (Node, HasChildren) in Results)
-                    if (!Node.IsLoaded) Node.SetHasSubdirectories(HasChildren);
+                    var Results = await Task.Run(() => Batch.Select(Node =>
+                    {
+                        Token.ThrowIfCancellationRequested();
+                        return (Node, HasChildren: this.Files.HasSubdirectories(Node.FullPath, ShowHidden));
+                    }).ToArray(), Token);
+                    await Dispatcher.Yield(DispatcherPriority.Background);
+                    if (this.WindowClosed || Token.IsCancellationRequested || ShowHidden != this.Settings.ShowHidden) return;
+                    foreach (var (Node, HasChildren) in Results)
+                        if (!Node.IsLoaded && Node.LoadTask is null) Node.SetHasSubdirectories(HasChildren);
+                }
             }
             catch (OperationCanceledException) { }
         }

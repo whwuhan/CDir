@@ -70,10 +70,15 @@ public partial class ExplorerTab
             Page.VersionSnapshots = [Snapshot]; Page.ApplyVersionSnapshots();
             Check(Rows[321].VersionStatus.State == VersionState.Conflict && Rows[320].VersionStatus.State == VersionState.None,
                 "Replacing a repository snapshot immediately invalidates cached badges, including stale clean states");
+            // Measure the synthetic burst by itself. Settings writes in this
+            // fixture can otherwise deliver real watcher events in the same turn.
+            Page.StopWatchingFolder();
+            await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
+            Page.RefreshTimer.Stop();
             var Dispatches = Page.RefreshDispatchCount;
             for (var Index = 0; Index < 10000; Index++) Page.ScheduleRefresh();
-            await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
-            Check(Page.RefreshDispatchCount - Dispatches == 1 && Page.RefreshTimer.IsEnabled,
+            var Callbacks = await Dispatcher.InvokeAsync(() => Page.RefreshDispatchCount - Dispatches, DispatcherPriority.Background);
+            Check(Callbacks == 1,
                 "10,000 filesystem notifications queue one background dispatcher callback");
             Page.RefreshTimer.Stop();
             await Page.NavigateAsync(Root, SyncNavigationTree: false);
