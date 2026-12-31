@@ -16,8 +16,9 @@ public static class ShellIconService
 {
     internal const int CacheCapacity = 1024;
     internal const long CacheByteBudget = 96 * 1024 * 1024;
+    internal const long ThumbnailCacheByteBudget = 128 * 1024 * 1024;
     internal const int ThumbnailWorkerCount = 2;
-    internal const int PendingCapacity = 128 + 1 + ThumbnailWorkerCount;
+    internal const int PendingCapacity = 128 + 1 + ThumbnailWorkerCount + 1;
     private const int QueueCapacity = 128;
     private const int RequestTimeoutMilliseconds = 2000;
     private const long CacheLifetimeMilliseconds = 300000;
@@ -27,9 +28,12 @@ public static class ShellIconService
     private static readonly SemaphoreSlim ThumbnailWorkAvailable = new(0);
     private static readonly Queue<IconRequest> Queue = new();
     private static readonly Queue<IconRequest> ThumbnailQueue = new();
+    private static IconRequest? QueuedPrefetch;
+    private static bool PrefetchRunning;
     private static readonly Dictionary<IconKey, IconRequest> Pending = new();
     private static readonly Dictionary<IconKey, LinkedListNode<CacheEntry>> Cache = new();
     private static readonly LinkedList<CacheEntry> Recent = new();
+    private static readonly ThumbnailMemoryCache ThumbnailCache = new(ThumbnailCacheByteBudget);
     private static long CacheBytes;
     // Four stock kinds and 249 allowed pixel sizes bound this separate, never-evicted fallback cache.
     private static readonly Dictionary<StockKey, BitmapSource> StockCache = new();
@@ -82,7 +86,15 @@ public static class ShellIconService
             if (TryGetCached(Key, out var Cached)) return Task.FromResult(new ShellIconLoadResult(Cached, Retryable: false));
             if (Normalized is null && GetCachedStock(Kind, Pixels, false) is { } Stock)
                 return Task.FromResult(new ShellIconLoadResult(Stock, Retryable: false));
-            if (Pending.TryGetValue(Key, out var Existing) && !Existing.Abandoned) return Subscribe(Existing, CancellationToken);
+            if (Pending.TryGetValue(Key, out var Existing) && !Existing.Abandoned)
+            {
+                if (ReferenceEquals(QueuedPrefetch, Existing))
+                {
+                    QueuedPrefetch = null;
+                    Enqueue(Existing, false);
+                }
+                return Subscribe(Existing, CancellationToken);
+            }
             if (Stopping) return Task.FromResult(new ShellIconLoadResult(GetCachedStock(Kind, Pixels), Retryable: false));
 
             var Request = new IconRequest(Key, Kind, Generation);
@@ -92,6 +104,27 @@ public static class ShellIconService
             // miss is handed to the extraction lanes that can wait on codecs.
             Enqueue(Request, false);
             return Subscribe(Request, CancellationToken);
+        }
+    }
+
+    // A null task means foreground work is still pending. The caller can retry
+    // later without filling either work queue or occupying a second thumbnail worker.
+    internal static Task<ShellIconLoadResult>? TryPrefetchThumbnail(string Path, int Size, long Stamp, CancellationToken Token)
+    {
+        Token.ThrowIfCancellationRequested();
+        var Normalized = NormalizePath(Path);
+        if (Normalized is null) return Task.FromResult(default(ShellIconLoadResult));
+        var Key = new IconKey(Normalized, false, Size, false, true, Stamp);
+        lock (Sync)
+        {
+            if (Stopping || TryGetCached(Key, out _, Promote: false))
+                return Task.FromResult(default(ShellIconLoadResult));
+            if (Pending.Count > 0 || QueuedPrefetch is not null || PrefetchRunning) return null;
+            var Request = new IconRequest(Key, StockIconId.Document, Generation);
+            Request.Result = Request.Completion.Task;
+            Pending[Key] = QueuedPrefetch = Request;
+            ThumbnailWorkAvailable.Release();
+            return Subscribe(Request, Token);
         }
     }
 
@@ -161,7 +194,7 @@ public static class ShellIconService
     }
 
 
-    /// <summary>Refreshes path-specific icons without interrupting an in-progress native Shell call.</summary>
+    /// <summary>Refreshes path-specific icons. Cached thumbnails remain keyed by file modification time.</summary>
     public static void InvalidateCache()
     {
         lock (Sync)
@@ -175,6 +208,7 @@ public static class ShellIconService
             Pending.Clear();
             Queue.Clear();
             ThumbnailQueue.Clear();
+            QueuedPrefetch = null;
         }
         // Subscribers may immediately enqueue fresh requests; never invoke them under the cache lock.
         CacheInvalidated?.Invoke(null, EventArgs.Empty);
@@ -187,6 +221,7 @@ public static class ShellIconService
         if (Normalized is null) return;
         lock (Sync)
         {
+            ThumbnailCache.RemovePath(Normalized);
             foreach (var Key in Cache.Keys.Where(Entry => string.Equals(Entry.Path, Normalized, StringComparison.OrdinalIgnoreCase)).ToArray())
                 if (Cache.Remove(Key, out var Node))
                 {
@@ -213,7 +248,17 @@ public static class ShellIconService
 
     internal static ShellIconDiagnostics GetDiagnostics()
     {
-        lock (Sync) return new(Cache.Count, Pending.Count, Queue.Count + ThumbnailQueue.Count, Interlocked.Read(ref NativeRequestCount), StockCache.Count, CacheBytes);
+        lock (Sync) return new(Cache.Count, Pending.Count, Queue.Count + ThumbnailQueue.Count + (QueuedPrefetch is null ? 0 : 1), Interlocked.Read(ref NativeRequestCount), StockCache.Count, CacheBytes);
+    }
+
+    internal static bool SetThumbnailFolder(object Owner, string? Path, bool IncludeSubfolders)
+    {
+        lock (Sync) return ThumbnailCache.SetFolder(Owner, Path, IncludeSubfolders);
+    }
+
+    internal static void TrimThumbnailCache()
+    {
+        lock (Sync) ThumbnailCache.Trim();
     }
 
     private static async Task<ShellIconLoadResult> WaitForResultAsync(IconRequest Request)
@@ -247,11 +292,18 @@ public static class ShellIconService
             {
                 if (Thumbnails) ThumbnailWorkAvailable.Wait();
                 IconRequest? Request;
+                var RunningPrefetch = false;
                 lock (Sync)
                 {
                     if (Stopping) break;
                     var Requests = Thumbnails ? ThumbnailQueue : Queue;
                     Request = Requests.Count > 0 ? Requests.Dequeue() : null;
+                    if (Request is null && Thumbnails && QueuedPrefetch is { } Prefetch)
+                    {
+                        Request = Prefetch;
+                        QueuedPrefetch = null;
+                        PrefetchRunning = RunningPrefetch = true;
+                    }
                     if (Request is not null) Request.Started = true;
                 }
                 if (Request is null) { if (!Thumbnails) WorkAvailable.WaitOne(); continue; }
@@ -286,8 +338,9 @@ public static class ShellIconService
                 }
                 lock (Sync)
                 {
+                    if (RunningPrefetch) PrefetchRunning = false;
                     if (NeedsExtraction && Request.Consumers == 0) Request.Abandoned = true;
-                    if (NeedsExtraction && Request.Consumers > 0 && Request.Generation == Generation && !Stopping)
+                    if (NeedsExtraction && !Request.Abandoned && Request.Consumers > 0 && Request.Generation == Generation && !Stopping)
                     {
                         Request.Started = false;
                         Enqueue(Request, true);
@@ -296,7 +349,11 @@ public static class ShellIconService
                     if (Pending.TryGetValue(Request.Key, out var Current) && ReferenceEquals(Current, Request))
                         Pending.Remove(Request.Key);
                     if (!Request.Abandoned && !ExpiredInQueue && Request.Key.Path.Length > 0 && Request.Generation == Generation)
-                        AddCached(Request.Key, Icon, Succeeded ? CacheLifetimeMilliseconds : FailureLifetimeMilliseconds);
+                    {
+                        if (Request.Key.Thumbnail && Succeeded && Icon is not null)
+                            ThumbnailCache.Add(Request.Key, Icon);
+                        else AddCached(Request.Key, Icon, Succeeded ? CacheLifetimeMilliseconds : FailureLifetimeMilliseconds);
+                    }
                 }
                 Request.Completion.TrySetResult(new ShellIconLoadResult(Icon, Retryable: ExpiredInQueue));
             }
@@ -314,7 +371,7 @@ public static class ShellIconService
                 Stopping = true;
                 foreach (var Request in Pending.Values)
                     Request.Completion.TrySetResult(new ShellIconLoadResult(GetCachedStock(Request.Kind, Request.Key.Size), Retryable: false));
-                Pending.Clear(); Queue.Clear(); ThumbnailQueue.Clear();
+                Pending.Clear(); Queue.Clear(); ThumbnailQueue.Clear(); QueuedPrefetch = null;
             }
             WorkAvailable.Set();
             ThumbnailWorkAvailable.Release(ThumbnailWorkerCount);
@@ -500,8 +557,9 @@ public static class ShellIconService
         return StockCache.TryGetValue(new StockKey(Kind, 16), out var Small) ? Small : null;
     }
 
-    private static bool TryGetCached(IconKey Key, out BitmapSource? Icon)
+    private static bool TryGetCached(IconKey Key, out BitmapSource? Icon, bool Promote = true)
     {
+        if (Key.Thumbnail && ThumbnailCache.TryGet(Key, Promote, out Icon)) return true;
         Icon = null;
         if (!Cache.TryGetValue(Key, out var Node)) return false;
         if (Node.Value.ExpiresAt < Environment.TickCount64)
@@ -511,8 +569,11 @@ public static class ShellIconService
             Cache.Remove(Key);
             return false;
         }
-        Recent.Remove(Node);
-        Recent.AddFirst(Node);
+        if (Promote)
+        {
+            Recent.Remove(Node);
+            Recent.AddFirst(Node);
+        }
         Icon = Node.Value.Icon;
         return true;
     }
@@ -565,7 +626,88 @@ public static class ShellIconService
         return OpenFolder ? StockIconId.OpenFolder : StockIconId.Folder;
     }
 
-    private sealed record IconKey(string Path, bool IsDirectory, int Size, bool OpenFolder, bool Thumbnail, long ThumbnailStamp);
+    internal sealed record IconKey(string Path, bool IsDirectory, int Size, bool OpenFolder, bool Thumbnail, long ThumbnailStamp);
+    // Open folders can exceed the budget until navigation releases their previews.
+    // The Shell service holds Sync during all access to this cache.
+    internal sealed class ThumbnailMemoryCache(long ByteBudget)
+    {
+        private sealed record Entry(IconKey Key, BitmapSource Image, long Bytes);
+        private readonly Dictionary<IconKey, LinkedListNode<Entry>> Entries = new();
+        private readonly LinkedList<Entry> Recency = new();
+        private readonly Dictionary<object, (string Prefix, bool IncludeSubfolders)> Folders = new();
+        internal long Bytes { get; private set; }
+
+        internal bool SetFolder(object Owner, string? Path, bool IncludeSubfolders)
+        {
+            if (Path is null) return this.Folders.Remove(Owner);
+            var Prefix = Path.TrimEnd('\\', '/') + '\\';
+            var Changed = this.Folders.TryGetValue(Owner, out var Previous)
+                && !string.Equals(Previous.Prefix, Prefix, StringComparison.OrdinalIgnoreCase);
+            this.Folders[Owner] = (Prefix, IncludeSubfolders);
+            return Changed;
+        }
+
+        internal bool TryGet(IconKey Key, bool Promote, out BitmapSource? Image)
+        {
+            Image = null;
+            if (!this.Entries.TryGetValue(Key, out var Node)) return false;
+            if (Promote)
+            {
+                this.Recency.Remove(Node);
+                this.Recency.AddFirst(Node);
+            }
+            Image = Node.Value.Image;
+            return true;
+        }
+
+        internal void Add(IconKey Key, BitmapSource Image)
+        {
+            var Bytes = (long)Image.PixelWidth * Image.PixelHeight * Math.Max(32, Image.Format.BitsPerPixel) / 8
+                + 256 + Key.Path.Length * sizeof(char);
+            this.Entries.TryGetValue(Key, out var Existing);
+            // A read already in progress can finish after the user leaves. Keep
+            // that result only if it still fits or another view needs it.
+            if (this.Bytes - (Existing?.Value.Bytes ?? 0) + Bytes > ByteBudget && !this.IsInOpenFolder(Key.Path)) return;
+            if (Existing is not null) this.Remove(Existing);
+            this.Entries.Add(Key, this.Recency.AddFirst(new Entry(Key, Image, Bytes)));
+            this.Bytes += Bytes;
+        }
+
+        internal void Trim()
+        {
+            var Node = this.Recency.Last;
+            while (this.Bytes > ByteBudget && Node is not null)
+            {
+                var Previous = Node.Previous;
+                if (!this.IsInOpenFolder(Node.Value.Key.Path)) this.Remove(Node);
+                Node = Previous;
+            }
+        }
+
+        private bool IsInOpenFolder(string Path)
+        {
+            foreach (var (Prefix, IncludeSubfolders) in this.Folders.Values)
+                if (Path.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase)
+                    && (IncludeSubfolders || Path.AsSpan(Prefix.Length).IndexOf('\\') < 0))
+                    return true;
+            return false;
+        }
+
+        internal void RemovePath(string Path)
+        {
+            foreach (var Node in this.Entries.Values.Where(Node =>
+                string.Equals(Node.Value.Key.Path, Path, StringComparison.OrdinalIgnoreCase)).ToArray())
+                this.Remove(Node);
+        }
+
+        private void Remove(LinkedListNode<Entry> Node)
+        {
+            this.Entries.Remove(Node.Value.Key);
+            this.Recency.Remove(Node);
+            this.Bytes -= Node.Value.Bytes;
+        }
+    }
+
     private sealed record StockKey(StockIconId Kind, int Size);
     private sealed record CacheEntry(IconKey Key, BitmapSource? Icon, long ExpiresAt, long Bytes);
     private sealed class IconRequest(IconKey Key, StockIconId Kind, long Generation)

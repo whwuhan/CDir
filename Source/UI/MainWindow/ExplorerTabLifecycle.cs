@@ -65,6 +65,7 @@ public partial class ExplorerTab
         if (!Selected) this.ClearFileTransferFeedback();
         if (!Selected && this.IsKeyboardFocusWithin) this.SavedFocus = Keyboard.FocusedElement;
         this.IsTabSelected = Selected;
+        this.UpdateThumbnailCacheFolder();
         if (Selected) this.QueueFolderSizes();
         else this.CancelFolderSizes();
         if (Selected)

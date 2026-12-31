@@ -174,6 +174,7 @@ public partial class ExplorerTab
             && (this.AppliedFileView is null || this.AppliedFileView == FileViewMode.Details || this.IsDetailsView)
             && (this.FileGroupProperty.Length > 0 || this.View.GroupDescriptions.Count > 0 || this.PinnedFilePaths.Count > 0)) this.ApplySort();
         this.AppliedFileView = Mode;
+        this.QueueThumbnailPrefetch();
         this.UpdateFileViewMenu();
     }
     private void UpdateFileViewMenu()

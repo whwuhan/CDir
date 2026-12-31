@@ -181,7 +181,7 @@ public partial class ExplorerTab
         var PreviousLanguage = LanguageService.CurrentLanguage;
         var PreviousPaths = this.Settings.ShowBookmarkPaths;
         var PreviousUsage = this.Settings.ShowSidebarDriveUsage;
-        var TreeViewer = FindVisualChild<ScrollViewer>(this.FolderTree)!;
+        var TreeViewer = CategoryHorizontalScroller(this.DirectoryTreeSection)!;
         var FavoriteViewer = (ScrollViewer)this.FavoritesSection.Template.FindName("CategoryScroll", this.FavoritesSection);
         var PreviousTreeHorizontal = TreeViewer.HorizontalOffset;
         var PreviousFavoriteHorizontal = FavoriteViewer.HorizontalOffset;
@@ -315,11 +315,11 @@ public partial class ExplorerTab
             this.SidebarColumn.Width = new GridLength(390);
             await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
             this.UpdateLayout();
-            var PathViewer = FindVisualChild<ScrollViewer>(this.FolderTree)!;
+            var PathViewer = TreeViewer;
             PathViewer.ScrollToLeftEnd();
             this.UpdateLayout();
             var CapacityLabel = Element<TextBlock>(Nodes[0], "SidebarDriveCapacity");
-            var CapacityX = CapacityLabel.TranslatePoint(new Point(), this.FolderTree).X;
+            var CapacityX = CapacityLabel.TranslatePoint(new Point(), PathViewer).X;
             var Extent = PathViewer.ExtentWidth;
             var OuterOffset = this.SidebarScroll.VerticalOffset;
             Check(PathViewer.HorizontalScrollBarVisibility == ScrollBarVisibility.Auto && PathViewer.ScrollableWidth > 0,
@@ -327,7 +327,7 @@ public partial class ExplorerTab
             ScrollInteraction.HandleWheel(CapacityLabel, -120, System.Windows.Input.ModifierKeys.Shift);
             this.UpdateLayout();
             Check(PathViewer.HorizontalOffset > 0
-                && Math.Abs(CapacityLabel.TranslatePoint(new Point(), this.FolderTree).X - CapacityX + PathViewer.HorizontalOffset) < 1
+                && Math.Abs(CapacityLabel.TranslatePoint(new Point(), PathViewer).X - CapacityX + PathViewer.HorizontalOffset) < 1
                 && Math.Abs(PathViewer.ExtentWidth - Extent) < 1 && this.SidebarScroll.VerticalOffset == OuterOffset,
                 "Shift wheel moves the capacity column with stable widths and no vertical movement when folder paths are shown");
             ScrollInteraction.HandleWheel(CapacityLabel, 120, System.Windows.Input.ModifierKeys.Shift);
@@ -434,7 +434,7 @@ public partial class ExplorerTab
             foreach (var Width in new[] { 690.0, 390.0, 238.0, 690.0 })
             {
                 this.SidebarColumn.Width = new GridLength(Width);
-                var Viewer = FindVisualChild<ScrollViewer>(this.FolderTree)!;
+                var Viewer = TreeViewer;
                 Viewer.ScrollToLeftEnd();
                 await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
                 this.UpdateLayout();

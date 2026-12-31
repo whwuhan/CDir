@@ -58,6 +58,9 @@ public sealed class ShellIcon : Image
         <= 96 => 96, <= 128 => 128, <= 192 => 192, _ => 256
     };
 
+    internal static int RasterSize(int Dips, DpiScale Dpi) =>
+        RasterSize(Math.Clamp((int)Math.Ceiling(Dips * Dpi.DpiScaleX), 8, 256));
+
     public ShellIcon()
     {
         this.SnapsToDevicePixels = true;
@@ -252,7 +255,7 @@ public sealed class ShellIcon : Image
         }
         var Version = this.LoadVersion;
         var Generation = ShellIconService.CurrentGeneration;
-        var PixelSize = RasterSize(Math.Clamp((int)Math.Ceiling(this.IconSize * VisualTreeHelper.GetDpi(this).DpiScaleX), 8, 256));
+        var PixelSize = RasterSize(this.IconSize, VisualTreeHelper.GetDpi(this));
         var Fallback = this.IsDrive
             ? ShellIconService.GetDriveFallbackIcon(PixelSize)
             : ShellIconService.GetFallbackIcon(this.IsDirectory, PixelSize);

@@ -60,6 +60,7 @@ public sealed class FileTilePanel : VirtualizingPanel, IScrollInfo
     }
     private double ActualCellWidth => FullWidth ? Math.Max(1, ViewportWidth) : CellWidth;
     internal int FirstVisibleIndex => this.TileRange(0).First;
+    internal int LastRealizedIndex => this.RealizedRange.Last;
 
     protected override Size MeasureOverride(Size Available)
     {

@@ -297,7 +297,7 @@ public partial class ExplorerTab
                     $"Opening a wide tree first prepares only viewport rows ({Count} rows)");
                 return Panel;
             }, DispatcherPriority.Render);
-            var WideViewer = FindVisualChild<ScrollViewer>(this.FolderTree)!;
+            var WideViewer = CategoryHorizontalScroller(this.DirectoryTreeSection)!;
             var WidthBeforeWheel = WideViewer.ExtentWidth;
             var NewlyVisibleRows = 0;
             foreach (var Fraction in new[] { .82, .27, .68 })
@@ -414,15 +414,16 @@ public partial class ExplorerTab
                 && VerticalBars.Length == 1 && Inner.ScrollableHeight == 0
                 && Inner.ComputedVerticalScrollBarVisibility != Visibility.Visible,
                 "A long folder tree has exactly one visible vertical scrollbar owned by the outer sidebar");
-            var HorizontalBar = Bars(this.FolderTree).SingleOrDefault(Bar => Bar.Orientation == Orientation.Horizontal && Bar.IsVisible);
+            var CategoryViewer = CategoryHorizontalScroller(this.DirectoryTreeSection)!;
+            var HorizontalBar = Bars(CategoryViewer).SingleOrDefault(Bar => Bar.Orientation == Orientation.Horizontal && Bar.IsVisible);
             Check(HorizontalBar is not null,
-                $"The visible long folder has a horizontal scrollbar (extent={Inner.ExtentWidth}, viewport={Inner.ViewportWidth})");
+                $"The visible long folder has a category horizontal scrollbar (extent={CategoryViewer.ExtentWidth}, viewport={CategoryViewer.ViewportWidth})");
             var VerticalBar = VerticalBars.Single();
             Check(VerticalBar.ActualWidth == 12 && HorizontalBar!.ActualHeight == 12,
                 $"Both sidebar scrollbar orientations still reserve twelve pixels (vertical={VerticalBar.ActualWidth}, horizontal={HorizontalBar!.ActualHeight})");
             foreach (var Bar in new[] { VerticalBar, HorizontalBar! })
             {
-                // The tree's own ScrollViewer handles BringIntoView for its scrollbar,
+                // The category ScrollViewer handles BringIntoView for its scrollbar,
                 // so position the outer viewport explicitly before testing horizontal input.
                 if (Bar.Orientation == Orientation.Horizontal)
                     this.SidebarScroll.ScrollToVerticalOffset(this.SidebarScroll.VerticalOffset
@@ -452,33 +453,33 @@ public partial class ExplorerTab
                 Thumb.RaiseEvent(new DragCompletedEventArgs(Vertical ? 0 : 8, Vertical ? 8 : 0, false) { RoutedEvent = Thumb.DragCompletedEvent });
                 await Settle();
                 Check(Bar.Value > InitialValue, "Dragging the expanded thumb scrolls the sidebar: " + Bar.Orientation);
-                await CheckScrollReveal(Vertical ? this.SidebarScroll : Inner, Bar, Track);
+                await CheckScrollReveal(Vertical ? this.SidebarScroll : CategoryViewer, Bar, Track);
             }
             this.SidebarScroll.ScrollToTop();
-            Inner.ScrollToLeftEnd();
+            CategoryViewer.ScrollToLeftEnd();
             await Settle();
             var InitialVertical = this.SidebarScroll.VerticalOffset;
             Check(ScrollInteraction.HandleWheel(FindVisualChild<ScrollContentPresenter>(Inner), -120, ModifierKeys.Shift),
                 "The fixed Shift wheel gesture is recognized over the tree's own scroll content");
             await Settle();
-            Check(Inner.HorizontalOffset > 0 && this.SidebarScroll.VerticalOffset == InitialVertical,
-                "Shift wheel down moves the hovered tree right without scrolling the outer sidebar vertically");
+            Check(CategoryViewer.HorizontalOffset > 0 && this.SidebarScroll.VerticalOffset == InitialVertical,
+                "Shift wheel down scrolls the hovered category right without scrolling the sidebar vertically");
             ScrollInteraction.HandleWheel(FindVisualChild<ScrollContentPresenter>(Inner), 120, ModifierKeys.Shift);
             await Settle();
-            Check(Inner.HorizontalOffset == 0, "Shift wheel up moves the hovered tree left");
+            Check(CategoryViewer.HorizontalOffset == 0, "Shift wheel up scrolls the hovered category left");
             var LongItem = (TreeViewItem)this.FolderTree.ItemContainerGenerator.ContainerFromItem(Root);
             foreach (var Offset in new[] { 0.0, 96.0 })
             {
-                Inner.ScrollToHorizontalOffset(Offset); await Settle();
-                var Expected = Inner.HorizontalOffset;
+                CategoryViewer.ScrollToHorizontalOffset(Offset); await Settle();
+                var Expected = CategoryViewer.HorizontalOffset;
                 LongItem.BringIntoView(); await Settle();
-                Check(Math.Abs(Inner.HorizontalOffset - Expected) < 0.01,
+                Check(Math.Abs(CategoryViewer.HorizontalOffset - Expected) < 0.01,
                     "Automatically revealing a long My Computer node preserves its horizontal position: " + Offset);
                 LongItem.BringIntoView(new Rect(0, 0, 180, TreeHeaderHeight(LongItem))); await Settle();
-                Check(Math.Abs(Inner.HorizontalOffset - Expected) < 0.01,
+                Check(Math.Abs(CategoryViewer.HorizontalOffset - Expected) < 0.01,
                     "Revealing a My Computer header rectangle preserves its horizontal position: " + Offset);
             }
-            Inner.ScrollToLeftEnd(); await Settle();
+            CategoryViewer.ScrollToLeftEnd(); await Settle();
             // Exercise the actual native-message route at a tree row without moving
             // the user's pointer or injecting input into any desktop window.
             var NativeRow = (TreeViewItem)this.FolderTree.ItemContainerGenerator.ContainerFromItem(Root);
@@ -496,16 +497,16 @@ public partial class ExplorerTab
             var NativeVertical = this.SidebarScroll.VerticalOffset;
             Check(NativeWheel(60), "The native horizontal wheel message routes to the tree under its screen coordinates");
             await Settle();
-            Check(Inner.HorizontalOffset > 0 && Inner.HorizontalOffset <= 24 && this.SidebarScroll.VerticalOffset == NativeVertical,
+            Check(CategoryViewer.HorizontalOffset > 0 && CategoryViewer.HorizontalOffset <= 24 && this.SidebarScroll.VerticalOffset == NativeVertical,
                 "A partial native wheel delta moves the hovered tree right without vertical scrolling");
             Check(NativeWheel(-60), "Native horizontal wheel input also routes left");
             await Settle();
-            Check(Inner.HorizontalOffset == 0 && !NativeWheel(0), "Native horizontal wheel input returns to the left edge and ignores zero deltas");
+            Check(CategoryViewer.HorizontalOffset == 0 && !NativeWheel(0), "Native horizontal wheel input returns to the left edge and ignores zero deltas");
             this.SidebarScroll.ScrollToTop();
             await Settle();
             ScrollInteraction.HandleWheel(Inner, 120, ModifierKeys.Shift);
             await Settle();
-            Check(Inner.HorizontalOffset == 0 && this.SidebarScroll.VerticalOffset == InitialVertical,
+            Check(CategoryViewer.HorizontalOffset == 0 && this.SidebarScroll.VerticalOffset == InitialVertical,
                 "Shift wheel clamps at the horizontal edge without a vertical fallback");
             Check(!ScrollInteraction.HandleWheel(Inner, -120, ModifierKeys.None)
                 && !ScrollInteraction.HandleWheel(Inner, -120, ModifierKeys.Control)

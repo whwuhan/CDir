@@ -25,6 +25,8 @@ public sealed class PathMark : FrameworkElement
     public static void SetSidebarViewport(DependencyObject Element, ScrollViewer? Value) =>
         Element.SetValue(SidebarViewportProperty, Value);
 
+    private const double DotRadius = 4.5;
+
     static PathMark() => HorizontalAlignmentProperty.OverrideMetadata(typeof(PathMark),
         new FrameworkPropertyMetadata(HorizontalAlignment.Left));
 
@@ -35,7 +37,12 @@ public sealed class PathMark : FrameworkElement
 
         VerticalAlignment = VerticalAlignment.Center;
         IsHitTestVisible = false;
-        Loaded += (_, _) => { PathMarks.Changed += Refresh; Refresh(); };
+        Loaded += (_, _) =>
+        {
+            PathMarks.Changed += Refresh;
+            UpdateViewportTracking();
+            Refresh();
+        };
         Unloaded += (_, _) =>
         {
             PathMarks.Changed -= Refresh;
@@ -101,10 +108,18 @@ public sealed class PathMark : FrameworkElement
             || PresentationSource.FromVisual(Row) is not { } Source
             || !ReferenceEquals(Source, PresentationSource.FromVisual(Viewport))) return;
 
-        // The tree can be wider than its scroll viewport. Move the dot in
-        // render coordinates so the folder row keeps its original layout.
+        // Pin the mark to the visible edge of the category when its contents are wider.
         var RowRight = Row.ActualWidth - Canvas.GetRight(this);
         var VisibleRight = Viewport.TranslatePoint(new Point(Viewport.ActualWidth, 0), Row).X;
+        var SidebarHost = VisualTreeHelper.GetParent(Scroll);
+        for (Visual? Parent = Row; Parent is not null && !ReferenceEquals(Parent, Viewport) && !ReferenceEquals(Parent, SidebarHost);
+            Parent = VisualTreeHelper.GetParent(Parent) as Visual)
+        {
+            if (Parent is ScrollContentPresenter { ActualWidth: > 0 } Inner)
+                VisibleRight = Math.Min(VisibleRight, Inner.TranslatePoint(new Point(Inner.ActualWidth, 0), Row).X);
+            if (VisualTreeHelper.GetClip(Parent) is { Bounds.IsEmpty: false } Clip)
+                VisibleRight = Math.Min(VisibleRight, Parent.TransformToVisual(Row).TransformBounds(Clip.Bounds).Right);
+        }
         var X = VisibleRight - 2 - RowRight;
         if (Math.Abs(Offset.X - X) > .1) Offset.X = X;
     }
@@ -113,9 +128,8 @@ public sealed class PathMark : FrameworkElement
     {
         if (MarkColor >= 0)
         {
-            const double Radius = 4.5;
             Context.DrawEllipse(PathMarks.Palette[MarkColor], null,
-                new Point(HorizontalAlignment == HorizontalAlignment.Center ? RenderSize.Width / 2 : 4.5, RenderSize.Height / 2), Radius, Radius);
+                new Point(HorizontalAlignment == HorizontalAlignment.Center ? RenderSize.Width / 2 : DotRadius, RenderSize.Height / 2), DotRadius, DotRadius);
         }
     }
 }
