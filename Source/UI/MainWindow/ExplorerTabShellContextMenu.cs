@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
@@ -142,6 +143,11 @@ public partial class ExplorerTab
             await this.NewFolderAsync();
             return;
         }
+        if (Menu.IsNewFileCommand(Id))
+        {
+            await this.CreateShellFileAsync(Menu, Id, Verb);
+            return;
+        }
         if (string.Equals(Menu.DescribeCommand(Id), "cut", StringComparison.OrdinalIgnoreCase))
         {
             // Keep the native menu's captured selection and share Ctrl+X's pending cut feedback.
@@ -181,8 +187,33 @@ public partial class ExplorerTab
             // Shell selection and "ensure visible" are independent operations.
             // A project generator completing is a content update, not a request
             // to reopen the folder and scroll back to its selected project.
-            await this.RefreshCurrentFolderAsync(RefreshTree: true);
+            await this.RefreshCurrentFolderAsync(RefreshTree: true, NavigationTreeOnly: true);
         }
+    }
+
+    private async Task CreateShellFileAsync(ShellContextMenu Menu, uint Id, string Verb)
+    {
+        var Folder = this.CurrentPath;
+        var Navigation = this.NavigationVersion;
+        bool Current() => !this.WindowClosed && Navigation == this.NavigationVersion && SamePath(Folder, this.CurrentPath);
+        var Before = await Task.Run(() => Directory.EnumerateFiles(Folder).ToHashSet(StringComparer.OrdinalIgnoreCase));
+        if (!Current()) return;
+        this.CancelInlineRename();
+        if (!(AppMain.SmokeTest && this.InvokeShellCommandForTests is { } Invoke ? Invoke(Menu, Id) : Menu.Invoke(Id))) return;
+        SharedFileHistory.Audit(Verb, [], "Invoked");
+
+        Task<FileEntry[]> ReadNewFiles() => Task.Run(() => this.Files.EnumerateEntries(Folder, ShowHidden: true, CancellationToken.None)
+            .Where(Entry => !Entry.IsDirectory && !Before.Contains(Entry.FullPath)).Take(2).ToArray());
+        var Created = await ReadNewFiles();
+        if (Current() && Created.Length == 0)
+        {
+            // Some registered Shell templates finish just after Invoke returns.
+            await Task.Delay(450);
+            if (Current()) Created = await ReadNewFiles();
+        }
+        if (!Current()) return;
+        if (Created is [var Entry]) this.BeginCreatedEntryRename(Entry);
+        else this.ScheduleRefresh();
     }
 
     private async Task<bool> DeleteShellSelectionAsync(string[] Paths, bool Permanently)

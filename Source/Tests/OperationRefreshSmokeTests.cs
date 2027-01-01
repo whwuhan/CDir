@@ -107,6 +107,10 @@ public partial class ExplorerTab
             this.ReplayShellOperation = (_, _, Redo) => History.Replay(Redo);
             await this.NavigateAsync(Work, RecordHistory: false);
             var Current = this.AllVersionNodes().Single(Node => SamePath(Node.FullPath, Work));
+            // The test window may be unfocused, so this navigation need not reveal
+            // the branch. Start the retention checks with an expanded, loaded tree.
+            await this.EnsureChildrenAsync(Current);
+            Current.IsExpanded = true;
             var KeepNode = Current.Children.Single(Node => SamePath(Node.FullPath, Keep));
             await this.EnsureChildrenAsync(KeepNode);
             KeepNode.IsExpanded = true;

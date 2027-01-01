@@ -19,13 +19,15 @@ public partial class ExplorerTab
     private readonly FolderGrouping? IncomingFolderGrouping;
     internal FolderGrouping CurrentFolderGrouping => new(this.FileGroupProperty, this.FileGroupDescending);
 
-    private void RestoreFolderGrouping()
+    private FolderGrouping FolderGroupingForPath(string Destination)
     {
-        var Grouping = this.HostWindow.FolderGroupingFor(this.CurrentPath);
-        if (Grouping is null && !this.IsInitialContentReady && this.InitialPath is { } Path && SamePath(Path, this.CurrentPath))
+        var Grouping = this.HostWindow.FolderGroupingFor(Destination);
+        if (Grouping is null && !this.IsInitialContentReady && this.InitialPath is { } Path && SamePath(Path, Destination))
             Grouping = this.IncomingFolderGrouping;
-        this.ApplyFolderGrouping(Grouping ?? default, Refresh: false);
+        return Grouping ?? default;
     }
+
+    private void RestoreFolderGrouping() => this.ApplyFolderGrouping(this.FolderGroupingForPath(this.CurrentPath), Refresh: false);
 
     internal void ApplyFolderGrouping(FolderGrouping Grouping, bool Refresh, bool UserAction = false)
     {
@@ -173,13 +175,16 @@ public partial class ExplorerTab
         private readonly bool DirectoriesFirst;
         private readonly bool PrioritizePins;
 
-        internal FileViewComparer(ExplorerTab Tab)
+        internal FileViewComparer(ExplorerTab Tab) : this(Tab.SortProperty, Tab.SortDirection, Tab.IsDetailsView,
+            Tab.FileGroupProperty.Length > 0, Tab.FileGroupDescending) { }
+
+        internal FileViewComparer(string Property, ListSortDirection Direction, bool Details, bool Grouped = false, bool GroupDescending = false)
         {
-            this.Property = Tab.SortProperty;
-            this.PrioritizePins = Tab.IsDetailsView;
-            this.Grouped = Tab.FileGroupProperty.Length > 0;
-            this.GroupDescending = Tab.FileGroupDescending;
-            this.Descending = Tab.SortDirection == ListSortDirection.Descending;
+            this.Property = Property;
+            this.PrioritizePins = Details;
+            this.Grouped = Grouped;
+            this.GroupDescending = GroupDescending;
+            this.Descending = Direction == ListSortDirection.Descending;
             this.Field = this.Property switch
             {
                 nameof(FileEntry.Name) => SortField.Name,

@@ -1,6 +1,6 @@
 using System.Windows;
-using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Threading;
 using System.Globalization;
 using CDir.Localization;
 using CDir.Models;
@@ -9,8 +9,15 @@ using CDir.Services;
 namespace CDir.Controls;
 
 /// <summary>Loads a Windows Shell icon without blocking navigation or recycled item containers.</summary>
-public sealed class ShellIcon : Image
+public sealed class ShellIcon : FrameworkElement
 {
+    // The icon slot is sized by the view. A decoded image may have a different
+    // aspect ratio, but publishing it only invalidates that slot's rendering.
+    public static readonly DependencyProperty SourceProperty = DependencyProperty.Register(
+        nameof(Source), typeof(ImageSource), typeof(ShellIcon),
+        new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
+    public ImageSource? Source { get => (ImageSource?)GetValue(SourceProperty); set => SetValue(SourceProperty, value); }
+
     internal static readonly DependencyProperty DeferPathRequestsProperty = DependencyProperty.RegisterAttached(
         "DeferPathRequests", typeof(bool), typeof(ShellIcon),
         new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.Inherits, (Target, Args) =>
@@ -57,7 +64,8 @@ public sealed class ShellIcon : Image
     public static readonly DependencyProperty HideWhenEmptyProperty = DependencyProperty.Register(
         nameof(HideWhenEmpty), typeof(bool), typeof(ShellIcon), new PropertyMetadata(false, IconPropertyChanged));
     public static readonly DependencyProperty IconSizeProperty = DependencyProperty.Register(
-        nameof(IconSize), typeof(int), typeof(ShellIcon), new PropertyMetadata(16, IconPropertyChanged),
+        nameof(IconSize), typeof(int), typeof(ShellIcon),
+        new FrameworkPropertyMetadata(16, FrameworkPropertyMetadataOptions.AffectsMeasure, IconPropertyChanged),
         Value => Value is int Size && Size is >= 8 and <= 256);
 
     public static readonly DependencyProperty ShowThumbnailsProperty = DependencyProperty.Register(nameof(ShowThumbnails), typeof(bool), typeof(ShellIcon), new PropertyMetadata(false, IconPropertyChanged));
@@ -96,7 +104,6 @@ public sealed class ShellIcon : Image
     {
         this.SnapsToDevicePixels = true;
         this.UseLayoutRounding = true;
-        this.Stretch = Stretch.Uniform;
         RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.HighQuality);
         this.Loaded += (_, _) =>
         {
@@ -152,9 +159,19 @@ public sealed class ShellIcon : Image
     private void VersionLanguageChanged(object? Sender, EventArgs E) => this.UpdateVersionTooltip();
     private void UpdateVersionTooltip() => ToolTip = this.VersionStatus.State == VersionState.None ? null : this.Path + Environment.NewLine + this.VersionStatus.Description;
 
+    protected override Size MeasureOverride(Size Available) =>
+        new(Math.Min(Available.Width, this.IconSize), Math.Min(Available.Height, this.IconSize));
+
     protected override void OnRender(DrawingContext Context)
     {
         base.OnRender(Context);
+        if (this.Source is { Width: > 0, Height: > 0 } Image)
+        {
+            var Scale = Math.Min(ActualWidth / Image.Width, ActualHeight / Image.Height);
+            var Width = Image.Width * Scale;
+            var Height = Image.Height * Scale;
+            Context.DrawImage(Image, new Rect((ActualWidth - Width) / 2, (ActualHeight - Height) / 2, Width, Height));
+        }
         var State = this.VersionStatus.State;
         if (State == VersionState.None || ActualWidth < 8 || ActualHeight < 8) return;
         var IconExtent = Math.Min(ActualWidth, ActualHeight);
@@ -256,7 +273,7 @@ public sealed class ShellIcon : Image
         if (!this.IsLoaded || !this.IsVisible || !GetIsInFileViewport(this)) return;
         if (this.RefreshQueued) return;
         this.RefreshQueued = true;
-        this.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () =>
+        this.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
         {
             this.RefreshQueued = false;
             if (this.IsLoaded && this.IsVisible) this.RefreshIcon();
@@ -331,11 +348,13 @@ public sealed class ShellIcon : Image
                 if (await Task.WhenAny(Pending, Default) == Default)
                 {
                     var IconSource = await Default;
-                    if (this.IsLoaded && this.IsVisible && Version == this.LoadVersion && !IconSource.Retryable)
+                    await Dispatcher.Yield(DispatcherPriority.Background);
+                    if (!Pending.IsCompleted && this.IsLoaded && this.IsVisible && Version == this.LoadVersion && !IconSource.Retryable)
                         this.Source = IconSource.Image ?? Fallback;
                 }
             }
             var Result = await Pending;
+            if (Thumbnails) await Dispatcher.Yield(DispatcherPriority.Background);
             if (this.IsLoaded && this.IsVisible && Version == this.LoadVersion)
                 this.ApplyLoadResult(Result, Fallback, RetainImage, Generation, Version, Mode.CacheOnly);
         }

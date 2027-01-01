@@ -42,6 +42,11 @@ public partial class ExplorerTab
         static void ClickClose(MainWindow Window) => Window.CloseWindowButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         static void TrayMessage(TrayIconService Tray, int Message) => SendTraySmokeMessage(Tray.WindowHandle,
             TrayIconService.CallbackMessage, new IntPtr(1), new IntPtr(Message));
+        async Task OpenTrayMenu(TrayIconService Tray)
+        {
+            TrayMessage(Tray, 0x205);
+            await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
+        }
         KeyEventArgs PressEscape(UIElement Source, ModifierKeys Modifiers = ModifierKeys.None)
         {
             var Input = new KeyEventArgs(new SmokeKeyboardDevice(Modifiers), PresentationSource.FromVisual(Source), 0, Key.Escape)
@@ -81,6 +86,26 @@ public partial class ExplorerTab
             File.WriteAllText(SettingsFile, "{}"); // Existing settings without the new field use the new default.
             await Open();
             var Page = Probe!.ActiveTab!;
+            var StartupTray = Probe.TrayIcon!;
+            IntPtr ForegroundTarget = IntPtr.Zero;
+            var MenuArranged = false;
+            StartupTray.MenuForegroundForTests = Handle =>
+            {
+                ForegroundTarget = Handle;
+                MenuArranged = StartupTray.Menu.IsArrangeValid && StartupTray.Menu.ActualWidth > 0;
+            };
+            TrayMessage(StartupTray, 0x205);
+            Check(!StartupTray.Menu.IsOpen && ForegroundTarget == IntPtr.Zero,
+                "The first tray right-click returns from the native callback before opening or focusing the menu");
+            await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
+            Check(StartupTray.Menu.IsOpen && MenuArranged && ForegroundTarget != IntPtr.Zero && ForegroundTarget != StartupTray.WindowHandle,
+                "The first tray menu is arranged before requesting focus for its own popup");
+            StartupTray.MenuForegroundForTests = null;
+            StartupTray.CloseMenu();
+            TrayMessage(StartupTray, 0x205);
+            TrayMessage(StartupTray, 0x203);
+            await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
+            Check(Probe.IsVisible && !StartupTray.Menu.IsOpen, "Restoring the window cancels a tray menu that has not opened yet");
             Probe.WindowState = WindowState.Normal;
             await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
             CheckResizeBorders(Probe, Passed);
@@ -111,7 +136,7 @@ public partial class ExplorerTab
             Probe.ExitMenuItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             Check(Probe.IsVisible && !Page.WindowClosed && !Extra.WindowClosed && !Probe.FileMenu.IsOpen && Tray.IsVisible,
                 "File Exit dismisses its menu and keeps the busy-operation close protection");
-            TrayMessage(Tray, 0x205);
+            await OpenTrayMenu(Tray);
             Tray.Menu.Items.OfType<MenuItem>().Last().RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             Check(Probe.IsVisible && !Page.WindowClosed && Tray.IsVisible && !Tray.Menu.IsOpen,
                 "Cancelling tray exit for a busy operation keeps the icon and closes its menu");
@@ -202,7 +227,7 @@ public partial class ExplorerTab
             Tray = Probe.TrayIcon!;
             Check(Tray.IsVisible && !Probe.IsVisible && !JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(SettingsFile))!.ExitOnClose,
                 "Unchecking General saves and restores the default tray behavior");
-            TrayMessage(Tray, 0x205);
+            await OpenTrayMenu(Tray);
             Check(Tray.Menu.IsOpen && Tray.Menu.Items.Count == 3 && Tray.Menu.Items[0] is MenuItem
                 && Tray.Menu.Items[1] is Separator && Tray.Menu.Items[2] is MenuItem,
                 "The tray context menu retains Open, its original separator, and Exit without an About entry");
@@ -232,7 +257,7 @@ public partial class ExplorerTab
             ((MenuItem)Tray.Menu.Items[0]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             Check(Probe.IsVisible && Tray.IsVisible && !Tray.Menu.IsOpen, "The tray Open command restores the window and keeps its icon");
             ClickClose(Probe);
-            TrayMessage(Tray, 0x205);
+            await OpenTrayMenu(Tray);
             Tray.Menu.Items.OfType<MenuItem>().Last().RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             Check(Page.WindowClosed && !Tray.IsVisible && !Tray.Menu.IsOpen && this.HostWindow.IsVisible,
                 "The tray Exit command closes a hidden window and releases its icon and menu");

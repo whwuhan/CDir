@@ -129,10 +129,12 @@ public partial class ExplorerTab
                 "A visible item replaces its associated icon as soon as its slow preview completes");
             var Fallback = ShellIconService.GetFallbackIcon(false, ProbePixels);
             var Downgrades = 0;
-            var SourceProperty = System.ComponentModel.DependencyPropertyDescriptor.FromProperty(Image.SourceProperty, typeof(ShellIcon));
+            var MeasureInvalidations = 0;
+            var SourceProperty = System.ComponentModel.DependencyPropertyDescriptor.FromProperty(ShellIcon.SourceProperty, typeof(ShellIcon));
             void SourceChanged(object? Sender, EventArgs E)
             {
                 if (ReferenceEquals(Probe.Source, Fallback) || ReferenceEquals(Probe.Source, ExpectedIcon)) Downgrades++;
+                if (!Probe.IsMeasureValid) MeasureInvalidations++;
             }
             SourceProperty.AddValueChanged(Probe, SourceChanged);
             try
@@ -145,6 +147,7 @@ public partial class ExplorerTab
                 }
                 Check(Downgrades == 0 && Probe.Source is BitmapSource,
                     "Repeated same-file thumbnail refreshes retain the displayed preview without stock/type-icon size changes");
+                Check(MeasureInvalidations == 0, "Thumbnail replacements leave the measured icon slot valid");
             }
             finally { SourceProperty.RemoveValueChanged(Probe, SourceChanged); }
             Probe.Path = ImagePath;

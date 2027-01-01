@@ -63,6 +63,45 @@ public partial class ExplorerTab
 
     private CancellationTokenSource? ShellColumnsCancellation;
     private Task ShellColumnsTask = Task.CompletedTask;
+
+    private Task<IReadOnlyList<FileEntry>?> PrepareShellOrderAsync(IReadOnlyList<FileEntry> First, IEnumerator<FileEntry>? Reader,
+        string Sort, string? Group, CancellationToken Token)
+    {
+        if (BasicColumnKeySet.Contains(Sort) && (string.IsNullOrEmpty(Group) || BasicColumnKeySet.Contains(Group)))
+            return Task.FromResult<IReadOnlyList<FileEntry>?>(null);
+        var Definitions = new[] { Sort, Group }.OfType<string>().Distinct(StringComparer.Ordinal)
+            .Where(Key => !BasicColumnKeySet.Contains(Key) && WindowsColumnsByKey.Value.ContainsKey(Key))
+            .Select(Key => WindowsColumnsByKey.Value[Key]).ToArray();
+        if (Definitions.Length == 0) return Task.FromResult<IReadOnlyList<FileEntry>?>(null);
+
+        var Result = new TaskCompletionSource<IReadOnlyList<FileEntry>?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var Worker = new Thread(() =>
+        {
+            try
+            {
+                var Rows = Reader is null ? First : ReadCompleteFolder(First, Reader, Token);
+                try
+                {
+                    using var Session = ShellDetailColumns.OpenSession();
+                    foreach (var Entry in Rows)
+                    {
+                        Token.ThrowIfCancellationRequested();
+                        if (AppMain.SmokeTest && !AppMain.IsInsideSmokeScope(Entry.FullPath)) continue;
+                        try { Entry.SetShellDetails(Session.ReadValues(Entry, Definitions)); }
+                        catch (Exception Error) when (Error is COMException or System.IO.IOException or UnauthorizedAccessException) { }
+                    }
+                }
+                catch (COMException) { }
+                Result.SetResult(Rows);
+            }
+            catch (OperationCanceledException) when (Token.IsCancellationRequested) { Result.SetCanceled(Token); }
+            catch (Exception Error) { Result.SetException(Error); }
+        }) { IsBackground = true, Name = "CDir initial detail order" };
+        Worker.SetApartmentState(ApartmentState.STA);
+        Worker.Start();
+        return Result.Task;
+    }
+
     private void QueueShellColumnValues()
     {
         this.ShellColumnsCancellation?.Cancel();
@@ -83,7 +122,10 @@ public partial class ExplorerTab
         var Catalog = this.IsRecycleBin ? RecycleColumnsByKey.Value : WindowsColumnsByKey.Value;
         var Definitions = Keys.Where(Catalog.ContainsKey).Select(Key => Catalog[Key]).ToArray();
         if (Definitions.Length == 0) return;
-        var Items = this.Entries.ToArray();
+        // Read the arranged viewport first, then visit the rest in view order.
+        var Visible = this.VisibleFileRows();
+        var Items = Visible.Concat(this.View?.Cast<FileEntry>() ?? this.Entries)
+            .Concat(this.Entries).Distinct().ToArray();
         var Cancellation = new CancellationTokenSource();
         this.ShellColumnsCancellation = Cancellation;
         var Completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -107,7 +149,20 @@ public partial class ExplorerTab
                     Dispatcher.Invoke(() =>
                     {
                         if (Cancellation.IsCancellationRequested || this.WindowClosed || this.NavigationVersion != Version) return;
-                        foreach (var Item in Snapshot) Item.Entry.SetShellDetails(Item.Values);
+                        var RestoreAnchor = this.CaptureLoadingAnchor();
+                        var Today = DateTime.Today;
+                        foreach (var (Entry, Values) in Snapshot)
+                        {
+                            bool Changed(string Key) => Values.TryGetValue(Key, out var Value)
+                                && (Value.Text != Entry[Key] || !Equals(Value.Value, Entry.ShellSortValue(Key)));
+                            var Regroup = Changed(this.FileGroupProperty);
+                            this.UpdateFileRowOrder(Entry, Regroup || Changed(this.SortProperty), () =>
+                            {
+                                Entry.SetShellDetails(Values);
+                                if (Regroup) this.AssignFileGroup(Entry, Today);
+                            });
+                        }
+                        RestoreAnchor?.Invoke();
                     }, System.Windows.Threading.DispatcherPriority.Background);
                 }
                 foreach (var Entry in Items)
@@ -121,16 +176,6 @@ public partial class ExplorerTab
                     if (Batch.Count >= (FirstFlush ? 8 : 32) || BatchTimer.ElapsedMilliseconds >= 40) Flush();
                 }
                 Flush();
-                if (!Cancellation.IsCancellationRequested) Dispatcher.Invoke(() =>
-                {
-                    var Regroup = Keys.Contains(this.FileGroupProperty);
-                    if (Cancellation.IsCancellationRequested || this.WindowClosed || this.NavigationVersion != Version || !Keys.Contains(this.SortProperty) && !Regroup) return;
-                    var Viewer = FindVisualChild<ScrollViewer>(this.ActiveFileControl);
-                    var Vertical = Viewer?.VerticalOffset ?? 0; var Horizontal = Viewer?.HorizontalOffset ?? 0;
-                    if (Regroup) { var Today = DateTime.Today; foreach (var Entry in this.Entries) this.AssignFileGroup(Entry, Today); }
-                    this.View?.Refresh(); this.ActiveFileControl.UpdateLayout();
-                    Viewer?.ScrollToVerticalOffset(Vertical); Viewer?.ScrollToHorizontalOffset(Horizontal);
-                }, System.Windows.Threading.DispatcherPriority.Background);
             }
             catch (Exception Error) when (Error is TaskCanceledException or OperationCanceledException or InvalidOperationException)
             { /* Closing the tab can shut down its dispatcher while a property handler completes. */ }
@@ -145,5 +190,18 @@ public partial class ExplorerTab
             Worker.Start();
             await Completion.Task;
         }
+    }
+
+    private IEnumerable<FileEntry> VisibleFileRows()
+    {
+        if (!this.IsDetailsView && FindVisualChild<CDir.Controls.FileTilePanel>(this.FileTiles) is { } Panel)
+        {
+            var (First, End) = Panel.ViewportItems();
+            return this.FileTiles.Items.Cast<FileEntry>().Skip(First).Take(End - First);
+        }
+        if (FindVisualChild<ScrollViewer>(this.FileGrid) is not { } Viewer) return [];
+        var Index = Math.Max(0, (int)Viewer.VerticalOffset);
+        return this.FileGrid.Items.Cast<FileEntry>().Skip(Index)
+            .Take(Math.Max(1, (int)Math.Ceiling(Viewer.ActualHeight / Math.Max(1, this.FileGrid.RowHeight))));
     }
 }

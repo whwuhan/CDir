@@ -13,8 +13,15 @@ public sealed class FileEntry : INotifyPropertyChanged
     {
         if (Values.Count == 0) return;
         this.ShellDetails ??= new(Values.Count, StringComparer.Ordinal);
-        foreach (var Pair in Values) this.ShellDetails[Pair.Key] = Pair.Value;
-        PropertyChanged?.Invoke(this, new("Item[]"));
+        var Changed = false;
+        foreach (var Pair in Values)
+        {
+            if (this.ShellDetails.TryGetValue(Pair.Key, out var Previous)
+                && Previous.Text == Pair.Value.Text && Equals(Previous.Value, Pair.Value.Value)) continue;
+            this.ShellDetails[Pair.Key] = Pair.Value;
+            Changed = true;
+        }
+        if (Changed) PropertyChanged?.Invoke(this, new("Item[]"));
     }
     private bool CurrentIsRenaming;
     public bool IsRenaming

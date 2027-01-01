@@ -220,6 +220,7 @@ public partial class ExplorerTab
                     if (!IsCurrent()) { Index = Batch.Count; return; }
                     var Today = DateTime.Today;
                     var Started = Stopwatch.GetTimestamp();
+                    var RestoreAnchor = this.CaptureLoadingAnchor();
                     // Sorted and grouped WPF views process each insertion synchronously.
                     // Let pending input and rendering run before continuing a costly batch.
                     do
@@ -233,6 +234,7 @@ public partial class ExplorerTab
                         if (this.PendingSearchSelection.Contains(Entry.FullPath))
                             this.SelectPath(Entry.FullPath, Append: true, Reveal: RevealSelection);
                     } while (Index < Batch.Count && Stopwatch.GetElapsedTime(Started) < TimeSpan.FromMilliseconds(8));
+                    if (this.PendingSearchSelection.Count == 0) RestoreAnchor?.Invoke();
                     this.UpdateCounts();
                 }, DispatcherPriority.Background, Token);
             }

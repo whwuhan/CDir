@@ -32,9 +32,11 @@ public partial class ExplorerTab
         this.Settings.CalculateFolderSizes = Calculate;
         if (Calculate) { this.QueueFolderSizes(); return; }
         this.CancelFolderSizes();
-        foreach (var Entry in this.Entries) Entry.ResetFolderSize();
-        foreach (var Entry in this.FolderEntries) Entry.ResetFolderSize();
-        if (this.SortProperty == nameof(FileEntry.Size) || this.FileGroupProperty == nameof(FileEntry.Size)) this.View?.Refresh();
+        var RestoreAnchor = this.CaptureLoadingAnchor();
+        foreach (var Entry in this.Entries.Concat(this.FolderEntries).Distinct())
+            if (Entry.IsDirectory && Entry.Size is not null)
+                this.UpdateFileRowOrder(Entry, this.SortProperty == nameof(FileEntry.Size), Entry.ResetFolderSize);
+        RestoreAnchor?.Invoke();
     }
 
     private async Task UpdateFolderSizesAsync(IReadOnlyList<FileEntry> Listed, int Version, CancellationTokenSource Cancellation)
@@ -54,23 +56,26 @@ public partial class ExplorerTab
                 foreach (var Entry in Batch)
                 {
                     if (!Current()) return;
-                    async Task Apply(FolderSizeResult Result)
+                    async Task Apply(FolderSizeResult Result, bool Final)
                     {
                         await Dispatcher.InvokeAsync(() =>
                         {
-                            if (Current()) Entry.UpdateFolderSize(Result.Bytes, Result.Complete);
+                            if (!Current()) return;
+                            var Sorted = this.SortProperty == nameof(FileEntry.Size);
+                            if (Sorted && !Final) return;
+                            var RestoreAnchor = Sorted ? this.CaptureLoadingAnchor() : null;
+                            this.UpdateFileRowOrder(Entry, Sorted && Entry.Size != Result.Bytes,
+                                () => Entry.UpdateFolderSize(Result.Bytes, Result.Complete));
+                            RestoreAnchor?.Invoke();
                         }, DispatcherPriority.Background, Token);
                     }
-                    var Result = await Task.Run(() => Reader(Entry.FullPath, Token, Apply), Token);
-                    if (Result is { } Size) await Apply(Size);
+                    var Result = await Task.Run(() => Reader(Entry.FullPath, Token, Size => Apply(Size, Final: false)), Token);
+                    if (Result is { } Size) await Apply(Size, Final: true);
                     await Task.Delay(15, Token);
                 }
                 if (!this.Searching) break;
                 await Task.Delay(200, Token);
             }
-            // Sorting on every progress notification would make rows jump continuously.
-            if (Current() && (this.SortProperty == nameof(FileEntry.Size) || this.FileGroupProperty == nameof(FileEntry.Size)))
-                await Dispatcher.InvokeAsync(() => { if (Current()) this.ApplySort(); }, DispatcherPriority.Background, Token);
         }
         catch (OperationCanceledException) { }
         catch (Exception Error) when (Error is System.IO.IOException or UnauthorizedAccessException or System.Security.SecurityException) { }

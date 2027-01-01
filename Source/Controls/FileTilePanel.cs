@@ -43,7 +43,13 @@ public sealed class FileTilePanel : VirtualizingPanel, IScrollInfo
     private int ReportedDirection = 1;
     internal int ScrollDirection { get; private set; } = 1;
     private int ResizeAnchor = -1;
+    private (object Item, Vector Offset)? ViewportAnchor;
     public void RevealAfterResize(int Index) { this.ResizeAnchor = Index; InvalidateMeasure(); }
+    internal void KeepViewportItem(object Item, Vector Offset)
+    {
+        this.ViewportAnchor = (Item, Offset);
+        InvalidateMeasure();
+    }
     public Rect ItemBounds(int Index)
     {
         if (this.Grouped && Index >= 0 && Index < Count)
@@ -143,6 +149,13 @@ public sealed class FileTilePanel : VirtualizingPanel, IScrollInfo
             ExtentHeight = Top;
             InvalidateVisual();
         }
+        if (this.ViewportAnchor is { } Anchor && Owner.Items.IndexOf(Anchor.Item) is var AnchorIndex && AnchorIndex >= 0)
+        {
+            var Bounds = this.ItemBounds(AnchorIndex);
+            this.HorizontalOffset = this.ScrollsHorizontally ? Bounds.Left - Anchor.Offset.X : 0;
+            this.VerticalOffset = this.ScrollsHorizontally ? 0 : Bounds.Top - Anchor.Offset.Y;
+        }
+        this.ViewportAnchor = null;
         // Resolve the zoom anchor using the new geometry before realizing items.
         // Otherwise a deep folder first realizes the old offset, discards those
         // controls, then realizes the anchor in a second synchronous layout.
@@ -250,6 +263,7 @@ public sealed class FileTilePanel : VirtualizingPanel, IScrollInfo
     {
         this.GroupsDirty = true;
         this.ResizeAnchor = -1;
+        if (Args.Action == System.Collections.Specialized.NotifyCollectionChangedAction.Reset) this.ViewportAnchor = null;
         // Collection-view refreshes can invalidate all previously generated positions.
         if (Args.Action is System.Collections.Specialized.NotifyCollectionChangedAction.Remove
             or System.Collections.Specialized.NotifyCollectionChangedAction.Replace

@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Threading.Channels;
+using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
 using CDir.Controls;
@@ -33,6 +34,18 @@ public partial class ExplorerTab
         {
             Token.ThrowIfCancellationRequested();
             if (!Reader.MoveNext()) break;
+            Rows.Add(Reader.Current);
+        }
+        return Rows;
+    }
+
+    private static List<FileEntry> ReadCompleteFolder(IReadOnlyList<FileEntry> First, IEnumerator<FileEntry> Reader,
+        CancellationToken Token)
+    {
+        var Rows = new List<FileEntry>(First);
+        while (Reader.MoveNext())
+        {
+            Token.ThrowIfCancellationRequested();
             Rows.Add(Reader.Current);
         }
         return Rows;
@@ -109,11 +122,12 @@ public partial class ExplorerTab
 
     private Action? CaptureLoadingAnchor(bool KeepFirstRow = false)
     {
-        if (this.FileGroupProperty.Length != 0 || this.ActiveFileItems.Items.Count == 0
+        if (this.ActiveFileItems.Items.Count == 0
             || FindVisualChild<ScrollViewer>(this.ActiveFileControl) is not { } Viewer) return null;
         var Items = this.ActiveFileItems.Items;
         if (this.IsDetailsView)
         {
+            if (this.FileGroupProperty.Length != 0) return null;
             var Offset = Viewer.VerticalOffset;
             if ((!KeepFirstRow && Offset <= 0) || (int)Offset >= Items.Count) return null;
             var Index = (int)Offset;
@@ -125,20 +139,17 @@ public partial class ExplorerTab
             };
         }
         if (FindVisualChild<FileTilePanel>(this.FileTiles) is not { } Tiles
-            || (Viewer.VerticalOffset == 0 && Viewer.HorizontalOffset == 0)) return null;
-        var First = Tiles.FirstVisibleIndex;
+            || (!KeepFirstRow && Viewer.VerticalOffset == 0 && Viewer.HorizontalOffset == 0)) return null;
+        var First = Tiles.ViewportItems().First;
         if (First >= Items.Count) return null;
         var Anchor = Items[First];
         var Before = Tiles.ItemBounds(First);
-        var X = Viewer.HorizontalOffset;
-        var Y = Viewer.VerticalOffset;
+        var OffsetInViewport = new Vector(Before.X - Viewer.HorizontalOffset, Before.Y - Viewer.VerticalOffset);
         return () =>
         {
             var Index = Items.IndexOf(Anchor);
-            if (Index < 0 || Index == First) return;
-            var After = Tiles.ItemBounds(Index);
-            if (After.X != Before.X) Viewer.ScrollToHorizontalOffset(X + After.X - Before.X);
-            if (After.Y != Before.Y) Viewer.ScrollToVerticalOffset(Y + After.Y - Before.Y);
+            if (Index < 0 || !Tiles.Grouped && Index == First) return;
+            Tiles.KeepViewportItem(Anchor, OffsetInViewport);
         };
     }
 }

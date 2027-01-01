@@ -218,6 +218,50 @@ public partial class ExplorerTab
                 "Icon view uses the same case-insensitive extension groups as Details");
             await Page.NavigateAsync(Root);
 
+            var LargeMedia = Directory.CreateDirectory(Path.Combine(AppMain.SmokeRoot!, "Large grouped media")).FullName;
+            const int VideoCount = 768;
+            for (var Index = 0; Index < VideoCount; Index++)
+                using (File.Create(Path.Combine(LargeMedia, $"{Index:0000}.mp4"))) { }
+            Directory.CreateDirectory(Path.Combine(LargeMedia, "Videos"));
+            Page.SortProperty = nameof(FileEntry.Name);
+            Page.SortDirection = System.ComponentModel.ListSortDirection.Ascending;
+            Page.ApplySort();
+            var InitialSource = System.ComponentModel.DependencyPropertyDescriptor.FromProperty(ItemsControl.ItemsSourceProperty, typeof(ListBox));
+            var FlatFolderFirst = false;
+            void FlatListingBound(object? Sender, EventArgs E)
+            {
+                if (Page.CurrentPath == LargeMedia && Page.FileTiles.Items.Count > 0)
+                    FlatFolderFirst = Page.FileTiles.Items.Count < VideoCount + 1
+                        && Page.FileTiles.Items[0] is FileEntry { IsDirectory: true };
+            }
+            InitialSource.AddValueChanged(Page.FileTiles, FlatListingBound);
+            try
+            {
+                Check(await Page.NavigateAsync(LargeMedia) && FlatFolderFirst,
+                    "The first ungrouped batch already contains the folder that sorts ahead of the videos");
+            }
+            finally { InitialSource.RemoveValueChanged(Page.FileTiles, FlatListingBound); }
+            await Page.ExecuteBackgroundCommandAsync("CDir.Group.TypeName");
+            await Page.ExecuteBackgroundCommandAsync("CDir.Group.Descending");
+            Page.ChangeFileView(FileViewMode.LargeIcons);
+            await Page.NavigateAsync(Root);
+            var FirstListing = new List<(int Count, bool FolderFirst)>();
+            var Source = System.ComponentModel.DependencyPropertyDescriptor.FromProperty(ItemsControl.ItemsSourceProperty, typeof(ListBox));
+            void ListingBound(object? Sender, EventArgs E)
+            {
+                if (Page.CurrentPath == LargeMedia && Page.FileTiles.Items.Count > 0)
+                    FirstListing.Add((Page.FileTiles.Items.Count, Page.FileTiles.Items[0] is FileEntry { IsDirectory: true }));
+            }
+            Source.AddValueChanged(Page.FileTiles, ListingBound);
+            try
+            {
+                Check(await Page.NavigateAsync(LargeMedia) && FirstListing.SequenceEqual([(VideoCount + 1, true)])
+                    && Page.FileTiles.Items.Count == VideoCount + 1,
+                    "A large video directory binds once with every row in its saved group order");
+            }
+            finally { Source.RemoveValueChanged(Page.FileTiles, ListingBound); }
+            await Page.NavigateAsync(Root);
+
             Page.FileGroupProperty = ""; Page.FileGroupDescending = false;
             Page.SortProperty = nameof(FileEntry.Size); Page.SortDirection = System.ComponentModel.ListSortDirection.Descending;
             var Entries = Enumerable.Range(0, 10000).Select(Index => new FileEntry

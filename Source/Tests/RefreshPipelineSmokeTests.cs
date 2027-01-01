@@ -91,6 +91,26 @@ public partial class ExplorerTab
                 if (Wave < 30 && Page.Entries.Any(Row => Row.FullPath == Live && Row.Size > 0)) RefreshedDuringWrites = true;
             }
             Check(RefreshedDuringWrites, "Continuous writes become visible before the writer stops instead of starving the refresh timer");
+            async Task WaitForSize(long Size)
+            {
+                var Deadline = Environment.TickCount64 + 5000;
+                while (!Page.Entries.Any(Row => Row.FullPath == Live && Row.Size == Size) && Environment.TickCount64 < Deadline)
+                    await Task.Delay(40);
+                Check(Page.Entries.Any(Row => Row.FullPath == Live && Row.Size == Size), "The watcher publishes settled file size " + Size);
+            }
+            await WaitForSize(30);
+            var Download = Page.Entries.Single(Row => Row.FullPath == Live);
+            var SizeUpdates = 0;
+            Download.PropertyChanged += (_, E) => { if (E.PropertyName == nameof(FileEntry.Size)) SizeUpdates++; };
+            for (var Wave = 0; Wave < 18; Wave++)
+            {
+                File.AppendAllText(Live, "x");
+                await Task.Delay(75);
+            }
+            Check(SizeUpdates == 0, "Actual watcher notifications from ongoing download writes are coalesced until the file settles");
+            await WaitForSize(48);
+            Check(SizeUpdates == 1 && ReferenceEquals(Download, Page.Entries.Single(Row => Row.FullPath == Live)),
+                "A completed write burst updates the existing file row once");
         }
         finally { Probe.RequestExit(); }
         if (AppMain.ScreenshotPath is { } Output)

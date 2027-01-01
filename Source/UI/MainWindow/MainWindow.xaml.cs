@@ -596,7 +596,7 @@ public partial class MainWindow : Window
     {
         this.FileMenu.IsOpen = false;
         this.HelpMenu.IsOpen = false;
-        if (this.TrayIcon is { } Tray) Tray.Menu.IsOpen = false;
+        this.TrayIcon?.CloseMenu();
         if (!this.IsVisible || this.WindowState == WindowState.Minimized) this.RestoreFromTray();
         new AboutWindow(this).ShowDialog();
     }
@@ -626,7 +626,7 @@ public partial class MainWindow : Window
         if (!this.ShowActivated && this.WindowState == WindowState.Maximized) this.WindowState = WindowState.Normal;
         this.Show();
         this.WindowState = RestoreState;
-        if (this.TrayIcon is { } Tray) Tray.Menu.IsOpen = false;
+        this.TrayIcon?.CloseMenu();
         if (!AppMain.SmokeTest) this.Activate();
     }
 

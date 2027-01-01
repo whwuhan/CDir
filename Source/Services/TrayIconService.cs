@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Interop;
+using System.Windows.Threading;
 
 namespace CDir.Services;
 
@@ -18,6 +19,9 @@ internal sealed class TrayIconService : IDisposable
     private NotifyIconData Data;
     private bool Disposed;
     private bool ShouldBeVisible;
+    private DispatcherOperation? PendingMenu;
+    private DispatcherOperation? MenuPreparation;
+    internal Action<IntPtr>? MenuForegroundForTests;
     internal bool IsVisible { get; private set; }
     internal ContextMenu Menu { get; } = new();
     internal IntPtr WindowHandle => this.Source.Handle;
@@ -44,10 +48,11 @@ internal sealed class TrayIconService : IDisposable
         var Quit = new MenuItem();
         Quit.SetResourceReference(FrameworkElement.StyleProperty, "ExitMenuItem");
         Quit.SetResourceReference(HeaderedItemsControl.HeaderProperty, "TextTrayExit");
-        Quit.Click += (_, _) => { this.Menu.IsOpen = false; this.Exit(); };
+        Quit.Click += (_, _) => { this.CloseMenu(); this.Exit(); };
         this.Menu.SetResourceReference(Control.FontSizeProperty, "UIFontMenus");
         this.Menu.SetResourceReference(FrameworkElement.MinWidthProperty, "UIMenuMinimumWidth");
         this.Menu.PlacementTarget = Window;
+        this.Menu.Placement = PlacementMode.MousePoint;
         this.Menu.Items.Add(Open);
         // ContextMenu otherwise assigns the Windows separator style, whose icon gutter
         // leaves only a short line in this compact, icon-free menu.
@@ -55,6 +60,7 @@ internal sealed class TrayIconService : IDisposable
         Divider.SetResourceReference(FrameworkElement.StyleProperty, typeof(Separator));
         this.Menu.Items.Add(Divider);
         this.Menu.Items.Add(Quit);
+        this.Menu.Opened += this.OnMenuOpened;
         this.Source.AddHook(this.WindowMessage);
     }
 
@@ -64,13 +70,57 @@ internal sealed class TrayIconService : IDisposable
         this.ShouldBeVisible = true;
         if (this.IsVisible) return true;
         this.IsVisible = Shell_NotifyIcon(0, ref this.Data);
+        if (this.IsVisible && this.MenuPreparation is null)
+            this.MenuPreparation = this.Source.Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(this.PrepareMenu));
         return this.IsVisible;
+    }
+
+    private void PrepareMenu()
+    {
+        if (this.Disposed || this.Menu.IsOpen) return;
+        // Resolve the compact template, item styles and text layout off the
+        // first right-click path without creating or displaying a popup window.
+        this.Menu.ApplyTemplate();
+        this.Menu.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+    }
+
+    private void QueueMenu()
+    {
+        if (this.PendingMenu is not null || this.Menu.IsOpen) return;
+        this.PendingMenu = this.Source.Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
+        {
+            this.PendingMenu = null;
+            if (!this.Disposed && this.IsVisible) this.Menu.IsOpen = true;
+        }));
+    }
+
+    private void OnMenuOpened(object Sender, RoutedEventArgs E)
+    {
+        // Give the menu a chance to lay out before requesting foreground.
+        // Activating the browsing window here would also run its startup and
+        // activation work in response to a click meant for the tray.
+        var Popup = PresentationSource.FromVisual(this.Menu) as HwndSource;
+        if (Popup is null || ReferenceEquals(Popup, this.Source)) return;
+        this.Source.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+        {
+            if (this.Disposed || !this.Menu.IsOpen || Popup.IsDisposed
+                || !ReferenceEquals(PresentationSource.FromVisual(this.Menu), Popup)) return;
+            if (AppMain.SmokeTest) this.MenuForegroundForTests?.Invoke(Popup.Handle);
+            else SetForegroundWindow(Popup.Handle);
+        }));
+    }
+
+    internal void CloseMenu()
+    {
+        this.PendingMenu?.Abort();
+        this.PendingMenu = null;
+        this.Menu.IsOpen = false;
     }
 
     private void Remove()
     {
         this.ShouldBeVisible = false;
-        this.Menu.IsOpen = false;
+        this.CloseMenu();
         if (this.IsVisible) Shell_NotifyIcon(2, ref this.Data);
         this.IsVisible = false;
     }
@@ -86,13 +136,12 @@ internal sealed class TrayIconService : IDisposable
         else if (Message == CallbackMessage && WParam.ToInt64() == this.Data.Id && this.IsVisible)
         {
             Handled = true;
-            if (LParam.ToInt64() == 0x203) this.Restore(); // WM_LBUTTONDBLCLK
-            else if (LParam.ToInt64() == 0x205) // WM_RBUTTONUP
+            if (LParam.ToInt64() == 0x203) // WM_LBUTTONDBLCLK
             {
-                if (!AppMain.SmokeTest) SetForegroundWindow(Window);
-                this.Menu.Placement = PlacementMode.MousePoint;
-                this.Menu.IsOpen = true;
+                this.CloseMenu();
+                this.Restore();
             }
+            else if (LParam.ToInt64() == 0x205) this.QueueMenu(); // WM_RBUTTONUP
         }
         return IntPtr.Zero;
     }
@@ -100,6 +149,8 @@ internal sealed class TrayIconService : IDisposable
     public void Dispose()
     {
         if (this.Disposed) return;
+        this.MenuPreparation?.Abort();
+        this.Menu.Opened -= this.OnMenuOpened;
         this.Remove();
         this.Source.RemoveHook(this.WindowMessage);
         DestroyIcon(this.Data.Icon);
