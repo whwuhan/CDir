@@ -16,7 +16,7 @@ public partial class ExplorerTab
 
     // Refresh the current location without navigating, rebuilding its controls, or
     // collapsing the sidebar. A later navigation/operation always wins an old read.
-    private async Task RefreshCurrentFolderAsync(bool RefreshTree, bool NavigationTreeOnly = false)
+    private async Task RefreshCurrentFolderAsync(bool RefreshTree, bool NavigationTreeOnly = false, bool BackgroundRefresh = false)
     {
         // A watcher read must not supersede the refresh awaited by a completed
         // operation. Serialize reads so completion also means the visible rows are current.
@@ -26,12 +26,13 @@ public partial class ExplorerTab
             var Navigation = this.NavigationVersion;
             await this.WaitForFileThumbAsync();
             if (this.FolderListingCompletion is { } Listing) await Listing.Task;
-            if (Navigation == this.NavigationVersion) await this.RefreshCurrentFolderCoreAsync(RefreshTree, NavigationTreeOnly);
+            if (Navigation == this.NavigationVersion)
+                await this.RefreshCurrentFolderCoreAsync(RefreshTree, NavigationTreeOnly, BackgroundRefresh);
         }
         finally { this.FolderRefreshGate.Release(); }
     }
 
-    private async Task RefreshCurrentFolderCoreAsync(bool RefreshTree, bool NavigationTreeOnly)
+    private async Task RefreshCurrentFolderCoreAsync(bool RefreshTree, bool NavigationTreeOnly, bool BackgroundRefresh)
     {
         if (this.WindowClosed || this.CurrentPath.Length == 0) return;
         if (this.InlineRenameTarget is not null) { this.FolderRefreshPending = true; return; }
@@ -58,10 +59,10 @@ public partial class ExplorerTab
             : this.NavigationSection(this.NavigationTreeKey) is { } Section ? this.CategoryFolderRoots(Section) : [];
         var Nodes = RefreshTree ? this.AllVersionNodes(NavigationTreeOnly ? Roots : null).Where(Node => Node.IsLoaded && Node.LoadTask is null)
             .Select(Node => (Node, Version: Node.LoadVersion)).ToArray() : [];
-        this.RefreshTimer.Stop();
         try
         {
             var Updated = await Task.Run(() => this.Files.GetEntries(Path, ShowHidden, SortByName: false));
+            if (BackgroundRefresh) await Dispatcher.Yield(DispatcherPriority.Background);
             await this.WaitForFileThumbAsync();
             bool Current() => !this.WindowClosed && !this.Loading && Navigation == this.NavigationVersion
                 && Search == this.SearchVersion && Request == this.FolderRefreshVersion && SamePath(Path, this.CurrentPath);
@@ -93,7 +94,7 @@ public partial class ExplorerTab
                 catch (OperationCanceledException) when (Cancellation.IsCancellationRequested) { return; }
                 finally { if (ReferenceEquals(this.SearchCancellation, Cancellation)) this.SearchCancellation = null; }
             }
-            else this.RefreshFileRows(Updated);
+            else if (!this.RefreshFileRows(Updated, KeepVisibleRows: BackgroundRefresh) && BackgroundRefresh) return;
             this.QueueShellColumnValues();
             this.QueueDriveUsageRefresh(Path);
             var HasChildDirs = Updated.Any(Entry => Entry.IsDirectory);
@@ -153,10 +154,10 @@ public partial class ExplorerTab
         }
     }
 
-    private void RefreshFileRows(IReadOnlyList<FileEntry> Updated)
+    private bool RefreshFileRows(IReadOnlyList<FileEntry> Updated, bool KeepVisibleRows = false)
     {
         if (this.Entries is not ObservableCollection<FileEntry> Items)
-        { this.ShowEntries(Updated); return; }
+        { this.ShowEntries(Updated); return true; }
         var Today = DateTime.Today;
         // The common watcher read has identical rows and metadata. Compare in
         // place before allocating path maps, selection snapshots or a new array.
@@ -169,15 +170,18 @@ public partial class ExplorerTab
                 && Previous.Use12HourClock == this.Settings.Use12HourClock
                 && (this.FileGroupProperty.Length == 0 || Previous.ViewGroup == this.GroupLabel(Previous, Today));
         }
-        if (Unchanged) { this.ResumePendingFolderSizes(Items); return; }
+        if (Unchanged) { this.ResumePendingFolderSizes(Items); return false; }
         // Metadata commits can reorder a sorted/grouped view before collection
         // reconciliation. Capture the user's viewport before either can move it.
         var Viewer = FindVisualChild<ScrollViewer>(this.ActiveFileControl);
         var Vertical = Viewer?.VerticalOffset ?? 0;
         var Horizontal = Viewer?.HorizontalOffset ?? 0;
+        var RestoreAnchor = KeepVisibleRows ? this.CaptureLoadingAnchor(KeepFirstRow: true) : null;
         var Selected = this.SelectedEntries().Select(Entry => Entry.FullPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var Existing = Items.ToDictionary(Entry => Entry.FullPath, StringComparer.OrdinalIgnoreCase);
-        var ChangedRows = 0;
+        var MetadataChanged = false;
+        var Repositioned = false;
+        var FolderSizesChanged = false;
         var Desired = Updated.Select(Entry =>
         {
             if (Existing.TryGetValue(Entry.FullPath, out var Previous))
@@ -187,54 +191,66 @@ public partial class ExplorerTab
                     // Commit only changes which affect the active ordering/group.
                     // Ordinary timestamp/size updates must not remove and reinsert
                     // rows, reset the view, or disturb virtualized icon containers.
-                    bool Changed(string Property) => Property == nameof(FileEntry.Modified) && Previous.Modified != Entry.Modified
-                        || Property == nameof(FileEntry.Size) && !Previous.IsDirectory && Previous.Size != Entry.Size;
-                    var MetadataChanged = Previous.Modified != Entry.Modified || Previous.IsHidden != Entry.IsHidden
-                        || !Previous.IsDirectory && Previous.Size != Entry.Size;
-                    if (!MetadataChanged && Previous.Use12HourClock == this.Settings.Use12HourClock
-                        && (this.FileGroupProperty.Length == 0 || Previous.ViewGroup == this.GroupLabel(Previous, Today))) return Previous;
-                    ChangedRows++;
-                    var Reposition = Changed(this.SortProperty) || Changed(this.FileGroupProperty);
-                    var List = Reposition ? this.View as System.Windows.Data.ListCollectionView : null;
-                    List?.EditItem(Previous);
-                    try
+                    var Modified = Previous.Modified != Entry.Modified;
+                    var Size = !Previous.IsDirectory && Previous.Size != Entry.Size;
+                    var GroupEntry = this.FileGroupProperty is nameof(FileEntry.Modified) or nameof(FileEntry.Size) ? Entry : Previous;
+                    var GroupChanged = this.FileGroupProperty.Length > 0 && Previous.ViewGroup != this.GroupLabel(GroupEntry, Today);
+                    if (!Modified && !Size && !GroupChanged && Previous.IsHidden == Entry.IsHidden
+                        && Previous.Use12HourClock == this.Settings.Use12HourClock) return Previous;
+                    MetadataChanged = true;
+                    FolderSizesChanged |= Previous.IsDirectory && Modified;
+                    var Reposition = GroupChanged || Modified && this.SortProperty == nameof(FileEntry.Modified)
+                        || Size && this.SortProperty == nameof(FileEntry.Size);
+                    Repositioned |= Reposition;
+                    this.UpdateFileRowOrder(Previous, Reposition, () =>
                     {
                         Previous.UpdateMetadata(Entry);
                         Previous.Use12HourClock = this.Settings.Use12HourClock;
                         this.AssignFileGroup(Previous, Today);
-                    }
-                    finally { List?.CommitEdit(); }
+                    });
                     return Previous;
                 }
                 Entry.VersionStatus = Previous.VersionStatus;
                 Entry.IsCut = Previous.IsCut;
             }
             Entry.Use12HourClock = this.Settings.Use12HourClock;
-            ChangedRows++;
             this.AssignFileGroup(Entry, Today);
             return Entry;
         }).ToArray();
-        var SameRows = Items.Count == Desired.Length && Items.SequenceEqual(Desired);
-        if (SameRows && ChangedRows == 0)
+        var RowsChanged = Items.Count != Desired.Length || Desired.Any(Entry =>
+            !Existing.TryGetValue(Entry.FullPath, out var Previous) || !ReferenceEquals(Previous, Entry));
+        if (!RowsChanged && !Repositioned)
         {
             // An explicit refresh can invalidate recursive totals even when the
             // directory's immediate metadata is unchanged. Resume those totals
             // without restarting a scan that is already running.
-            this.ResumePendingFolderSizes(Items);
-            return;
+            if (FolderSizesChanged) { this.CancelFolderSizes(); this.QueueFolderSizes(); }
+            else this.ResumePendingFolderSizes(Items);
+            return MetadataChanged;
         }
-        this.CancelFolderSizes();
+        if (RowsChanged || FolderSizesChanged) this.CancelFolderSizes();
         var WasApplying = this.ApplyingSearchSelection;
         this.ApplyingSearchSelection = true;
         try
         {
-            if (!SameRows) ReconcileItems(Items, Desired);
+            if (RowsChanged)
+            {
+                // The sorted view owns display order. Filesystem enumeration can
+                // change its raw order without any retained row having moved.
+                var Retained = Desired.ToHashSet();
+                for (var Index = Items.Count - 1; Index >= 0; Index--)
+                    if (!Retained.Contains(Items[Index])) Items.RemoveAt(Index);
+                foreach (var Entry in Desired)
+                    if (!Existing.TryGetValue(Entry.FullPath, out var Previous) || !ReferenceEquals(Previous, Entry))
+                        Items.Add(Entry);
+            }
             foreach (var Entry in Desired.Where(Entry => Selected.Contains(Entry.FullPath)))
                 if (!this.FileGrid.SelectedItems.Contains(Entry)) this.FileGrid.SelectedItems.Add(Entry);
         }
         finally { this.ApplyingSearchSelection = WasApplying; }
         this.RefreshCutFeedback();
-        if (Viewer is not null)
+        if (RestoreAnchor is not null) RestoreAnchor();
+        else if (Viewer is not null)
         {
             this.ActiveFileControl.UpdateLayout();
             if (Math.Abs(Viewer.VerticalOffset - Vertical) > 0.001) Viewer.ScrollToVerticalOffset(Vertical);
@@ -242,7 +258,16 @@ public partial class ExplorerTab
         }
         this.UpdateActions();
         this.UpdateCounts();
-        this.QueueFolderSizes();
+        this.ResumePendingFolderSizes(Items);
+        return true;
+    }
+
+    private void UpdateFileRowOrder(FileEntry Entry, bool Reposition, Action Update)
+    {
+        var List = Reposition && this.View is System.Windows.Data.ListCollectionView View && View.Contains(Entry) ? View : null;
+        List?.EditItem(Entry);
+        try { Update(); }
+        finally { List?.CommitEdit(); }
     }
 
     private static bool SameFileRowIdentity(FileEntry Previous, FileEntry Entry) =>

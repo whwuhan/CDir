@@ -26,7 +26,10 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
     private readonly FileSystemService Files = new();
     private readonly ObservableCollection<FolderNode> Roots = [];
     private readonly List<string> History = [];
-    private readonly DispatcherTimer RefreshTimer = new() { Interval = TimeSpan.FromMilliseconds(550) };
+    private const int FolderWriteQuietMilliseconds = 550;
+    private const int FolderWriteMaxWaitMilliseconds = 8000;
+    private readonly DispatcherTimer RefreshTimer = new(DispatcherPriority.Background)
+        { Interval = TimeSpan.FromMilliseconds(FolderWriteQuietMilliseconds) };
     private readonly string SettingsPath = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CDir", "Settings.json");
     private ICollectionView? View;
     private IReadOnlyList<FileEntry> Entries = [];
@@ -34,6 +37,9 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
     private int NavigationVersion;
     private CancellationTokenSource? NavigationReadCancellation;
     private int RefreshDispatchQueued;
+    private int ImmediateFolderRefresh;
+    private long LastFolderWrite;
+    private long FolderRefreshStarted;
     private long RefreshDispatchCount;
     private string CurrentPath = "";
     private string? NavigatingPath;
@@ -122,8 +128,17 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
             this.RefreshTimer.Stop();
             if (this.CurrentSearch.IsActive) { this.FolderRefreshPending = true; return; }
             if (this.WindowClosed) return;
-            if (this.Loading || this.FolderRefreshGate.CurrentCount == 0) { this.RefreshTimer.Start(); return; }
-            await this.RefreshAsync();
+            var Now = Environment.TickCount64;
+            if (this.Loading || this.FolderRefreshGate.CurrentCount == 0
+                || Volatile.Read(ref this.ImmediateFolderRefresh) == 0
+                    && Now - Volatile.Read(ref this.LastFolderWrite) < FolderWriteQuietMilliseconds
+                    && Now - this.FolderRefreshStarted < FolderWriteMaxWaitMilliseconds)
+            {
+                this.RefreshTimer.Start();
+                return;
+            }
+            Interlocked.Exchange(ref this.ImmediateFolderRefresh, 0);
+            await this.RefreshAsync(BackgroundRefresh: true);
         };
         this.ApplyGridLines();
         this.FavoritesSection.IsExpanded = this.Settings.FavoritesExpanded;
@@ -382,20 +397,58 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
             }, ReadToken);
             using var Reader = Result.Reader;
             if (Version != this.NavigationVersion || this.WindowClosed) return false;
-            var StreamingRows = Reader is null ? null : new ObservableCollection<FileEntry>(Result.Entries);
+            var Entries = Result.Entries;
+            var Group = Computer ? null : this.FolderGroupingForPath(Result.Path).Property;
+            var Grouped = Group is { Length: > 0 } && this.IsColumnKey(Group);
+            var ShellRows = Computer ? null
+                : await this.PrepareShellOrderAsync(Result.Entries, Reader, this.SortProperty, Group, ReadToken);
+            if (Version != this.NavigationVersion || this.WindowClosed) return false;
+            var DestinationView = this.HostWindow.FolderViewFor(Result.Path);
+            if (ShellRows is not null)
+            {
+                Entries = ShellRows;
+                Grouped = true;
+            }
+            else if (Reader is not null)
+            {
+                var Sort = this.SortProperty;
+                var Direction = this.SortDirection;
+                var Pins = this.PinnedFilePaths;
+                var Details = DestinationView == FileViewMode.Details;
+                var Order = new FileViewComparer(Sort, Direction, Details);
+                Entries = await Task.Run(() =>
+                {
+                    var Complete = ReadCompleteFolder(Entries, Reader, ReadToken);
+                    if (!Grouped)
+                    {
+                        foreach (var Entry in Complete) Entry.IsPinned = Pins.Contains(Entry.FullPath);
+                        Complete.Sort(Comparer<FileEntry>.Create(Order.Compare));
+                    }
+                    return Complete;
+                }, ReadToken);
+                if (Version != this.NavigationVersion || this.WindowClosed) return false;
+                DestinationView = this.HostWindow.FolderViewFor(Result.Path);
+                // The first frame may only be streamed when the rest of the
+                // listing is already in that same order.
+                Grouped |= Sort != this.SortProperty || Direction != this.SortDirection || !ReferenceEquals(Pins, this.PinnedFilePaths)
+                    || Details != (DestinationView == FileViewMode.Details) || this.FolderGroupingForPath(Result.Path).Property is { Length: > 0 };
+            }
+            var StreamingRows = Reader is not null && !Grouped && Entries.Count > DirectoryFirstBatch
+                ? new ObservableCollection<FileEntry>(Entries.Take(DirectoryFirstBatch)) : null;
+            using var RemainingRows = StreamingRows is null ? null : Entries.Skip(DirectoryFirstBatch).GetEnumerator();
             if (StreamingRows is not null)
                 this.FolderListingCompletion = ListingCompletion = new(TaskCreationOptions.RunContinuationsAsynchronously);
             this.CurrentPath = Result.Path;
             this.UpdateThumbnailCacheFolder();
             this.RestoreFolderGrouping();
-            this.ApplyRememberedFolderView(this.HostWindow.FolderViewFor(this.CurrentPath));
+            this.ApplyRememberedFolderView(DestinationView);
             this.CloseRecycleBinView();
             this.NotifyTabHeader();
             this.QueueDriveUsageRefresh(this.CurrentPath);
             this.AddressIcon.IsDrive = !Computer && SamePath(this.CurrentPath, System.IO.Path.GetPathRoot(this.CurrentPath)!);
             this.AddressIcon.Path = this.CurrentPath;
             this.AddressIcon.VersionStatus = VersionStatus.None;
-            this.FolderEntries = StreamingRows is null ? Result.Entries : StreamingRows;
+            this.FolderEntries = StreamingRows is null ? Entries : StreamingRows;
             this.FolderRefreshPending = false;
             if (HistoryIndex.HasValue) this.HistoryIndex = HistoryIndex.Value;
             else if (RecordHistory && (this.HistoryIndex < 0 || !SamePath(this.History[this.HistoryIndex], this.CurrentPath)))
@@ -445,9 +498,9 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
                 ? this.SyncNavigationTreeAsync(TreeKey, this.CurrentPath, Version,
                     Reveal: RevealTree && (RecordHistory || HistoryIndex.HasValue || this.ActiveFileControl.IsKeyboardFocusWithin))
                 : Task.CompletedTask;
-            if (StreamingRows is not null && Reader is not null)
+            if (StreamingRows is not null && RemainingRows is not null)
             {
-                await Task.WhenAll(this.PopulateFolderAsync(StreamingRows, Reader, Version, ReadToken), TreeSync);
+                await Task.WhenAll(this.PopulateFolderAsync(StreamingRows, RemainingRows, Version, ReadToken), TreeSync);
                 if (Version != this.NavigationVersion || this.WindowClosed) return false;
                 if (ReferenceEquals(this.FolderListingCompletion, ListingCompletion)) this.FolderListingCompletion = null;
                 ListingCompletion!.TrySetResult();
@@ -750,7 +803,7 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
     private async void UpClick(object Sender, RoutedEventArgs E) => await this.UpAsync();
     private async Task UpAsync() { if (!this.IsVirtualLocation && !string.IsNullOrEmpty(this.CurrentPath) && this.Files.GetParent(this.CurrentPath) is { } Parent) await this.NavigateAsync(Parent, TreeKey: this.NavigationTreeKey); }
     private async void RefreshClick(object Sender, RoutedEventArgs E) => await this.RefreshAndFitColumnsAsync();
-    private async Task RefreshAsync(bool RefreshTree = false)
+    private async Task RefreshAsync(bool RefreshTree = false, bool BackgroundRefresh = false)
     {
         if (string.IsNullOrEmpty(this.CurrentPath) || this.WindowClosed) return;
         if (this.IsComputer || this.IsRecycleBin) { await this.RefreshCurrentFolderAsync(RefreshTree); return; }
@@ -758,7 +811,7 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
         var Key = this.NavigationTreeKey;
         // Keep the selected node's identity: overlapping bookmark roots can expose
         // the same path in several independent trees. Rebuilding loses its origin.
-        await this.RefreshCurrentFolderAsync(RefreshTree, NavigationTreeOnly: true);
+        await this.RefreshCurrentFolderAsync(RefreshTree, NavigationTreeOnly: true, BackgroundRefresh);
         if (RefreshTree && Version == this.NavigationVersion && Key == this.NavigationTreeKey
             && !this.Loading && this.InlineRenameTarget is null)
             await this.SyncNavigationTreeAsync(Key, this.CurrentPath, Version, Reveal: true, ScrollToSelection: true);
@@ -1050,7 +1103,11 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
             LanguageService.Text("FolderCreated"), RequiresSta: true, OnSuccessBeforeRefresh: () =>
             {
                 if (NewPath is not null && !this.WindowClosed && Navigation == this.NavigationVersion)
-                    this.BeginCreatedFolderRename(NewPath);
+                    this.BeginCreatedEntryRename(new FileEntry
+                    {
+                        FullPath = NewPath, Name = System.IO.Path.GetFileName(NewPath),
+                        IsDirectory = true, TypeKey = "TypeFolder", Modified = DateTime.Now
+                    });
             });
     }
     private Task RenameAsync()
@@ -1127,9 +1184,15 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
                 if (this.Loading) this.ScheduleRefresh();
                 else await this.RefreshCurrentFolderAsync(true);
             }
-            foreach (var Tab in Host.Tabs.Where(Tab => !ReferenceEquals(Tab, this)).ToArray())
+            foreach (var Tab in Host.Tabs.Where(Tab => !ReferenceEquals(Tab, this)).OrderByDescending(Tab => Tab.IsTabSelected).ToArray())
+            {
                 if (Tab.Loading) Tab.ScheduleRefresh();
-                else await Tab.RefreshCurrentFolderAsync(false);
+                else
+                {
+                    await Dispatcher.Yield(DispatcherPriority.Background);
+                    await Tab.RefreshCurrentFolderAsync(false, BackgroundRefresh: true);
+                }
+            }
         }
         finally { ShowResult(); }
         return Failure is null;
@@ -1195,9 +1258,9 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
         if (this.IsVirtualLocation) return;
         var Generation = this.WatcherGeneration;
         var Probe = AppMain.SmokeTest ? this.BeforeFolderWatcherForTests : null;
-        void FolderChanged()
+        void FolderChanged(bool MetadataOnly = false)
         {
-            if (Volatile.Read(ref this.WatcherGeneration) == Generation) this.ScheduleRefresh();
+            if (Volatile.Read(ref this.WatcherGeneration) == Generation) this.ScheduleRefresh(MetadataOnly);
         }
         // Opening the root watcher can block on remote and removable drives.
         // Keep the file panel usable while this setup runs.
@@ -1206,7 +1269,8 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
             try
             {
                 if (Probe is not null) await Probe(Path);
-                return new DirectoryChangeSubscription(Path, Recursive: false, _ => FolderChanged(), FolderChanged);
+                return new DirectoryChangeSubscription(Path, Recursive: false,
+                    Event => FolderChanged(Event.ChangeType == WatcherChangeTypes.Changed), () => FolderChanged());
             }
             catch (Exception Error) when (Error is IOException or UnauthorizedAccessException or ArgumentException)
             {
@@ -1223,12 +1287,15 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
         this.Watcher?.Dispose();
         this.Watcher = null;
     }
-    private void ScheduleRefresh()
+    private void ScheduleRefresh() => this.ScheduleRefresh(MetadataOnly: false);
+
+    private void ScheduleRefresh(bool MetadataOnly)
     {
         if (this.WindowClosed || Dispatcher.HasShutdownStarted) return;
-        // A generated-file burst needs one dispatcher callback, not one per
-        // notification. Keep the first timer deadline so continuous writes also
-        // become visible instead of postponing refresh indefinitely.
+        if (MetadataOnly) Volatile.Write(ref this.LastFolderWrite, Environment.TickCount64);
+        else Interlocked.Exchange(ref this.ImmediateFolderRefresh, 1);
+        // Merge download writes until they settle. Creates, removes and renames
+        // still use the first deadline so new or completed downloads appear promptly.
         if (Interlocked.Exchange(ref this.RefreshDispatchQueued, 1) != 0) return;
         Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
         {
@@ -1237,7 +1304,11 @@ public partial class ExplorerTab : UserControl, INotifyPropertyChanged
             if (this.WindowClosed) return;
             // Search results are a snapshot. Background writes must not restart a full recursive scan.
             if (this.CurrentSearch.IsActive) { this.FolderRefreshPending = true; return; }
-            if (!this.RefreshTimer.IsEnabled) this.RefreshTimer.Start();
+            if (!this.RefreshTimer.IsEnabled)
+            {
+                this.FolderRefreshStarted = Environment.TickCount64;
+                this.RefreshTimer.Start();
+            }
         });
     }
     internal async void PreferencesClick(object Sender, RoutedEventArgs E)

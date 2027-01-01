@@ -257,7 +257,7 @@ public partial class ExplorerTab
                 Probe.Path = ShellLocations.Computer;
                 await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
                 await WaitForShellIconIdleAsync();
-                var SourceDescriptor = System.ComponentModel.DependencyPropertyDescriptor.FromProperty(Image.SourceProperty, typeof(ShellIcon));
+                var SourceDescriptor = System.ComponentModel.DependencyPropertyDescriptor.FromProperty(ShellIcon.SourceProperty, typeof(ShellIcon));
                 void TrackOpenToggle(object? Sender, EventArgs E)
                 {
                     if (ReferenceEquals(Probe.Source, GenericFolder16)) OpenToggleDowngrades++;

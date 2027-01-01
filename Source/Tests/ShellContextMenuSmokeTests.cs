@@ -195,6 +195,20 @@ public partial class ExplorerTab
                 await this.RefreshAsync();
                 Check(this.Entries.Any(Entry => SamePath(Entry.FullPath, Created[0])) && SamePath(this.CurrentPath, Folder),
                     "The new folder appears in the main panel without changing the current location");
+
+                using var FileMenu = new ShellContextMenu(Source.Handle, Folder, []);
+                var FileCommand = Flatten(FileMenu.ReadEntries(InitializeSubmenus: true)).FirstOrDefault(Entry => Entry.Enabled
+                    && FileMenu.IsNewFileCommand(Entry.Id) && (Entry.Text.Contains("Text Document", StringComparison.OrdinalIgnoreCase)
+                        || Entry.Text.Contains("文本文档", StringComparison.Ordinal)));
+                Check(FileCommand is not null, "Windows exposes New Text Document in the New submenu");
+                var ExistingFiles = Directory.GetFiles(Folder).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var BoundView = this.View;
+                await this.ExecuteShellCommandAsync(FileMenu, FileCommand!.Id);
+                var NewFile = Directory.GetFiles(Folder).Single(Path => !ExistingFiles.Contains(Path));
+                Check(ReferenceEquals(BoundView, this.View) && this.InlineRenameTarget is Models.FileEntry { IsRenaming: true } File
+                    && SamePath(File.FullPath, NewFile) && this.InlineRenameBox?.SelectedText == Path.GetFileNameWithoutExtension(NewFile),
+                    "Creating a text file retains the bound view and selects its basename for inline rename");
+                this.CancelInlineRename();
             }
             finally { if (WatcherEnabled && ReferenceEquals(Watcher, this.Watcher)) Watcher!.EnableRaisingEvents = true; }
             this.SelectPath(FilePath);

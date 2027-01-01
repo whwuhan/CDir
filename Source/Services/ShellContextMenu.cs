@@ -143,6 +143,17 @@ internal sealed partial class ShellContextMenu : IDisposable
         return true;
     }
 
+    internal bool IsNewFileCommand(uint Id)
+    {
+        if (this.SelectionPaths.Length != 0) return false;
+        return InNewMenu(this.ReadEntries());
+
+        bool InNewMenu(IReadOnlyList<MenuEntry> Entries) =>
+            Entries.Any(Entry => Entry.Id == Id && Entry.Enabled && !Entry.IsSeparator && Entry.Children.Count == 0)
+                && Entries.Any(Entry => Entry.Id != Id && string.Equals(this.DescribeCommand(Entry.Id), "NewFolder", StringComparison.OrdinalIgnoreCase))
+            || Entries.Any(Entry => Entry.Children.Count > 0 && InNewMenu(Entry.Children));
+    }
+
     internal static void Rename(IntPtr Owner, string[] Paths, string NewName, bool SuppressPrompts = false)
     {
         if (Thread.CurrentThread.GetApartmentState() != ApartmentState.STA) throw new InvalidOperationException("Shell operations require an STA thread.");

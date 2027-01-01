@@ -67,6 +67,8 @@ public partial class ExplorerTab
         string? FailureNotice = null;
         try
         {
+            var Entries = await this.ReadRecycleEntriesAsync();
+            if (this.WindowClosed || Version != this.NavigationVersion) return false;
             this.StopWatchingFolder();
             this.RefreshTimer.Stop();
             this.VersionCancellation?.Cancel();
@@ -90,10 +92,9 @@ public partial class ExplorerTab
             this.SearchContainer.IsEnabled = true;
             this.CurrentSearch = SearchQuery.Parse("");
             this.ApplyRecycleBinColumns();
-            var Rows = new ObservableCollection<FileEntry>();
-            this.FolderEntries = Rows;
+            this.FolderEntries = Entries;
             this.FolderRefreshPending = false;
-            this.ShowEntries(Rows);
+            this.ShowEntries(Entries);
             this.AddressIcon.Path = ShellLocations.RecycleBin;
             this.AddressIcon.IsDrive = false;
             this.AddressIcon.VersionStatus = VersionStatus.None;
@@ -104,26 +105,6 @@ public partial class ExplorerTab
             try { this.RecycleWatcher = new ShellFolderWatcher(this.HostWindow, this.RecycleBinViewTarget, this.ScheduleRefresh); }
             catch (System.ComponentModel.Win32Exception) { this.RecycleWatcher = null; }
             this.UpdateActions();
-            var Entries = await this.ReadRecycleEntriesAsync(Batch =>
-            {
-                // Keep only one batch in flight and yield to input/render work.
-                // A completed navigation must never receive an old batch.
-                this.Dispatcher.Invoke(() =>
-                {
-                    if (this.WindowClosed || Version != this.NavigationVersion || !this.IsRecycleBin) return;
-                    var Today = DateTime.Today;
-                    foreach (var Entry in Batch)
-                    {
-                        Entry.Use12HourClock = this.Settings.Use12HourClock;
-                        this.AssignFileGroup(Entry, Today);
-                        Rows.Add(Entry);
-                    }
-                    this.UpdateCounts();
-                }, DispatcherPriority.Background);
-            });
-            if (this.WindowClosed || Version != this.NavigationVersion) return false;
-            this.FolderEntries = Entries;
-            this.RefreshFileRows(Entries);
             this.RecycleBinLoaded = true;
             this.UpdateCounts();
             return true;
@@ -143,7 +124,6 @@ public partial class ExplorerTab
             if (Version == this.NavigationVersion)
             {
                 this.Loading = false;
-                this.View?.Refresh();
                 this.UpdateActions();
                 this.UpdateCounts();
                 if (FailureNotice is not null) this.ShowNotice(FailureNotice, true);
